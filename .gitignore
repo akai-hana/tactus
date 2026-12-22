@@ -1,0 +1,8 @@
+/build/
+/zig-out/
+/.zig-cache/
+/zig-cache/
+*.o
+*.obj
+*.a
+*.lib

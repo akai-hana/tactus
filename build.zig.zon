@@ -1,0 +1,17 @@
+.{
+    .name = .tactus,
+    .version = "0.1.0",
+    .minimum_zig_version = "0.17.1",
+    .fingerprint = 0x640c85ddc62a6ee1,
+    .paths = .{
+        "build.zig",
+        "build.zig.zon",
+        "bindings",
+        "include",
+        "src",
+        "tests",
+        "CMakeLists.txt",
+        "LICENSE",
+        "README.md",
+    },
+}

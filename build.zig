@@ -1,0 +1,110 @@
+// SPDX-License-Identifier: MPL-2.0
+const std = @import("std");
+
+const c_flags = &.{ "-std=c11", "-Wall", "-Wextra", "-Wpedantic" };
+const core_sources = &.{ "src/tactus.c", "src/tactus_fake.c" };
+
+fn addPlatformBackend(
+    b: *std.Build,
+    target: std.Build.ResolvedTarget,
+    module: *std.Build.Module,
+) void {
+    switch (target.result.os.tag) {
+        .linux => {
+            module.addCSourceFiles(.{
+                .files = &.{"src/tactus_x11.c"},
+                .flags = c_flags,
+            });
+            module.addCMacro("TACTUS_HAS_X11", "1");
+            module.linkSystemLibrary("X11", .{});
+            module.linkSystemLibrary("Xi", .{});
+            module.linkSystemLibrary("pthread", .{});
+        },
+        .windows => {
+            module.addCSourceFiles(.{
+                .files = &.{"src/tactus_win32.c"},
+                .flags = c_flags,
+            });
+            module.addCMacro("TACTUS_HAS_WIN32", "1");
+            module.linkSystemLibrary("user32", .{});
+        },
+        else => {},
+    }
+    _ = b;
+}
+
+pub fn build(b: *std.Build) void {
+    const target = b.standardTargetOptions(.{});
+    const optimize = b.standardOptimizeOption(.{});
+
+    // Zig 0.17 removed @cImport; translate the public header into a module.
+    const translate_c = b.addTranslateC(.{
+        .root_source_file = b.path("include/tactus.h"),
+        .target = target,
+        .optimize = optimize,
+    });
+    translate_c.addIncludePath(b.path("include"));
+    const c_mod = translate_c.addModule("tactus_c");
+
+    // Zig module: imports the translated header and carries the C sources and
+    // the target-appropriate platform backend + system libraries.
+    const mod = b.addModule("tactus", .{
+        .root_source_file = b.path("bindings/tactus.zig"),
+        .target = target,
+        .optimize = optimize,
+        .link_libc = true,
+    });
+    mod.addImport("tactus_c", c_mod);
+    mod.addIncludePath(b.path("include"));
+    mod.addCSourceFiles(.{ .files = core_sources, .flags = c_flags });
+    addPlatformBackend(b, target, mod);
+
+    // Static C library for non-Zig consumers / installation.
+    const lib_mod = b.createModule(.{
+        .target = target,
+        .optimize = optimize,
+        .link_libc = true,
+    });
+    lib_mod.addIncludePath(b.path("include"));
+    lib_mod.addCSourceFiles(.{ .files = core_sources, .flags = c_flags });
+    addPlatformBackend(b, target, lib_mod);
+    const lib = b.addLibrary(.{
+        .name = "tactus",
+        .linkage = .static,
+        .root_module = lib_mod,
+    });
+    b.installArtifact(lib);
+    lib.installHeader(b.path("include/tactus.h"), "tactus.h");
+
+    // Zig binding tests.
+    const zig_tests = b.addTest(.{
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("tests/tactus_zig_test.zig"),
+            .target = target,
+            .optimize = optimize,
+        }),
+    });
+    zig_tests.root_module.addImport("tactus", mod);
+    const run_zig_tests = b.addRunArtifact(zig_tests);
+
+    // C tests compile the core, fake backend, platform backend, and test file.
+    const c_tests = b.addExecutable(.{
+        .name = "test_tactus",
+        .root_module = b.createModule(.{
+            .target = target,
+            .optimize = optimize,
+            .link_libc = true,
+        }),
+    });
+    c_tests.root_module.addIncludePath(b.path("include"));
+    c_tests.root_module.addCSourceFiles(.{
+        .files = &.{ "src/tactus.c", "src/tactus_fake.c", "tests/test_tactus.c" },
+        .flags = c_flags,
+    });
+    addPlatformBackend(b, target, c_tests.root_module);
+    const run_c_tests = b.addRunArtifact(c_tests);
+
+    const test_step = b.step("test", "Run C and Zig tests");
+    test_step.dependOn(&run_zig_tests.step);
+    test_step.dependOn(&run_c_tests.step);
+}
