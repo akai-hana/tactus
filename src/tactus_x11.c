@@ -53,10 +53,12 @@ static int x11_start(tactus *core, char *err, size_t err_cap) {
         return -1;
     }
 
-    int major = 2, minor = 0;
+    // XI 2.1 delivers raw events regardless of grabs, including the pointer
+    // grab a game uses to capture the cursor on its own X connection.
+    int major = 2, minor = 1;
     if (XIQueryVersion(dpy, &major, &minor) != Success ||
-        major < 2 || (major == 2 && minor < 0)) {
-        snprintf(err, err_cap, "X11: XInput2 unavailable");
+        major < 2 || (major == 2 && minor < 1)) {
+        snprintf(err, err_cap, "X11: XInput2 2.1 unavailable");
         XCloseDisplay(dpy);
         return -1;
     }
