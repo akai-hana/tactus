@@ -1,144 +1,106 @@
 <div align="center">
 
 # Tactus
-###### Portable raw input acquisition and timestamped, normalized input events for real-time games.
+
+###### Mouse & keyboard raw input for real-time applications.
+
+<!-- image; don't know yet, might decide later -->
 
 </div>
 
----
+Tactus is a small C library that reads mouse and keyboard input on its own thread, so the application's frame rate doesn't limit how often input is read.
 
-# Contents
+Even when e.g. a game is rendered at 30 fps, Tactus will read a 1000 Hz mouse at 1000 Hz. Tactus timestamps each input event on arrival and queues it until the application collects it. To act on input faster than the frame rate, call `tactus_drain` from a loop that runs independently of rendering.
 
-- [Introduction](#introduction)
-  - [Features](#features)
-  - [Threading](#threading)
-  - [Conventions](#conventions)
+Tactus currently has backends for Windows (Raw Input) and Linux/X11 (XInput2 2.1), sharing the same C API, plus a thin Zig binding. Its only dependencies are `user32` on Windows, and `Xlib`/`Xi`/`pthreads` on Linux. There is no native Wayland or macOS backend yet; when no backend is available, `tactus_create` still returns a handle that reports `TACTUS_BACKEND_NONE` so the application can use its own input path.
+
+## Contents
+
+- [Features](#features)
+- [Known issues](#known-issues)
 - [Build](#build)
-  - [C / CMake](#c--cmake)
-  - [Zig](#zig)
 - [Usage](#usage)
-  - [C](#c)
-  - [Zig](#zig)
+- [Behavior](#behavior)
+- [Contributing](#contributing)
 - [License](#license)
 
----
-
-# Introduction
-
-Tactus is a small standalone C library for acquiring raw mouse, mouse-button,
-wheel, and keyboard input on a dedicated input thread. It isolates the OS raw
-input APIs behind one portable API, timestamps every report on a shared
-monotonic clock, normalizes native keycodes/buttons to portable codes, and
-delivers events through a fixed-capacity lock-free single-producer /
-single-consumer ring.
-
-Tactus owns no game policy. Bindings, rebinding, SOCD priority, action
-resolution, sensitivity, simulation ticks, snapshots, and cursor capture/warp
-stay in the consuming game. The game reports its resulting focus/capture state
-to Tactus; Tactus gates gameplay events and synthesizes releases so keys never
-stick.
-
-The name follows the same compact humanist vocabulary as Veduta: Latin *tactus*
-is the sense of touch (direct physical contact), and the Renaissance *tactus*
-was the hand-kept beat that synchronized an ensemble. The library captures
-device contact and stamps it against a shared pulse.
-
 ## Features
+ 
+- Dedicated input thread that sleeps until the OS delivers input.
+- Lock-free single-producer/single-consumer (SPSC) event ring holding 2048 events; `tactus_drain` never allocates.
+- A monotonic nanosecond timestamp on every event.
+- One set of key and mouse button codes for all OS'es and platforms.
+- Raw relative mouse motion and wheel deltas.
+- When your application loses focus or cursor capture, Tactus stops emitting input and sends release events for held keys and buttons.
+ 
+Tactus only delivers input. Interpreting and acting on it is up to your application.
+ 
+## Known issues
 
-- Dedicated input thread with a blocking OS wait, independent of render/vsync.
-- Lock-free SPSC event ring with fixed capacity and drop-oldest overflow
-  accounting (`tactus_dropped_count`), with no allocation on the event path.
-- Monotonic nanosecond timestamps shared by event stamps and `tactus_now_ns()`.
-- Normalized `tactus_key` codes for keyboard keys and mouse buttons; unmapped
-  native codes are reported as `TACTUS_KEY_UNKNOWN` rather than aliased.
-- Raw relative mouse deltas and wheel deltas with documented units.
-- Focus/capture gating: events are emitted only while both focused and
-  captured; losing either synthesizes `release` events (flagged
-  `TACTUS_EVENT_FLAG_SYNTHETIC`) for every held key/button; entering capture
-  flushes stale pending OS events.
-- Backends:
-  - Linux/X11 XInput2 raw events (`tactus_x11.c`, Xlib + Xi, no elevated
-    privileges).
-  - Windows Raw Input (`tactus_win32.c`, message-only window + `WM_INPUT`,
-    `user32`).
-  - Deterministic fake backend (`tactus_fake.c`) for C tests.
-  - EVDEV and macOS IOHIDManager are reserved enum values for later backends.
-- Portable core plus a thin Zig binding (`tactus` module via `translate-c`).
-- No dependency on Zig, Raylib, GLFW, or any engine.
+**Windows**
+ 
+- Only one window per process can receive raw input from a given device class. Tactus therefore conflicts with any engine or library in the same process that also registers for raw mouse or keyboard input.
 
-## Threading
+**Linux (X11)**
+ 
+- Keys whose active-layout symbol has no matching `tactus_key` report `TACTUS_KEY_UNKNOWN`. This includes letters on a Cyrillic layout and most unshifted AZERTY number-row symbols. See [Key codes](#key-codes).
+- The X11 backend requires XInput2 2.1 at runtime; older X servers fail to initialize and report `TACTUS_BACKEND_NONE`.
 
-| Operation | Thread |
-|---|---|
-| `tactus_create`, `tactus_destroy` | One owner (startup/shutdown) |
-| `tactus_set_capture` | Main/window thread (wakeable) |
-| `tactus_drain` | Single consumer (game simulation/input service) |
-| `tactus_dropped_count`, `tactus_now_ns` | Any thread |
+**Linux (Wayland)**
 
-`tactus_destroy` wakes and joins the input thread; stop the consumer before
-destroying the handle. Capabilities returned by `tactus_capabilities_get` are
-immutable after `tactus_create` returns.
+- There is no native Wayland backend. `TACTUS_BACKEND_AUTO` only tries X11, so under XWayland it selects the X11 backend and input is not expected to arrive while a native Wayland window has focus. Without an X display it reports `TACTUS_BACKEND_NONE`. To use your own input path on Wayland, check for `WAYLAND_DISPLAY` yourself.
 
-`TACTUS_BACKEND_AUTO` chooses the first compiled backend that initializes. It
-returns a handle even when no backend is available: capabilities then report
-`TACTUS_BACKEND_NONE` with a non-NULL `unavailable_reason` so the game can fall
-back to its own main-thread input path (for example on Wayland or a headless
-session). An invalid or uncompiled explicit backend request returns `NULL`.
+**macOS**
 
-## Conventions
+- There is no macOS backend yet. `TACTUS_BACKEND_AUTO` reports `TACTUS_BACKEND_NONE`; the Zig and C APIs are otherwise the same.
 
-- Event timestamps and `tactus_now_ns()` use the same monotonic clock.
-- Mouse motion is relative raw device counts: positive dx is right, positive dy
-  is down. X11 XInput2 uses `raw_values` device units rounded to nearest
-  integer; Win32 emits `RAWMOUSE.lLastX/lLastY` raw counts (absolute/tablet
-  reports are not emitted as relative motion).
-- Wheel units are 120 per detent (Windows `WHEEL_DELTA`). Positive `value` is
-  up/away from the user; positive `value_y` is right. X11 maps buttons 4/5 to
-  +120/-120 and 6/7 to +120/-120 horizontal; Win32 emits the raw wheel delta.
-- Key/button codes are `tactus_key` values. Keyboard keys are named by their
-  unshifted key symbol; mouse buttons use the `TACTUS_KEY_MOUSE_*` codes.
-- Events from `tactus_drain` are in timestamp (publication) order. Ring
-  overflow drops the oldest buffered events to preserve the newest edges.
-
----
-
-# Build
-
-## C / CMake
-
+## Build
+ 
+Requires CMake 3.16+ or Zig 0.17.1+. Tested with Zig 0.17.1 and CMake 4.5.1. On Linux, install the X11 and Xi development libraries first.
+ 
+### CMake
+ 
 ```sh
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
 cmake --build build
 ctest --test-dir build --output-on-failure
 ```
-
-On Linux, CMake needs X11 and Xi development libraries. On Windows it links
-`user32`. Or compile directly (Linux example):
-
+ 
+To use Tactus from another CMake project:
+ 
+```cmake
+set(TACTUS_BUILD_TESTS OFF)
+add_subdirectory(tactus)
+target_link_libraries(your_app PRIVATE tactus)
+```
+ 
+To install the static library and header:
+ 
+```sh
+cmake --install build --prefix /usr/local
+```
+ 
+No CMake package or pkg-config file is installed, so link the system libraries yourself (on Linux, `-ltactus -lX11 -lXi -lpthread`).
+ 
+### Direct compilation (Linux)
+ 
 ```sh
 cc -std=c11 -O2 -DTACTUS_HAS_X11=1 -Iinclude \
     src/tactus.c src/tactus_fake.c src/tactus_x11.c \
     your_app.c -lX11 -lXi -lpthread
 ```
-
-Install with CMake:
-
-```sh
-cmake --install build --prefix /usr/local
-```
-
-## Zig
-
-Run the C and Zig tests, then build the static library and header into
-`zig-out/`:
-
+ 
+### Zig
+ 
+To run the C and Zig tests, then build the static library and header into `zig-out/`:
+ 
 ```sh
 zig build test
 zig build
 ```
-
-Add Tactus to a Zig project (`build.zig.zon`):
-
+ 
+To add Tactus to a Zig project, declare it in `build.zig.zon`:
+ 
 ```zig
 .dependencies = .{
     .tactus = .{
@@ -147,11 +109,9 @@ Add Tactus to a Zig project (`build.zig.zon`):
     },
 },
 ```
-
-`zig fetch --save` with that URL fills in the hash.
-
-Then in `build.zig`:
-
+ 
+Running `zig fetch --save` with that URL fills in the hash. Then import the module in `build.zig`:
+ 
 ```zig
 const tactus_dep = b.dependency("tactus", .{
     .target = target,
@@ -159,67 +119,156 @@ const tactus_dep = b.dependency("tactus", .{
 });
 exe.root_module.addImport("tactus", tactus_dep.module("tactus"));
 ```
-
-The `tactus` module carries the C sources and target-appropriate backend/link
-libraries. The public header is also exposed as `@import("tactus").c`.
-
----
-
-# Usage
-
-## C
-
+ 
+The module includes the C sources and the backend and libraries for the target. The C header is exposed as `@import("tactus").c`.
+ 
+## Usage
+ 
+No events are emitted until you call `tactus_set_capture` with both `focused` and `captured` set.
+ 
+### C
+ 
 ```c
+#include <stdbool.h>
 #include <tactus.h>
-
+ 
 tactus *input = tactus_create(TACTUS_BACKEND_AUTO);
+if (!input) {
+    /* Allocation failed. */
+}
 const tactus_capabilities *caps = tactus_capabilities_get(input);
-if (caps->backend == TACTUS_BACKEND_NONE) {
-    /* fall back to the game's own input path; log caps->unavailable_reason */
+if (caps && caps->backend == TACTUS_BACKEND_NONE) {
+    /* Use your own input path and log caps->unavailable_reason. */
 }
-
-/* Main/window thread on cursor capture / focus changes. */
+ 
+/* Main/window thread: call on focus or cursor-capture changes. */
 tactus_set_capture(input, focused, captured);
-
-/* Consumer thread, once per simulation tick. */
+ 
+/* Consumer thread: empty the ring once per simulation tick. */
 tactus_event events[64];
-size_t n = tactus_drain(input, events, 64);
-for (size_t i = 0; i < n; ++i) {
-    /* events[i].timestamp_ns is comparable with tactus_now_ns() */
+size_t n;
+while ((n = tactus_drain(input, events, 64)) > 0) {
+    for (size_t i = 0; i < n; ++i) {
+        const tactus_event *e = &events[i];
+        if (e->type == TACTUS_EVENT_KEY && e->code == TACTUS_KEY_W) {
+            bool down = e->value != 0;
+            /* ... */
+        }
+    }
 }
-
+ 
+/* Shutdown: stop the consumer first. */
 tactus_destroy(input);
 ```
-
-## Zig
-
+ 
+### Zig
+ 
 ```zig
 const tactus = @import("tactus");
-
+ 
 const input = tactus.create(tactus.backend_auto) orelse return error.InputInit;
 defer tactus.destroy(input);
-
+ 
 const caps = tactus.capabilities(input);
 if (caps.backend == tactus.backend_none) {
-    // fall back; caps.unavailable_reason is non-null
+    // Fall back; caps.unavailable_reason is non-null.
 }
-
+ 
 _ = tactus.setCapture(input, true, true);
-
+ 
 var events: [64]tactus.Event = undefined;
-const n = tactus.drain(input, &events);
+while (true) {
+    const n = tactus.drain(input, &events);
+    if (n == 0) break;
+    for (events[0..n]) |e| {
+        if (e.type == tactus.event_key and e.code == tactus.c.TACTUS_KEY_W) {
+            const down = e.value != 0;
+            _ = down;
+        }
+    }
+}
 ```
+ 
+## Behavior
+ 
+### Events
+ 
+```c
+typedef struct tactus_event {
+    uint64_t timestamp_ns; /* same clock as tactus_now_ns() */
+    uint32_t type;         /* tactus_event_type */
+    uint32_t code;         /* tactus_key, or 0 for motion and wheel */
+    int32_t  value;
+    int32_t  value_y;
+    uint32_t flags;        /* TACTUS_EVENT_FLAG_* */
+} tactus_event;
+```
+ 
+| `type` (`TACTUS_EVENT_*`) | `value` | `value_y` |
+|---|---|---|
+| `KEY`, `MOUSE_BUTTON` | 1 = down, 0 = up | 0 |
+| `MOUSE_MOTION` | `dx`, positive is right | `dy`, positive is down |
+| `WHEEL` | vertical, positive is up (away from you) | horizontal, positive is right |
+ 
+`value` and `value_y` are the public header's field names: `value` is the primary value (key/button state, mouse `dx`, or vertical wheel delta), and `value_y` is the second axis (mouse `dy` or horizontal wheel delta).
+ 
+- **Time:** `timestamp_ns` records when Tactus read the event, not when the device sent it.
+- **Order:** `tactus_drain` returns events oldest first.
+- **Overflow:** a full ring drops its oldest events, and `tactus_dropped_count` counts them. A dropped press or release can leave your key state wrong.
+- **Mouse motion:** unaccelerated raw device counts. On X11, Tactus reads XInput2 raw values, rounds each value to the nearest integer, and ignores absolute valuators; on Windows, it ignores absolute position reports.
+- **Wheel:** one detent is 120 units (Windows `WHEEL_DELTA`). On X11, Tactus reports whole detents only and maps buttons 4/5 to +120/-120 vertical and 6/7 to -120/+120 horizontal. On Windows, it passes the device's delta through, which can be smaller than one detent.
+ 
+### Key codes
+ 
+Key codes are named after US keys but follow the keyboard layout, not the physical key position. On Windows and X11, Tactus maps keys through the active keyboard layout (on X11, the active XKB group). On a French AZERTY layout, for example, the key where QWERTY has `Q` reports `TACTUS_KEY_A`, and the physical `W` position reports `TACTUS_KEY_Z`. Physical WASD therefore does not report `TACTUS_KEY_W`/`A`/`S`/`D` on AZERTY.
+ 
+Keys without a matching `tactus_key` report `TACTUS_KEY_UNKNOWN`. This includes layout symbols such as Cyrillic letters and most unshifted AZERTY number-row symbols. Mouse buttons use `TACTUS_KEY_MOUSE_*`. Keypad keys report `TACTUS_KEY_KP_*` regardless of Num Lock, and keypad Enter reports `TACTUS_KEY_KP_ENTER`.
+ 
+### Focus and capture
+ 
+Tactus does not grab or move the cursor; `tactus_set_capture` only tells it whether to emit events. When your application loses focus or capture, the input thread emits a release event, flagged `TACTUS_EVENT_FLAG_SYNTHETIC`, for every held key and button that has a known code. When your application has both again, stale OS events are discarded. When the focus/capture state changes, `tactus_set_capture` wakes the input thread so these transitions happen promptly; calling it with the current state is a no-op.
+ 
+### Backends
+ 
+| Backend | Implementation |
+|---|---|
+| Linux/X11 (`tactus_x11.c`) | XInput2 2.1 raw events via Xlib and Xi; no elevated privileges |
+| Windows (`tactus_win32.c`) | Raw Input via a message-only window and `WM_INPUT` |
+| Fake (`tactus_fake.c`) | Deterministic backend for Tactus's own tests |
+ 
+`TACTUS_BACKEND_AUTO` selects the target's X11 or Windows backend, never the fake one. If there is no backend for the target, or it fails to initialize, `tactus_create` still returns a handle: its capabilities report `TACTUS_BACKEND_NONE` and a non-NULL `unavailable_reason`. An explicitly requested backend that fails to initialize behaves the same way.
+ 
+`tactus_create` returns `NULL` for an invalid or uncompiled backend, or if allocation fails. EVDEV and macOS IOHIDManager have reserved enum values but are not implemented; there is no native Wayland backend either.
+ 
+### Threading
+ 
+| Operation | Thread |
+|---|---|
+| `tactus_create`, `tactus_destroy` | A single owner, at startup and shutdown |
+| `tactus_set_capture` | One thread, usually the main/window thread; wakes the input thread when the state changes |
+| `tactus_drain` | A single consumer (such as a simulation loop or input service) |
+| `tactus_capabilities_get`, `tactus_dropped_count`, `tactus_now_ns` | Any thread |
+ 
+`tactus_destroy` wakes and joins the input thread. Stop the consumer before calling it. A handle's capabilities do not change after `tactus_create` returns.
+ 
+## Contributing
+ 
+Pull requests are welcome, including bug fixes, bindings for other languages, or improvements of any sorts.
+ 
+## Motivations
 
+This library was developed as part of a videogame I'm developing in [raylib](https://www.raylib.com/).
+
+On a quest to achieve the lowest possible input delays and possible latencies, I settled on the idea to multi-thread, and to separate the input thread from the main game rendering thread, similar to what [osu!lazer](https://github.com/ppy/osu-framework/wiki/Threading) does.
+ 
+## License
+ 
+[Mozilla Public License 2.0](LICENSE) (MPL-2.0).
+ 
 ---
-
-# License
-
-Tactus is licensed under the Mozilla Public License 2.0 (MPL-2.0). See [`LICENSE`](LICENSE).
-
----
-
+ 
 <div align="center">
-
+ 
 </> w/ <3 @ [akai_hana](https://github.com/akai-hana)
-
+ 
 </div>

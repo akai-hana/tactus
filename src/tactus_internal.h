@@ -128,12 +128,18 @@ int tactus_fake_barrier(tactus *input, uint32_t timeout_ms);
 extern const tactus_backend_ops tactus_x11_ops;
 unsigned tactus_x11_keysym_to_key(unsigned long keysym);
 unsigned tactus_x11_button_to_key(unsigned button);
+/* Returns non-zero and fills vertical/horizontal deltas for wheel buttons 4-7. */
+int tactus_x11_button_to_wheel(
+    unsigned button, int32_t *vertical, int32_t *horizontal);
 #endif
 
 #ifdef TACTUS_HAS_WIN32
 extern const tactus_backend_ops tactus_win32_ops;
 unsigned tactus_win32_vkey_to_key(unsigned vkey);
 unsigned tactus_win32_mouse_button_to_key(unsigned flag);
+/* Maps a RAWKEYBOARD vkey/scan code/flags triple to a tactus_key. */
+unsigned tactus_win32_raw_key_code(
+    unsigned vkey, unsigned make_code, unsigned flags);
 #endif
 
 /* Fake backend descriptor (always compiled). */

@@ -27,10 +27,21 @@
 #include <string.h>
 #include <unistd.h>
 
+#define X11_DEVICE_CACHE_SIZE 32u
+
+typedef struct x11_device_mode {
+    int device_id;
+    unsigned absolute_axes; /* bit 0 = axis 0, bit 1 = axis 1 */
+    int valid;
+} x11_device_mode;
+
 typedef struct x11_state {
     Display *dpy;
     int xi_opcode;
     int wake_pipe[2];
+    x11_device_mode device_modes[X11_DEVICE_CACHE_SIZE];
+    size_t device_mode_count;
+    size_t device_mode_next;
 } x11_state;
 
 static int32_t round_to_i32(double value) {
@@ -83,6 +94,7 @@ static int x11_start(tactus *core, char *err, size_t err_cap) {
     XISetMask(mask_bits, XI_RawButtonRelease);
     XISetMask(mask_bits, XI_RawKeyPress);
     XISetMask(mask_bits, XI_RawKeyRelease);
+    XISetMask(mask_bits, XI_DeviceChanged);
 
     XIEventMask event_mask;
     event_mask.deviceid = XIAllMasterDevices;
@@ -146,7 +158,25 @@ static void x11_flush(tactus *core) {
         XEvent event;
         XNextEvent(st->dpy, &event);
     }
+    st->device_mode_count = 0;
+    st->device_mode_next = 0;
     x11_drain_wake(st);
+}
+
+int tactus_x11_button_to_wheel(
+    unsigned button, int32_t *vertical, int32_t *horizontal) {
+    int32_t v = 0;
+    int32_t h = 0;
+    switch (button) {
+        case 4: v = 120; break;
+        case 5: v = -120; break;
+        case 6: h = -120; break; /* X11 button 6 is horizontal scroll left. */
+        case 7: h = 120; break;  /* X11 button 7 is horizontal scroll right. */
+        default: return 0;
+    }
+    if (vertical) *vertical = v;
+    if (horizontal) *horizontal = h;
+    return 1;
 }
 
 unsigned tactus_x11_button_to_key(unsigned button) {
@@ -225,7 +255,10 @@ unsigned tactus_x11_keysym_to_key(unsigned long keysym) {
         case XK_Control_L: return TACTUS_KEY_LEFT_CONTROL;
         case XK_Control_R: return TACTUS_KEY_RIGHT_CONTROL;
         case XK_Alt_L: return TACTUS_KEY_LEFT_ALT;
-        case XK_Alt_R: return TACTUS_KEY_RIGHT_ALT;
+        case XK_Alt_R:
+        case XK_ISO_Level3_Shift:
+        case XK_Mode_switch:
+            return TACTUS_KEY_RIGHT_ALT;
         case XK_Super_L: case XK_Meta_L: return TACTUS_KEY_LEFT_SUPER;
         case XK_Super_R: case XK_Meta_R: return TACTUS_KEY_RIGHT_SUPER;
 
@@ -278,6 +311,56 @@ unsigned tactus_x11_keysym_to_key(unsigned long keysym) {
     }
 }
 
+static unsigned x11_device_absolute_axes(x11_state *st, int device_id) {
+    if (device_id <= 0) return 0;
+
+    for (size_t i = 0; i < st->device_mode_count; ++i) {
+        if (st->device_modes[i].valid &&
+            st->device_modes[i].device_id == device_id) {
+            return st->device_modes[i].absolute_axes;
+        }
+    }
+
+    unsigned absolute_axes = 0;
+    int device_count = 0;
+    XIDeviceInfo *info = XIQueryDevice(st->dpy, device_id, &device_count);
+    if (!info) return 0;
+
+    for (int i = 0; i < device_count; ++i) {
+        for (int c = 0; c < info[i].num_classes; ++c) {
+            const XIAnyClassInfo *cls = info[i].classes[c];
+            if (cls->type != XIValuatorClass) continue;
+            const XIValuatorClassInfo *valuator =
+                (const XIValuatorClassInfo *)cls;
+            if ((valuator->number == 0 || valuator->number == 1) &&
+                valuator->mode == XIModeAbsolute) {
+                absolute_axes |= 1u << (unsigned)valuator->number;
+            }
+        }
+    }
+    XIFreeDeviceInfo(info);
+
+    size_t slot;
+    if (st->device_mode_count < X11_DEVICE_CACHE_SIZE) {
+        slot = st->device_mode_count++;
+    } else {
+        slot = st->device_mode_next;
+        st->device_mode_next = (st->device_mode_next + 1u) % X11_DEVICE_CACHE_SIZE;
+    }
+    st->device_modes[slot].device_id = device_id;
+    st->device_modes[slot].absolute_axes = absolute_axes;
+    st->device_modes[slot].valid = 1;
+    return absolute_axes;
+}
+
+static unsigned x11_active_group(Display *dpy) {
+    XkbStateRec state;
+    if (XkbGetState(dpy, XkbUseCoreKbd, &state) == Success) {
+        return (unsigned)state.group;
+    }
+    return 0;
+}
+
 static void handle_xevent(tactus *core, x11_state *st, XEvent *event) {
     if (event->type != GenericEvent) return;
     if (event->xcookie.extension != st->xi_opcode) return;
@@ -288,6 +371,11 @@ static void handle_xevent(tactus *core, x11_state *st, XEvent *event) {
     const uint64_t timestamp = tactus_now_ns();
 
     switch (evtype) {
+        case XI_DeviceChanged:
+            st->device_mode_count = 0;
+            st->device_mode_next = 0;
+            break;
+
         case XI_RawMotion: {
             double dx = 0.0;
             double dy = 0.0;
@@ -295,6 +383,8 @@ static void handle_xevent(tactus *core, x11_state *st, XEvent *event) {
             int have_y = 0;
             int value_index = 0;
             const XIValuatorState *valuators = &raw->valuators;
+            const int source = raw->sourceid > 0 ? raw->sourceid : raw->deviceid;
+            const unsigned absolute_axes = x11_device_absolute_axes(st, source);
 
             if (valuators->mask) {
                 for (int byte = 0; byte < valuators->mask_len; ++byte) {
@@ -308,12 +398,15 @@ static void handle_xevent(tactus *core, x11_state *st, XEvent *event) {
                         } else if (valuators->values) {
                             value = valuators->values[value_index];
                         }
-                        if (axis == 0) {
-                            dx = value;
-                            have_x = 1;
-                        } else if (axis == 1) {
-                            dy = value;
-                            have_y = 1;
+                        if ((axis == 0 || axis == 1) &&
+                            (absolute_axes & (1u << (unsigned)axis)) == 0) {
+                            if (axis == 0) {
+                                dx = value;
+                                have_x = 1;
+                            } else {
+                                dy = value;
+                                have_y = 1;
+                            }
                         }
                         value_index++;
                     }
@@ -333,13 +426,10 @@ static void handle_xevent(tactus *core, x11_state *st, XEvent *event) {
         case XI_RawButtonRelease: {
             const int press = evtype == XI_RawButtonPress;
             const unsigned detail = (unsigned)raw->detail;
-            if (detail >= 4 && detail <= 7) {
+            int32_t vertical = 0;
+            int32_t horizontal = 0;
+            if (tactus_x11_button_to_wheel(detail, &vertical, &horizontal)) {
                 if (!press) break;
-                int32_t magnitude = (detail == 4 || detail == 6) ? 120 : -120;
-                int32_t vertical = detail <= 5 ? magnitude : 0;
-                // X11 buttons 6 and 7 are horizontal scroll left and right.
-                // Positive horizontal means right, so invert button 6.
-                int32_t horizontal = detail == 6 ? -120 : (detail == 7 ? 120 : 0);
                 tactus_internal_submit(
                     core, timestamp, TACTUS_EVENT_WHEEL, 0, vertical, horizontal);
             } else {
@@ -354,7 +444,8 @@ static void handle_xevent(tactus *core, x11_state *st, XEvent *event) {
         case XI_RawKeyRelease: {
             const int press = evtype == XI_RawKeyPress;
             const KeyCode keycode = (KeyCode)raw->detail;
-            KeySym symbol = XkbKeycodeToKeysym(st->dpy, keycode, 0, 0);
+            const unsigned group = x11_active_group(st->dpy);
+            KeySym symbol = XkbKeycodeToKeysym(st->dpy, keycode, group, 0);
             unsigned code = tactus_x11_keysym_to_key((unsigned long)symbol);
             tactus_internal_submit(
                 core, timestamp, TACTUS_EVENT_KEY, code, press ? 1 : 0, 0);

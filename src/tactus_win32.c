@@ -118,16 +118,48 @@ unsigned tactus_win32_vkey_to_key(unsigned vkey) {
     }
 }
 
-static unsigned win32_raw_key_code(const RAWKEYBOARD *kb) {
-    switch (kb->VKey) {
+unsigned tactus_win32_raw_key_code(
+    unsigned vkey, unsigned make_code, unsigned flags) {
+    const int extended = (flags & RI_KEY_E0) != 0;
+
+    /* Numpad Enter is the extended form of VK_RETURN. */
+    if (vkey == VK_RETURN) {
+        return extended ? TACTUS_KEY_KP_ENTER : TACTUS_KEY_ENTER;
+    }
+
+    /* Numpad keys share scan codes with navigation keys when Num Lock is off.
+     * Navigation keys carry the E0 prefix and fall through to VKey mapping. */
+    if (!extended) {
+        switch (make_code) {
+            case 0x52: return TACTUS_KEY_KP_0;
+            case 0x4F: return TACTUS_KEY_KP_1;
+            case 0x50: return TACTUS_KEY_KP_2;
+            case 0x51: return TACTUS_KEY_KP_3;
+            case 0x4B: return TACTUS_KEY_KP_4;
+            case 0x4C: return TACTUS_KEY_KP_5;
+            case 0x4D: return TACTUS_KEY_KP_6;
+            case 0x47: return TACTUS_KEY_KP_7;
+            case 0x48: return TACTUS_KEY_KP_8;
+            case 0x49: return TACTUS_KEY_KP_9;
+            case 0x53: return TACTUS_KEY_KP_DECIMAL;
+            case 0x37: return TACTUS_KEY_KP_MULTIPLY;
+            case 0x4A: return TACTUS_KEY_KP_SUBTRACT;
+            case 0x4E: return TACTUS_KEY_KP_ADD;
+            default: break;
+        }
+    } else if (make_code == 0x35) {
+        return TACTUS_KEY_KP_DIVIDE;
+    }
+
+    switch (vkey) {
         case VK_SHIFT:
-            return kb->MakeCode == 0x36 ? TACTUS_KEY_RIGHT_SHIFT : TACTUS_KEY_LEFT_SHIFT;
+            return make_code == 0x36 ? TACTUS_KEY_RIGHT_SHIFT : TACTUS_KEY_LEFT_SHIFT;
         case VK_CONTROL:
-            return (kb->Flags & RI_KEY_E0) ? TACTUS_KEY_RIGHT_CONTROL : TACTUS_KEY_LEFT_CONTROL;
+            return extended ? TACTUS_KEY_RIGHT_CONTROL : TACTUS_KEY_LEFT_CONTROL;
         case VK_MENU:
-            return (kb->Flags & RI_KEY_E0) ? TACTUS_KEY_RIGHT_ALT : TACTUS_KEY_LEFT_ALT;
+            return extended ? TACTUS_KEY_RIGHT_ALT : TACTUS_KEY_LEFT_ALT;
         default:
-            return tactus_win32_vkey_to_key(kb->VKey);
+            return tactus_win32_vkey_to_key(vkey);
     }
 }
 
@@ -195,7 +227,8 @@ static void handle_raw_input(tactus *core, HRAWINPUT raw_handle, int emit) {
         if (!emit) return;
         if (kb->VKey == 0 || kb->VKey == 0xFF) return;
         const uint64_t timestamp = tactus_now_ns();
-        unsigned code = win32_raw_key_code(kb);
+        unsigned code = tactus_win32_raw_key_code(
+            kb->VKey, kb->MakeCode, kb->Flags);
         int press = (kb->Flags & RI_KEY_BREAK) == 0;
         tactus_internal_submit(
             core, timestamp, TACTUS_EVENT_KEY, code, press ? 1 : 0, 0);

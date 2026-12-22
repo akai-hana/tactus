@@ -207,6 +207,7 @@ static void test_backend_selection(void) {
         const tactus_capabilities *caps = tactus_capabilities_get(auto_input);
         CHECK(caps != NULL);
         CHECK(caps->backend_name != NULL);
+        CHECK(caps->backend != TACTUS_BACKEND_FAKE);
         if (caps->backend == TACTUS_BACKEND_NONE) {
             CHECK(caps->unavailable_reason != NULL);
             CHECK(caps->unavailable_reason[0] != '\0');
@@ -484,6 +485,9 @@ static void test_backend_key_mapping(void) {
     CHECK_EQ(tactus_x11_keysym_to_key(XK_Shift_L), TACTUS_KEY_LEFT_SHIFT);
     CHECK_EQ(tactus_x11_keysym_to_key(XK_Control_R), TACTUS_KEY_RIGHT_CONTROL);
     CHECK_EQ(tactus_x11_keysym_to_key(XK_Alt_L), TACTUS_KEY_LEFT_ALT);
+    CHECK_EQ(tactus_x11_keysym_to_key(XK_Alt_R), TACTUS_KEY_RIGHT_ALT);
+    CHECK_EQ(tactus_x11_keysym_to_key(XK_ISO_Level3_Shift), TACTUS_KEY_RIGHT_ALT);
+    CHECK_EQ(tactus_x11_keysym_to_key(XK_Mode_switch), TACTUS_KEY_RIGHT_ALT);
     CHECK_EQ(tactus_x11_keysym_to_key(XK_space), TACTUS_KEY_SPACE);
     CHECK_EQ(tactus_x11_keysym_to_key(XK_Return), TACTUS_KEY_ENTER);
     CHECK_EQ(tactus_x11_keysym_to_key(XK_Escape), TACTUS_KEY_ESCAPE);
@@ -498,6 +502,22 @@ static void test_backend_key_mapping(void) {
     CHECK_EQ(tactus_x11_button_to_key(8), TACTUS_KEY_MOUSE_BACK);
     CHECK_EQ(tactus_x11_button_to_key(9), TACTUS_KEY_MOUSE_FORWARD);
     CHECK_EQ(tactus_x11_button_to_key(42), TACTUS_KEY_UNKNOWN);
+
+    int32_t vertical = 0;
+    int32_t horizontal = 0;
+    CHECK(tactus_x11_button_to_wheel(4, &vertical, &horizontal));
+    CHECK_EQ(vertical, 120);
+    CHECK_EQ(horizontal, 0);
+    CHECK(tactus_x11_button_to_wheel(5, &vertical, &horizontal));
+    CHECK_EQ(vertical, -120);
+    CHECK_EQ(horizontal, 0);
+    CHECK(tactus_x11_button_to_wheel(6, &vertical, &horizontal));
+    CHECK_EQ(vertical, 0);
+    CHECK_EQ(horizontal, -120);
+    CHECK(tactus_x11_button_to_wheel(7, &vertical, &horizontal));
+    CHECK_EQ(vertical, 0);
+    CHECK_EQ(horizontal, 120);
+    CHECK(!tactus_x11_button_to_wheel(1, &vertical, &horizontal));
 #endif
 #ifdef TACTUS_HAS_WIN32
     CHECK_EQ(tactus_win32_vkey_to_key('A'), TACTUS_KEY_A);
@@ -518,6 +538,15 @@ static void test_backend_key_mapping(void) {
     CHECK_EQ(tactus_win32_mouse_button_to_key(RI_MOUSE_BUTTON_4_DOWN), TACTUS_KEY_MOUSE_BACK);
     CHECK_EQ(tactus_win32_mouse_button_to_key(RI_MOUSE_BUTTON_5_UP), TACTUS_KEY_MOUSE_FORWARD);
     CHECK_EQ(tactus_win32_mouse_button_to_key(0x8000), TACTUS_KEY_UNKNOWN);
+
+    CHECK_EQ(tactus_win32_raw_key_code(VK_RETURN, 0x1C, 0), TACTUS_KEY_ENTER);
+    CHECK_EQ(tactus_win32_raw_key_code(VK_RETURN, 0x1C, RI_KEY_E0), TACTUS_KEY_KP_ENTER);
+    /* Numpad navigation keys report keypad codes with Num Lock off. */
+    CHECK_EQ(tactus_win32_raw_key_code(VK_END, 0x4F, 0), TACTUS_KEY_KP_1);
+    CHECK_EQ(tactus_win32_raw_key_code(VK_END, 0x4F, RI_KEY_E0), TACTUS_KEY_END);
+    CHECK_EQ(tactus_win32_raw_key_code(VK_CLEAR, 0x4C, 0), TACTUS_KEY_KP_5);
+    CHECK_EQ(tactus_win32_raw_key_code(VK_DELETE, 0x53, 0), TACTUS_KEY_KP_DECIMAL);
+    CHECK_EQ(tactus_win32_raw_key_code(VK_DELETE, 0x53, RI_KEY_E0), TACTUS_KEY_DELETE);
 #endif
     CHECK(TACTUS_KEY_COUNT > TACTUS_KEY_MOUSE_FORWARD);
     CHECK(TACTUS_KEY_COUNT <= 256);
