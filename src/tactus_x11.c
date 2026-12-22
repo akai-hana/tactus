@@ -335,7 +335,9 @@ static void handle_xevent(tactus *core, x11_state *st, XEvent *event) {
                 if (!press) break;
                 int32_t magnitude = (detail == 4 || detail == 6) ? 120 : -120;
                 int32_t vertical = detail <= 5 ? magnitude : 0;
-                int32_t horizontal = detail >= 6 ? magnitude : 0;
+                // X11 buttons 6 and 7 are horizontal scroll left and right.
+                // Positive horizontal means right, so invert button 6.
+                int32_t horizontal = detail == 6 ? -120 : (detail == 7 ? 120 : 0);
                 tactus_internal_submit(
                     core, timestamp, TACTUS_EVENT_WHEEL, 0, vertical, horizontal);
             } else {

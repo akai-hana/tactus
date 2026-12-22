@@ -10,7 +10,8 @@
  *
  * Threading summary:
  *   - tactus_create/destroy: one owner (game startup/shutdown).
- *   - tactus_set_capture: safe from the main/window thread; wakeable.
+ *   - tactus_set_capture: safe from the main/window thread; wakes the input
+ *     thread when the capture/focus state changes.
  *   - tactus_drain: single consumer (simulation/input service thread).
  *   - tactus_dropped_count: safe from any thread (approximate snapshot).
  *   - tactus_now_ns: safe from any thread, same clock as event timestamps.
@@ -25,8 +26,8 @@
  *     units (absolute/tablet reports are not emitted as relative motion).
  *   - wheel: 120 units per detent (matching Windows WHEEL_DELTA). Positive
  *     value is up/away from the user; positive value_y is right. X11 maps
- *     buttons 4/5 to +120/-120 and 6/7 to +120/-120 horizontal. Win32 emits
- *     the RAWMOUSE wheel delta directly.
+ *     buttons 4/5 to +120/-120 vertical and 6/7 to -120/+120 horizontal.
+ *     Win32 emits the RAWMOUSE wheel delta directly.
  *   - keys/buttons: portable tactus_key values. Keyboard keys are named by
  *     their unshifted key symbol; backends map native keycodes/key symbols to
  *     these names. Unmapped native codes are reported as TACTUS_KEY_UNKNOWN.
