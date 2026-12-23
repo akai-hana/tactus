@@ -49,3 +49,34 @@ test "AUTO returns a handle whether or not a backend initializes" {
         try std.testing.expect(caps.flags != 0);
     }
 }
+
+test "key helpers, names, and version constants are exposed" {
+    try std.testing.expectEqual(@as(u32, 0), tactus.version_major);
+    try std.testing.expectEqual(@as(u32, 1), tactus.version_minor);
+    try std.testing.expectEqual(@as(u32, 0), tactus.version_patch);
+    try std.testing.expectEqualStrings("0.1.0", tactus.version_string);
+
+    try std.testing.expectEqual(@as(tactus.Key, 23), tactus.key_w);
+    try std.testing.expectEqual(@as(tactus.Key, 124), tactus.key_mouse_forward);
+    try std.testing.expectEqualStrings("W", tactus.keyName(tactus.key_w));
+    try std.testing.expectEqualStrings("KP_ENTER", tactus.keyName(tactus.key_kp_enter));
+    try std.testing.expectEqualStrings("MOUSE_LEFT", tactus.keyName(tactus.key_mouse_left));
+    try std.testing.expectEqualStrings("UNKNOWN", tactus.keyName(tactus.key_unknown));
+
+    var event = tactus.Event{
+        .timestamp_ns = 0,
+        .type = tactus.event_key,
+        .code = tactus.key_w,
+        .value = 1,
+        .value_y = 0,
+        .flags = 0,
+    };
+    try std.testing.expect(tactus.eventIsDown(&event));
+    try std.testing.expect(!tactus.eventIsUp(&event));
+    try std.testing.expect(!tactus.eventIsSynthetic(&event));
+    event.value = 0;
+    event.flags = tactus.event_flag_synthetic;
+    try std.testing.expect(!tactus.eventIsDown(&event));
+    try std.testing.expect(tactus.eventIsUp(&event));
+    try std.testing.expect(tactus.eventIsSynthetic(&event));
+}

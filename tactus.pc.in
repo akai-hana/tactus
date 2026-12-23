@@ -1,0 +1,10 @@
+prefix=@TACTUS_PC_PREFIX@
+exec_prefix=${prefix}
+libdir=@TACTUS_PC_LIBDIR@
+includedir=@TACTUS_PC_INCLUDEDIR@
+
+Name: tactus
+Description: Portable raw input acquisition for real-time applications
+Version: @PROJECT_VERSION@
+Libs: -L${libdir} -ltactus @TACTUS_PC_LIBS@
+Cflags: -I${includedir}

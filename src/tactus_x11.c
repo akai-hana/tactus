@@ -206,10 +206,11 @@ static void x11_stop(tactus *core) {
 static void x11_wake(tactus *core) {
     x11_state *st = (x11_state *)core->backend;
     if (!st || st->wake_pipe[1] < 0) return;
-    atomic_store_explicit(&st->wake_pending, 1, memory_order_release);
+    if (atomic_exchange_explicit(&st->wake_pending, 1, memory_order_acq_rel) != 0) {
+        return;
+    }
     const unsigned char byte = 1;
-    const ssize_t rc = write(st->wake_pipe[1], &byte, 1);
-    (void)rc;
+    while (write(st->wake_pipe[1], &byte, 1) < 0 && errno == EINTR) {}
 }
 
 static void x11_drain_pipe(x11_state *st) {
@@ -229,7 +230,7 @@ static int x11_take_wake(x11_state *st) {
 }
 
 static void x11_drain_wake(x11_state *st) {
-    atomic_store_explicit(&st->wake_pending, 0, memory_order_release);
+    (void)atomic_exchange_explicit(&st->wake_pending, 0, memory_order_acq_rel);
     x11_drain_pipe(st);
 }
 

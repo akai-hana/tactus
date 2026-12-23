@@ -147,6 +147,72 @@ static void test_clock_shared_and_monotonic(void) {
     CHECK(tactus_now_ns() > 0);
 }
 
+static void test_public_helpers(void) {
+    CHECK_EQ(TACTUS_VERSION_MAJOR, 0);
+    CHECK_EQ(TACTUS_VERSION_MINOR, 1);
+    CHECK_EQ(TACTUS_VERSION_PATCH, 0);
+    CHECK(strcmp(TACTUS_VERSION_STRING, "0.1.0") == 0);
+
+    tactus_event key_down = make_event(TACTUS_EVENT_KEY, TACTUS_KEY_W, 1, 0);
+    tactus_event key_up = make_event(TACTUS_EVENT_KEY, TACTUS_KEY_W, 0, 0);
+    tactus_event mouse_down =
+        make_event(TACTUS_EVENT_MOUSE_BUTTON, TACTUS_KEY_MOUSE_LEFT, 1, 0);
+    tactus_event mouse_up =
+        make_event(TACTUS_EVENT_MOUSE_BUTTON, TACTUS_KEY_MOUSE_LEFT, 0, 0);
+    tactus_event motion = make_event(TACTUS_EVENT_MOUSE_MOTION, 0, 1, 2);
+    tactus_event wheel = make_event(TACTUS_EVENT_WHEEL, 0, 120, 0);
+    tactus_event synthetic = key_up;
+    synthetic.flags = TACTUS_EVENT_FLAG_SYNTHETIC;
+
+    CHECK(tactus_event_is_down(&key_down));
+    CHECK(!tactus_event_is_down(&key_up));
+    CHECK(!tactus_event_is_down(&motion));
+    CHECK(!tactus_event_is_down(&wheel));
+    CHECK(tactus_event_is_up(&key_up));
+    CHECK(!tactus_event_is_up(&key_down));
+    CHECK(!tactus_event_is_up(&motion));
+    CHECK(!tactus_event_is_up(&wheel));
+    CHECK(tactus_event_is_down(&mouse_down));
+    CHECK(tactus_event_is_up(&mouse_up));
+    CHECK(tactus_event_is_synthetic(&synthetic));
+    CHECK(!tactus_event_is_synthetic(&key_down));
+    CHECK(!tactus_event_is_down(NULL));
+    CHECK(!tactus_event_is_up(NULL));
+    CHECK(!tactus_event_is_synthetic(NULL));
+
+    CHECK(strcmp(tactus_key_name(TACTUS_KEY_A), "A") == 0);
+    CHECK(strcmp(tactus_key_name(TACTUS_KEY_Z), "Z") == 0);
+    CHECK(strcmp(tactus_key_name(TACTUS_KEY_0), "0") == 0);
+    CHECK(strcmp(tactus_key_name(TACTUS_KEY_9), "9") == 0);
+    CHECK(strcmp(tactus_key_name(TACTUS_KEY_F1), "F1") == 0);
+    CHECK(strcmp(tactus_key_name(TACTUS_KEY_F12), "F12") == 0);
+    CHECK(strcmp(tactus_key_name(TACTUS_KEY_ESCAPE), "ESCAPE") == 0);
+    CHECK(strcmp(tactus_key_name(TACTUS_KEY_CAPS_LOCK), "CAPS_LOCK") == 0);
+    CHECK(strcmp(tactus_key_name(TACTUS_KEY_LEFT_SHIFT), "LEFT_SHIFT") == 0);
+    CHECK(strcmp(tactus_key_name(TACTUS_KEY_SLASH), "SLASH") == 0);
+    CHECK(strcmp(tactus_key_name(TACTUS_KEY_PAGE_DOWN), "PAGE_DOWN") == 0);
+    CHECK(strcmp(tactus_key_name(TACTUS_KEY_KP_0), "KP_0") == 0);
+    CHECK(strcmp(tactus_key_name(TACTUS_KEY_KP_9), "KP_9") == 0);
+    CHECK(strcmp(tactus_key_name(TACTUS_KEY_KP_ENTER), "KP_ENTER") == 0);
+    CHECK(strcmp(tactus_key_name(TACTUS_KEY_NUM_LOCK), "NUM_LOCK") == 0);
+    CHECK(strcmp(tactus_key_name(TACTUS_KEY_PRINT_SCREEN), "PRINT_SCREEN") == 0);
+    CHECK(strcmp(tactus_key_name(TACTUS_KEY_MENU), "MENU") == 0);
+    CHECK(strcmp(tactus_key_name(TACTUS_KEY_MOUSE_LEFT), "MOUSE_LEFT") == 0);
+    CHECK(strcmp(tactus_key_name(TACTUS_KEY_MOUSE_FORWARD), "MOUSE_FORWARD") == 0);
+    CHECK(strcmp(tactus_key_name(TACTUS_KEY_UNKNOWN), "UNKNOWN") == 0);
+    CHECK(strcmp(tactus_key_name((tactus_key)105), "UNKNOWN") == 0);
+    CHECK(strcmp(tactus_key_name((tactus_key)119), "UNKNOWN") == 0);
+    CHECK(strcmp(tactus_key_name(TACTUS_KEY_COUNT), "UNKNOWN") == 0);
+    CHECK(strcmp(tactus_key_name((tactus_key)999), "UNKNOWN") == 0);
+    CHECK(strcmp(tactus_key_name((tactus_key)-1), "UNKNOWN") == 0);
+
+    /* Every key in range except UNKNOWN and the reserved gap is named. */
+    for (int code = 1; code < TACTUS_KEY_COUNT; ++code) {
+        if (code >= 105 && code < 120) continue;
+        CHECK(strcmp(tactus_key_name((tactus_key)code), "UNKNOWN") != 0);
+    }
+}
+
 static void test_backend_selection(void) {
     tactus *none = tactus_create(TACTUS_BACKEND_NONE);
     CHECK(none != NULL);
@@ -551,6 +617,7 @@ int main(void) {
     test_ring_order_and_wrap();
     test_ring_overflow_drops_oldest();
     test_clock_shared_and_monotonic();
+    test_public_helpers();
     test_backend_selection();
     test_fake_events_and_timestamps();
     test_capture_gating_and_synthetic_releases();

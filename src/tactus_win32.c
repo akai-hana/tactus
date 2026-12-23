@@ -364,7 +364,12 @@ static void win32_wait(tactus *core) {
         }
         if (result == WAIT_OBJECT_0 + 1) {
             MSG msg;
-            while (PeekMessageW(&msg, NULL, 0, 0, PM_REMOVE)) {
+            for (;;) {
+                if (tactus_internal_stopping(core) ||
+                    WaitForSingleObject(wake, 0) == WAIT_OBJECT_0) {
+                    return; /* let the core sync capture/stop before more input */
+                }
+                if (!PeekMessageW(&msg, NULL, 0, 0, PM_REMOVE)) break;
                 if (msg.message == WM_INPUT) {
                     handle_raw_input(core, (HRAWINPUT)msg.lParam);
                 } else {

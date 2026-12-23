@@ -1,7 +1,15 @@
 cmake_minimum_required(VERSION 3.16)
 project(tactus VERSION 0.1.0 LANGUAGES C)
 
-option(TACTUS_BUILD_TESTS "Build Tactus tests" ON)
+include(GNUInstallDirs)
+include(CMakePackageConfigHelpers)
+
+if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
+    set(TACTUS_BUILD_TESTS_DEFAULT ON)
+else()
+    set(TACTUS_BUILD_TESTS_DEFAULT OFF)
+endif()
+option(TACTUS_BUILD_TESTS "Build Tactus tests" ${TACTUS_BUILD_TESTS_DEFAULT})
 
 set(TACTUS_SOURCES
     src/tactus.c
@@ -15,15 +23,17 @@ elseif(UNIX AND NOT APPLE)
 endif()
 
 add_library(tactus STATIC ${TACTUS_SOURCES})
+add_library(tactus::tactus ALIAS tactus)
 target_compile_features(tactus PUBLIC c_std_11)
 set_target_properties(tactus PROPERTIES
     C_STANDARD 11
     C_STANDARD_REQUIRED YES
     C_EXTENSIONS NO
+    POSITION_INDEPENDENT_CODE ON
 )
 target_include_directories(tactus PUBLIC
     $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
-    $<INSTALL_INTERFACE:include>
+    $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>
 )
 if(MSVC)
     target_compile_options(tactus PRIVATE /W4)
@@ -31,20 +41,80 @@ else()
     target_compile_options(tactus PRIVATE -Wall -Wextra -Wpedantic)
 endif()
 
+set(TACTUS_PC_LIBS "")
 if(WIN32)
     target_compile_definitions(tactus PRIVATE TACTUS_HAS_WIN32=1)
     target_link_libraries(tactus PUBLIC user32)
+    set(TACTUS_PC_LIBS "-luser32")
 elseif(UNIX AND NOT APPLE)
     find_package(X11 REQUIRED)
     find_package(Threads REQUIRED)
+    if(NOT TARGET X11::Xi)
+        message(FATAL_ERROR "X11 Xi library not found (install the Xi development package)")
+    endif()
     target_compile_definitions(tactus PRIVATE TACTUS_HAS_X11=1)
-    target_include_directories(tactus PRIVATE ${X11_INCLUDE_DIR})
-    target_link_libraries(tactus PUBLIC ${X11_LIBRARIES} ${X11_Xi_LIB} Threads::Threads)
+    target_link_libraries(tactus PUBLIC X11::X11 X11::Xi Threads::Threads)
+    set(TACTUS_PC_LIBS "-lX11 -lXi -lpthread")
 endif()
 
-include(GNUInstallDirs)
-install(TARGETS tactus ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR})
+if(WIN32)
+    set(_tactus_pc_dir "${CMAKE_INSTALL_PREFIX}/${CMAKE_INSTALL_LIBDIR}/pkgconfig")
+elseif(IS_ABSOLUTE "${CMAKE_INSTALL_LIBDIR}")
+    set(_tactus_pc_dir "${CMAKE_INSTALL_LIBDIR}/pkgconfig")
+else()
+    set(_tactus_pc_dir "${CMAKE_INSTALL_PREFIX}/${CMAKE_INSTALL_LIBDIR}/pkgconfig")
+endif()
+file(RELATIVE_PATH TACTUS_PC_PREFIX_REL "${_tactus_pc_dir}" "${CMAKE_INSTALL_PREFIX}")
+string(REGEX REPLACE "/$" "" TACTUS_PC_PREFIX_REL "${TACTUS_PC_PREFIX_REL}")
+set(TACTUS_PC_PREFIX "\${pcfiledir}/${TACTUS_PC_PREFIX_REL}")
+if(IS_ABSOLUTE "${CMAKE_INSTALL_LIBDIR}")
+    set(TACTUS_PC_LIBDIR "${CMAKE_INSTALL_LIBDIR}")
+else()
+    set(TACTUS_PC_LIBDIR "\${prefix}/${CMAKE_INSTALL_LIBDIR}")
+endif()
+if(IS_ABSOLUTE "${CMAKE_INSTALL_INCLUDEDIR}")
+    set(TACTUS_PC_INCLUDEDIR "${CMAKE_INSTALL_INCLUDEDIR}")
+else()
+    set(TACTUS_PC_INCLUDEDIR "\${prefix}/${CMAKE_INSTALL_INCLUDEDIR}")
+endif()
+configure_file(tactus.pc.in tactus.pc @ONLY)
+
+set(TACTUS_CMAKE_INSTALL_DIR "${CMAKE_INSTALL_LIBDIR}/cmake/tactus")
+set(TACTUS_CMAKE_CONFIG "${CMAKE_CURRENT_BINARY_DIR}/tactusConfig.cmake")
+set(TACTUS_CMAKE_VERSION "${CMAKE_CURRENT_BINARY_DIR}/tactusConfigVersion.cmake")
+configure_package_config_file(
+    cmake/tactusConfig.cmake.in
+    "${TACTUS_CMAKE_CONFIG}"
+    INSTALL_DESTINATION "${TACTUS_CMAKE_INSTALL_DIR}"
+)
+if(PROJECT_VERSION_MAJOR EQUAL 0)
+    set(TACTUS_CMAKE_COMPATIBILITY SameMinorVersion)
+else()
+    set(TACTUS_CMAKE_COMPATIBILITY SameMajorVersion)
+endif()
+write_basic_package_version_file(
+    "${TACTUS_CMAKE_VERSION}"
+    VERSION "${PROJECT_VERSION}"
+    COMPATIBILITY "${TACTUS_CMAKE_COMPATIBILITY}"
+)
+
+install(TARGETS tactus EXPORT tactusTargets
+    ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR}
+)
 install(FILES include/tactus.h DESTINATION ${CMAKE_INSTALL_INCLUDEDIR})
+install(EXPORT tactusTargets
+    FILE tactusTargets.cmake
+    NAMESPACE tactus::
+    DESTINATION "${TACTUS_CMAKE_INSTALL_DIR}"
+)
+install(FILES
+    "${TACTUS_CMAKE_CONFIG}"
+    "${TACTUS_CMAKE_VERSION}"
+    DESTINATION "${TACTUS_CMAKE_INSTALL_DIR}"
+)
+install(FILES "${CMAKE_CURRENT_BINARY_DIR}/tactus.pc"
+    DESTINATION "${CMAKE_INSTALL_LIBDIR}/pkgconfig"
+)
 
 if(TACTUS_BUILD_TESTS)
     enable_testing()
@@ -54,7 +124,6 @@ if(TACTUS_BUILD_TESTS)
         target_compile_definitions(test_tactus PRIVATE TACTUS_HAS_WIN32=1)
     elseif(UNIX AND NOT APPLE)
         target_compile_definitions(test_tactus PRIVATE TACTUS_HAS_X11=1)
-        target_include_directories(test_tactus PRIVATE ${X11_INCLUDE_DIR})
     endif()
     add_test(NAME test_tactus COMMAND test_tactus)
 endif()

@@ -32,6 +32,7 @@ Tactus currently has backends for Windows (Raw Input) and Linux/X11 (XInput2 2.1
 - One set of key and mouse button codes for all OSes and platforms.
 - Raw relative mouse motion and wheel deltas.
 - When your application loses focus or cursor capture, Tactus stops emitting input and sends release events for held keys and buttons.
+- CMake package config (`find_package(tactus CONFIG)`) and pkg-config metadata for easy integration.
  
 Tactus only delivers input. Interpreting and acting on it is up to your application.
  
@@ -69,18 +70,30 @@ ctest --test-dir build --output-on-failure
 To use Tactus from another CMake project:
  
 ```cmake
-set(TACTUS_BUILD_TESTS OFF)
 add_subdirectory(tactus)
-target_link_libraries(your_app PRIVATE tactus)
+target_link_libraries(your_app PRIVATE tactus::tactus)
 ```
  
-To install the static library and header:
+Tests are built only when Tactus is the top-level project; set `TACTUS_BUILD_TESTS` to override.
+
+To install the static library, header, CMake package config, and pkg-config file:
  
 ```sh
 cmake --install build --prefix /usr/local
 ```
  
-No CMake package or pkg-config file is installed, so link the system libraries yourself (on Linux, `-ltactus -lX11 -lXi -lpthread`).
+Consumers can then use either CMake:
+
+```cmake
+find_package(tactus CONFIG REQUIRED)
+target_link_libraries(your_app PRIVATE tactus::tactus)
+```
+
+or pkg-config:
+
+```sh
+cc app.c $(pkg-config --cflags --libs tactus)
+```
  
 ### Direct compilation (Linux)
  
@@ -120,7 +133,7 @@ const tactus_dep = b.dependency("tactus", .{
 exe.root_module.addImport("tactus", tactus_dep.module("tactus"));
 ```
  
-The module includes the C sources and the backend and libraries for the target. The C header is exposed as `@import("tactus").c`.
+The module includes the C sources and the backend and libraries for the target. The C header is exposed as `@import("tactus").c`; the binding also exposes `tactus.key_*` constants, `keyName`, event helpers, and version constants.
  
 ## Usage
  
@@ -141,6 +154,8 @@ if (caps && caps->backend == TACTUS_BACKEND_NONE) {
     /* Use your own input path and log caps->unavailable_reason. */
 }
  
+/* Check TACTUS_VERSION_STRING for logging or compatibility checks. */
+
 /* Main/window thread: call on focus or cursor-capture changes. */
 tactus_set_capture(input, focused, captured);
  
@@ -151,7 +166,8 @@ while ((n = tactus_drain(input, events, 64)) > 0) {
     for (size_t i = 0; i < n; ++i) {
         const tactus_event *e = &events[i];
         if (e->type == TACTUS_EVENT_KEY && e->code == TACTUS_KEY_W) {
-            bool down = e->value != 0;
+            bool down = tactus_event_is_down(e);
+            (void)down;
             /* ... */
         }
     }
@@ -180,9 +196,9 @@ var events: [64]tactus.Event = undefined;
 while (true) {
     const n = tactus.drain(input, &events);
     if (n == 0) break;
-    for (events[0..n]) |e| {
-        if (e.type == tactus.event_key and e.code == tactus.c.TACTUS_KEY_W) {
-            const down = e.value != 0;
+    for (events[0..n]) |*e| {
+        if (e.type == tactus.event_key and e.code == tactus.key_w) {
+            const down = tactus.eventIsDown(e);
             _ = down;
         }
     }
@@ -210,7 +226,7 @@ typedef struct tactus_event {
 | `MOUSE_MOTION` | `dx`, positive is right | `dy`, positive is down |
 | `WHEEL` | vertical, positive is up (away from you) | horizontal, positive is right |
  
-`value` and `value_y` are the public header's field names: `value` is the primary value (key/button state, mouse `dx`, or vertical wheel delta), and `value_y` is the second axis (mouse `dy` or horizontal wheel delta).
+`value` and `value_y` are the public header's field names: `value` is the primary value (key/button state, mouse `dx`, or vertical wheel delta), and `value_y` is the second axis (mouse `dy` or horizontal wheel delta). Use `tactus_event_is_down`, `tactus_event_is_up`, and `tactus_event_is_synthetic` (or the Zig `eventIsDown`/`eventIsUp`/`eventIsSynthetic` wrappers) instead of open-coding those checks.
  
 - **Time:** `timestamp_ns` records when Tactus read the event, not when the device sent it.
 - **Order:** `tactus_drain` returns events oldest first.
@@ -222,7 +238,7 @@ typedef struct tactus_event {
  
 Key codes are named after US keys but follow the keyboard layout, not the physical key position. On Windows and X11, Tactus maps keys through the active keyboard layout (on X11, the active XKB group). On a French AZERTY layout, for example, the key where QWERTY has `Q` reports `TACTUS_KEY_A`, and the physical `W` position reports `TACTUS_KEY_Z`. Physical WASD therefore does not report `TACTUS_KEY_W`/`A`/`S`/`D` on AZERTY.
  
-Keys without a matching `tactus_key` report `TACTUS_KEY_UNKNOWN`. This includes layout symbols such as Cyrillic letters and most unshifted AZERTY number-row symbols. Mouse buttons use `TACTUS_KEY_MOUSE_*`. Keypad keys report `TACTUS_KEY_KP_*` regardless of Num Lock, and keypad Enter reports `TACTUS_KEY_KP_ENTER`.
+Keys without a matching `tactus_key` report `TACTUS_KEY_UNKNOWN`. This includes layout symbols such as Cyrillic letters and most unshifted AZERTY number-row symbols. Mouse buttons use `TACTUS_KEY_MOUSE_*`. Keypad keys report `TACTUS_KEY_KP_*` regardless of Num Lock, and keypad Enter reports `TACTUS_KEY_KP_ENTER`. `tactus_key_name` returns a stable uppercase name (`"W"`, `"F1"`, `"KP_ENTER"`, `"MOUSE_LEFT"`) for logging or configuration UI, and `"UNKNOWN"` for unknown or reserved codes. The Zig binding exposes key constants as `tactus.key_w`, `tactus.key_f1`, etc., plus `keyName`.
  
 ### Focus and capture
  

@@ -171,8 +171,18 @@ uint64_t tactus_ring_dropped(const tactus_ring *ring) {
 /* ------------------------------------------------------------------------- */
 
 static int core_is_active(const tactus *input) {
-    uint32_t state = atomic_load_explicit(&input->capture_state, memory_order_acquire);
+    const uint32_t state =
+        atomic_load_explicit(&input->capture_state, memory_order_acquire);
     return (state & 3u) == 3u;
+}
+
+/* Input thread only: reject events until pending capture-entry work (flush and
+ * held-state reset) has completed. */
+static int core_accepting_input(const tactus *input) {
+    if (!core_is_active(input)) return 0;
+    const uint64_t enter_epoch =
+        atomic_load_explicit(&input->enter_epoch, memory_order_acquire);
+    return enter_epoch == input->seen_enter_epoch;
 }
 
 static void release_all_held(tactus *input) {
@@ -195,11 +205,14 @@ static void release_all_held(tactus *input) {
 }
 
 static void core_sync_capture(tactus *input) {
+    /* Load state before epochs: set_capture() publishes epoch increments before
+     * the capture_state release store, so an acquire load of the new state
+     * guarantees subsequent epoch loads observe the matching transitions. */
+    const int active = core_is_active(input);
     const uint64_t release_epoch =
         atomic_load_explicit(&input->release_epoch, memory_order_acquire);
     const uint64_t enter_epoch =
         atomic_load_explicit(&input->enter_epoch, memory_order_acquire);
-    const int active = core_is_active(input);
     int released = 0;
 
     if (release_epoch != input->seen_release_epoch) {
@@ -209,9 +222,10 @@ static void core_sync_capture(tactus *input) {
     }
 
     if (enter_epoch != input->seen_enter_epoch) {
-        input->seen_enter_epoch = enter_epoch;
         if (input->ops && input->ops->flush) input->ops->flush(input);
         memset(input->held_kind, 0, sizeof(input->held_kind));
+        /* Publish only after flush and held-state reset are complete. */
+        input->seen_enter_epoch = enter_epoch;
     }
 
     if (!released && input->last_active && !active) {
@@ -231,7 +245,7 @@ void tactus_internal_submit(
     uint32_t code,
     int32_t value,
     int32_t value_y) {
-    if (!input || !core_is_active(input)) return;
+    if (!input || !core_accepting_input(input)) return;
     if (timestamp_ns == 0) timestamp_ns = tactus_now_ns();
 
     if (type == TACTUS_EVENT_KEY || type == TACTUS_EVENT_MOUSE_BUTTON) {
@@ -483,6 +497,93 @@ void tactus_destroy(tactus *input) {
 
 const tactus_capabilities *tactus_capabilities_get(const tactus *input) {
     return input ? &input->caps : NULL;
+}
+
+const char *tactus_key_name(tactus_key key) {
+    static const char *const letters[] = {
+        "A", "B", "C", "D", "E", "F", "G", "H", "I", "J", "K", "L", "M",
+        "N", "O", "P", "Q", "R", "S", "T", "U", "V", "W", "X", "Y", "Z"
+    };
+    static const char *const digits[] = {
+        "0", "1", "2", "3", "4", "5", "6", "7", "8", "9"
+    };
+    static const char *const function_keys[] = {
+        "F1", "F2", "F3", "F4", "F5", "F6",
+        "F7", "F8", "F9", "F10", "F11", "F12"
+    };
+    static const char *const keypad_digits[] = {
+        "KP_0", "KP_1", "KP_2", "KP_3", "KP_4",
+        "KP_5", "KP_6", "KP_7", "KP_8", "KP_9"
+    };
+
+    const unsigned code = (unsigned)key;
+    if (code >= TACTUS_KEY_A && code <= TACTUS_KEY_Z) {
+        return letters[code - TACTUS_KEY_A];
+    }
+    if (code >= TACTUS_KEY_0 && code <= TACTUS_KEY_9) {
+        return digits[code - TACTUS_KEY_0];
+    }
+    if (code >= TACTUS_KEY_F1 && code <= TACTUS_KEY_F12) {
+        return function_keys[code - TACTUS_KEY_F1];
+    }
+    if (code >= TACTUS_KEY_KP_0 && code <= TACTUS_KEY_KP_9) {
+        return keypad_digits[code - TACTUS_KEY_KP_0];
+    }
+
+    switch (code) {
+    case TACTUS_KEY_ESCAPE: return "ESCAPE";
+    case TACTUS_KEY_TAB: return "TAB";
+    case TACTUS_KEY_CAPS_LOCK: return "CAPS_LOCK";
+    case TACTUS_KEY_BACKSPACE: return "BACKSPACE";
+    case TACTUS_KEY_ENTER: return "ENTER";
+    case TACTUS_KEY_SPACE: return "SPACE";
+    case TACTUS_KEY_LEFT_SHIFT: return "LEFT_SHIFT";
+    case TACTUS_KEY_RIGHT_SHIFT: return "RIGHT_SHIFT";
+    case TACTUS_KEY_LEFT_CONTROL: return "LEFT_CONTROL";
+    case TACTUS_KEY_RIGHT_CONTROL: return "RIGHT_CONTROL";
+    case TACTUS_KEY_LEFT_ALT: return "LEFT_ALT";
+    case TACTUS_KEY_RIGHT_ALT: return "RIGHT_ALT";
+    case TACTUS_KEY_LEFT_SUPER: return "LEFT_SUPER";
+    case TACTUS_KEY_RIGHT_SUPER: return "RIGHT_SUPER";
+    case TACTUS_KEY_MINUS: return "MINUS";
+    case TACTUS_KEY_EQUAL: return "EQUAL";
+    case TACTUS_KEY_LEFT_BRACKET: return "LEFT_BRACKET";
+    case TACTUS_KEY_RIGHT_BRACKET: return "RIGHT_BRACKET";
+    case TACTUS_KEY_BACKSLASH: return "BACKSLASH";
+    case TACTUS_KEY_SEMICOLON: return "SEMICOLON";
+    case TACTUS_KEY_APOSTROPHE: return "APOSTROPHE";
+    case TACTUS_KEY_GRAVE: return "GRAVE";
+    case TACTUS_KEY_COMMA: return "COMMA";
+    case TACTUS_KEY_PERIOD: return "PERIOD";
+    case TACTUS_KEY_SLASH: return "SLASH";
+    case TACTUS_KEY_INSERT: return "INSERT";
+    case TACTUS_KEY_DELETE: return "DELETE";
+    case TACTUS_KEY_HOME: return "HOME";
+    case TACTUS_KEY_END: return "END";
+    case TACTUS_KEY_PAGE_UP: return "PAGE_UP";
+    case TACTUS_KEY_PAGE_DOWN: return "PAGE_DOWN";
+    case TACTUS_KEY_UP: return "UP";
+    case TACTUS_KEY_DOWN: return "DOWN";
+    case TACTUS_KEY_LEFT: return "LEFT";
+    case TACTUS_KEY_RIGHT: return "RIGHT";
+    case TACTUS_KEY_KP_DECIMAL: return "KP_DECIMAL";
+    case TACTUS_KEY_KP_DIVIDE: return "KP_DIVIDE";
+    case TACTUS_KEY_KP_MULTIPLY: return "KP_MULTIPLY";
+    case TACTUS_KEY_KP_SUBTRACT: return "KP_SUBTRACT";
+    case TACTUS_KEY_KP_ADD: return "KP_ADD";
+    case TACTUS_KEY_KP_ENTER: return "KP_ENTER";
+    case TACTUS_KEY_NUM_LOCK: return "NUM_LOCK";
+    case TACTUS_KEY_PRINT_SCREEN: return "PRINT_SCREEN";
+    case TACTUS_KEY_SCROLL_LOCK: return "SCROLL_LOCK";
+    case TACTUS_KEY_PAUSE: return "PAUSE";
+    case TACTUS_KEY_MENU: return "MENU";
+    case TACTUS_KEY_MOUSE_LEFT: return "MOUSE_LEFT";
+    case TACTUS_KEY_MOUSE_RIGHT: return "MOUSE_RIGHT";
+    case TACTUS_KEY_MOUSE_MIDDLE: return "MOUSE_MIDDLE";
+    case TACTUS_KEY_MOUSE_BACK: return "MOUSE_BACK";
+    case TACTUS_KEY_MOUSE_FORWARD: return "MOUSE_FORWARD";
+    default: return "UNKNOWN";
+    }
 }
 
 int tactus_set_capture(tactus *input, int focused, int captured) {
