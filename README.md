@@ -8,29 +8,33 @@
 
 </div>
 
-Tactus is a small C library that reads mouse and keyboard input on its own thread, so the application's frame rate doesn't limit how often input is read.
+## Overview
 
-Even when e.g. a game is rendered at 30 fps, Tactus will read a 1000 Hz mouse at 1000 Hz. Tactus timestamps each input event on arrival and queues it until the application collects it. To act on input faster than the frame rate, call `tactus_drain` from a loop that runs independently of rendering.
+Tactus is a small, cross-platform C library that reads mouse & keyboard input on its own thread, so the application's frame rate doesn't limit input capture.
 
-Tactus is completely multi-platform, including backends to support Windows (Raw Input), Linux/X11 (XInput2 2.1), Linux/Wayland (libinput + xkbcommon), Linux evdev, and macOS (IOHIDManager), sharing the same C API across all platforms, and an optional thin Zig binding for ergonomy if used on a Zig codebase.
+Input events are read and timestamped as the OS delivers them, keeping input capture independent of the main application's rendering rate.
 
-Its dependencies are `user32` on Windows; `IOKit`/`CoreFoundation`/`Carbon` system frameworks on macOS; `Xlib`/`Xi` for X11; `libinput`/`libudev`/`xkbcommon` for Wayland; and Linux input headers plus `pthreads` for evdev. When no backend is available or initialization fails, `tactus_create` still returns a handle that reports `TACTUS_BACKEND_NONE` so the application can use its own input path.
+It includes backends for Windows (Raw Input), Linux/X11 (XInput2 2.1), Linux/Wayland (libinput + xkbcommon), Linux evdev, and macOS (IOHIDManager), all sharing the same C API. Thin Zig bindings are also available for Zig codebases.
+
+When no backend is available or initialization fails, `tactus_create` still returns a handle that reports `TACTUS_BACKEND_NONE` so the application can use its own input path.
 
 > [!NOTE]
 > Tactus hasn't been extensively tested on platforms other than Linux. \
 > I've tried my best through virtualization, but I might've missed something. \
-> Testers, issues and PRs for the Windows/MacOS platforms are very welcome.
+> Testers, issues and PRs for the Windows/macOS platforms are very welcome.
 >
 > PRs to add bindings to other languages are also appreciated.
 
 ## Contents
 
+- [Overview](#overview)
 - [Features](#features)
 - [Known issues](#known-issues)
 - [Build](#build)
 - [Usage](#usage)
 - [Behavior](#behavior)
 - [Contributing](#contributing)
+- [Motivations](#motivations)
 - [License](#license)
 
 ## Features
@@ -61,7 +65,6 @@ Tactus only delivers input. Interpreting and acting on it is up to your applicat
 - Wayland has no protocol for global raw device input; clients only receive input while one of their own surfaces has focus. The Wayland backend therefore reads the Linux input stack through libinput (the same device layer Wayland compositors use), so it needs permission to open `/dev/input/event*` devices (for example the active session's logind/uaccess ACL or the `input` group). Without that access it fails to initialize and reports `TACTUS_BACKEND_NONE`.
 - The Wayland backend requires libinput 1.19+ and maps keys with xkbcommon's default keymap (respecting `XKB_DEFAULT_*` environment variables). A compositor layout configured only inside the compositor may not match that keymap.
 - Touchpad gestures and finger-scroll events are not mapped; the backend covers mice, keyboards, and wheel events.
-- `TACTUS_BACKEND_AUTO` prefers Wayland when `WAYLAND_DISPLAY` is set, including in XWayland sessions, so native Wayland windows receive input.
 
 **Linux (evdev)**
 
@@ -78,7 +81,9 @@ Tactus only delivers input. Interpreting and acting on it is up to your applicat
  
 Requires CMake 3.16+ or Zig 0.17.1+. Tested with Zig 0.17.1 and CMake 4.5.1.
 
-On Linux, the evdev backend needs only the kernel input headers and pthreads. CMake enables the X11 backend when Xlib/Xi development files are found and the Wayland backend when libinput (>= 1.19), libudev, and xkbcommon are found; missing optional libraries simply disable that backend. On Debian/Ubuntu the development packages are `libx11-dev libxi-dev libinput-dev libudev-dev libxkbcommon-dev`. On macOS no third-party libraries are needed: the backend uses the `IOKit`, `CoreFoundation`, and `Carbon` system frameworks.
+Platform dependencies are `user32` on Windows; `IOKit`/`CoreFoundation`/`Carbon` system frameworks on macOS; `Xlib`/`Xi` for X11; `libinput`/`libudev`/`xkbcommon` for Wayland; and Linux input headers plus `pthreads` for evdev.
+
+On Linux, CMake enables the X11 backend when Xlib/Xi development files are found and the Wayland backend when libinput (>= 1.19), libudev, and xkbcommon are found; missing optional libraries simply disable that backend. On Debian/Ubuntu the development packages are `libx11-dev libxi-dev libinput-dev libudev-dev libxkbcommon-dev`. On macOS, the backend uses the system frameworks listed above and needs no third-party libraries.
  
 ### CMake
  
@@ -136,7 +141,7 @@ cc -std=c11 -O2 -DTACTUS_HAS_WAYLAND=1 -Iinclude \
 ```
 
 On macOS, compile `src/tactus.c`, `src/tactus_fake.c`, and `src/tactus_macos.c`
-with `-DTACTUS_HAS_MACOS=1` and link
+with `-DTACTUS_HAS_MACOS=1 -Iinclude` and link
 `-framework IOKit -framework CoreFoundation -framework Carbon`.
  
 ### Zig
@@ -174,6 +179,8 @@ The module includes the C sources and the backend and libraries for the target. 
 ## Usage
  
 No events are emitted until you call `tactus_set_capture` with both `focused` and `captured` set.
+
+To act on input faster than the frame rate, call `tactus_drain` from a loop that runs independently of rendering.
  
 ### C
  
@@ -268,7 +275,7 @@ typedef struct tactus_event {
 - **Order:** `tactus_drain` returns events oldest first.
 - **Overflow:** a full ring drops its oldest events, and `tactus_dropped_count` counts them. A dropped press or release can leave your key state wrong.
 - **Mouse motion:** unaccelerated raw device counts. On X11, Tactus reads XInput2 raw values, rounds each value to the nearest integer, and ignores absolute valuators; on Windows and macOS, it ignores absolute position reports; on Wayland it uses libinput's unaccelerated deltas rounded to integers; on evdev it uses the kernel's relative `REL_X`/`REL_Y` values.
-- **Wheel:** one detent is 120 units (Windows `WHEEL_DELTA`). On X11, Tactus reports whole detents only and maps buttons 4/5 to +120/-120 vertical and 6/7 to -120/+120 horizontal. On Windows, it passes the device's delta through, which can be smaller than one detent. On Wayland and evdev, high-resolution/v120 deltas are passed through in 120-unit detent units; on macOS, HID wheel steps are scaled to 120 units per step.
+- **Wheel:** one detent is 120 units (Windows `WHEEL_DELTA`). On X11, Tactus reports whole detents only and maps buttons 4/5 to +120/-120 vertical and 6/7 to -120/+120 horizontal. On Windows, it passes the device's delta through, which can be smaller than one detent. On Wayland and evdev, high-resolution deltas are passed through in v120 units (120 per detent); on macOS, HID wheel steps are scaled to 120 units per step.
  
 ### Key codes
  
