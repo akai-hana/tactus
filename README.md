@@ -4,7 +4,7 @@
 
 ###### Mouse & keyboard raw input for real-time applications.
 
-<!-- image; don't know yet, might decide later -->
+<img alt="Tactus input thread, lock-free ring, 30 fps consumer, and synthetic release on capture loss" src="https://github.com/user-attachments/assets/b23fd490-953c-4e23-99c0-ca67e0c17e64" />
 
 </div>
 
