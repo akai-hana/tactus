@@ -11,12 +11,18 @@ fn addPlatformBackend(
     switch (target.result.os.tag) {
         .linux => {
             module.addCSourceFiles(.{
-                .files = &.{"src/tactus_x11.c"},
+                .files = &.{ "src/tactus_x11.c", "src/tactus_evdev.c", "src/tactus_wayland.c" },
                 .flags = c_flags,
             });
             module.addCMacro("TACTUS_HAS_X11", "1");
+            module.addCMacro("TACTUS_HAS_EVDEV", "1");
+            module.addCMacro("TACTUS_HAS_WAYLAND", "1");
             module.linkSystemLibrary("X11", .{});
             module.linkSystemLibrary("Xi", .{});
+            module.linkSystemLibrary("input", .{});
+            // Ubuntu's `udev.pc` is empty; link libudev directly.
+            module.linkSystemLibrary("udev", .{ .use_pkg_config = .no });
+            module.linkSystemLibrary("xkbcommon", .{});
             module.linkSystemLibrary("pthread", .{});
         },
         .windows => {
@@ -26,6 +32,16 @@ fn addPlatformBackend(
             });
             module.addCMacro("TACTUS_HAS_WIN32", "1");
             module.linkSystemLibrary("user32", .{});
+        },
+        .macos => {
+            module.addCSourceFiles(.{
+                .files = &.{"src/tactus_macos.c"},
+                .flags = c_flags,
+            });
+            module.addCMacro("TACTUS_HAS_MACOS", "1");
+            module.linkFramework("IOKit", .{});
+            module.linkFramework("CoreFoundation", .{});
+            module.linkFramework("Carbon", .{});
         },
         else => {},
     }

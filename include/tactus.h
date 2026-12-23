@@ -17,14 +17,16 @@
  * Units:
  *   - timestamp_ns: monotonic nanoseconds, same clock as tactus_now_ns().
  *   - mouse motion: relative unaccelerated device counts; +dx right, +dy down.
- *     X11 rounds raw values to nearest integer and ignores absolute valuators;
- *     Win32 ignores absolute mouse reports.
+ *     X11, Win32, Wayland, EVDEV, and macOS ignore absolute pointer reports;
+ *     X11 and Wayland round raw deltas to nearest integer.
  *   - wheel: 120 units per detent; +value up, +value_y right. X11 maps buttons
  *     4/5 to +/-120 vertical and 6/7 to -/+120 horizontal; Win32 passes through
- *     the RAWMOUSE delta.
+ *     the RAWMOUSE delta; Wayland/EVDEV pass through v120/high-resolution
+ *     deltas; macOS scales HID wheel steps to 120 units.
  *   - keys/buttons: portable tactus_key codes named by the active layout's
  *     unshifted symbol, not physical key position. Unmapped symbols report
- *     TACTUS_KEY_UNKNOWN.
+ *     TACTUS_KEY_UNKNOWN. EVDEV maps Linux key codes directly (layout
+ *     independent); Wayland maps through xkbcommon.
  */
 #ifndef TACTUS_H
 #define TACTUS_H
@@ -47,10 +49,11 @@ typedef enum tactus_backend {
     TACTUS_BACKEND_NONE = 0,
     TACTUS_BACKEND_AUTO = 1,       /* request only: choose best compiled backend */
     TACTUS_BACKEND_X11_XI2 = 2,
-    TACTUS_BACKEND_EVDEV = 3,      /* reserved, not implemented */
+    TACTUS_BACKEND_EVDEV = 3,      /* Linux /dev/input evdev */
     TACTUS_BACKEND_WIN32 = 4,
-    TACTUS_BACKEND_MACOS_HID = 5,  /* reserved, not implemented */
-    TACTUS_BACKEND_FAKE = 6        /* deterministic test backend */
+    TACTUS_BACKEND_MACOS_HID = 5,  /* macOS IOHIDManager */
+    TACTUS_BACKEND_FAKE = 6,       /* deterministic test backend */
+    TACTUS_BACKEND_WAYLAND = 7     /* Linux/Wayland via libinput */
 } tactus_backend;
 
 typedef enum tactus_event_type {

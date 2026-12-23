@@ -1,11 +1,7 @@
 @PACKAGE_INIT@
 
 include(CMakeFindDependencyMacro)
-if(UNIX AND NOT APPLE)
-    find_dependency(X11)
-    find_dependency(Threads)
-endif()
-
+@TACTUS_CMAKE_DEPS@
 include("${CMAKE_CURRENT_LIST_DIR}/tactusTargets.cmake")
 
 check_required_components(tactus)

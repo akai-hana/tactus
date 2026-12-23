@@ -11,6 +11,12 @@
 #ifdef TACTUS_HAS_WIN32
 #include <windows.h>
 #endif
+#ifdef TACTUS_HAS_EVDEV
+#include <linux/input-event-codes.h>
+#endif
+#ifdef TACTUS_HAS_WAYLAND
+#include <xkbcommon/xkbcommon-keysyms.h>
+#endif
 
 static int checks = 0;
 static int failures = 0;
@@ -239,8 +245,54 @@ static void test_backend_selection(void) {
         CHECK(none_again != NULL);
         tactus_destroy(none_again);
     }
+#ifndef TACTUS_HAS_EVDEV
     CHECK(tactus_create(TACTUS_BACKEND_EVDEV) == NULL);
+#else
+    {
+        tactus *evdev = tactus_create(TACTUS_BACKEND_EVDEV);
+        CHECK(evdev != NULL);
+        if (evdev) {
+            const tactus_capabilities *caps = tactus_capabilities_get(evdev);
+            CHECK(caps->backend == TACTUS_BACKEND_EVDEV ||
+                  caps->backend == TACTUS_BACKEND_NONE);
+            if (caps->backend == TACTUS_BACKEND_NONE) {
+                CHECK(caps->unavailable_reason != NULL);
+            }
+            tactus_destroy(evdev);
+        }
+    }
+#endif
+#ifndef TACTUS_HAS_MACOS
     CHECK(tactus_create(TACTUS_BACKEND_MACOS_HID) == NULL);
+#else
+    {
+        tactus *macos = tactus_create(TACTUS_BACKEND_MACOS_HID);
+        CHECK(macos != NULL);
+        if (macos) {
+            const tactus_capabilities *caps = tactus_capabilities_get(macos);
+            CHECK(caps->backend == TACTUS_BACKEND_MACOS_HID ||
+                  caps->backend == TACTUS_BACKEND_NONE);
+            tactus_destroy(macos);
+        }
+    }
+#endif
+#ifndef TACTUS_HAS_WAYLAND
+    CHECK(tactus_create(TACTUS_BACKEND_WAYLAND) == NULL);
+#else
+    {
+        tactus *wayland = tactus_create(TACTUS_BACKEND_WAYLAND);
+        CHECK(wayland != NULL);
+        if (wayland) {
+            const tactus_capabilities *caps = tactus_capabilities_get(wayland);
+            CHECK(caps->backend == TACTUS_BACKEND_WAYLAND ||
+                  caps->backend == TACTUS_BACKEND_NONE);
+            if (caps->backend == TACTUS_BACKEND_NONE) {
+                CHECK(caps->unavailable_reason != NULL);
+            }
+            tactus_destroy(wayland);
+        }
+    }
+#endif
 #ifndef TACTUS_HAS_X11
     CHECK(tactus_create(TACTUS_BACKEND_X11_XI2) == NULL);
 #else
@@ -608,6 +660,51 @@ static void test_backend_key_mapping(void) {
     CHECK_EQ(tactus_win32_raw_key_code(VK_CLEAR, 0x4C, 0), TACTUS_KEY_KP_5);
     CHECK_EQ(tactus_win32_raw_key_code(VK_DELETE, 0x53, 0), TACTUS_KEY_KP_DECIMAL);
     CHECK_EQ(tactus_win32_raw_key_code(VK_DELETE, 0x53, RI_KEY_E0), TACTUS_KEY_DELETE);
+#endif
+#ifdef TACTUS_HAS_EVDEV
+    CHECK_EQ(tactus_evdev_keycode_to_key(KEY_A), TACTUS_KEY_A);
+    CHECK_EQ(tactus_evdev_keycode_to_key(KEY_W), TACTUS_KEY_W);
+    CHECK_EQ(tactus_evdev_keycode_to_key(KEY_5), TACTUS_KEY_5);
+    CHECK_EQ(tactus_evdev_keycode_to_key(KEY_F12), TACTUS_KEY_F12);
+    CHECK_EQ(tactus_evdev_keycode_to_key(KEY_ESC), TACTUS_KEY_ESCAPE);
+    CHECK_EQ(tactus_evdev_keycode_to_key(KEY_LEFTSHIFT), TACTUS_KEY_LEFT_SHIFT);
+    CHECK_EQ(tactus_evdev_keycode_to_key(KEY_RIGHTCTRL), TACTUS_KEY_RIGHT_CONTROL);
+    CHECK_EQ(tactus_evdev_keycode_to_key(KEY_KP5), TACTUS_KEY_KP_5);
+    CHECK_EQ(tactus_evdev_keycode_to_key(KEY_KPENTER), TACTUS_KEY_KP_ENTER);
+    CHECK_EQ(tactus_evdev_keycode_to_key(KEY_SYSRQ), TACTUS_KEY_PRINT_SCREEN);
+    CHECK_EQ(tactus_evdev_keycode_to_key(0x2ff), TACTUS_KEY_UNKNOWN);
+    CHECK_EQ(tactus_evdev_button_to_key(BTN_LEFT), TACTUS_KEY_MOUSE_LEFT);
+    CHECK_EQ(tactus_evdev_button_to_key(BTN_RIGHT), TACTUS_KEY_MOUSE_RIGHT);
+    CHECK_EQ(tactus_evdev_button_to_key(BTN_MIDDLE), TACTUS_KEY_MOUSE_MIDDLE);
+    CHECK_EQ(tactus_evdev_button_to_key(BTN_SIDE), TACTUS_KEY_MOUSE_BACK);
+    CHECK_EQ(tactus_evdev_button_to_key(BTN_EXTRA), TACTUS_KEY_MOUSE_FORWARD);
+    CHECK_EQ(tactus_evdev_button_to_key(0x2ff), TACTUS_KEY_UNKNOWN);
+#endif
+#ifdef TACTUS_HAS_WAYLAND
+    CHECK_EQ(tactus_wayland_keysym_to_key(XKB_KEY_a), TACTUS_KEY_A);
+    CHECK_EQ(tactus_wayland_keysym_to_key(XKB_KEY_Z), TACTUS_KEY_Z);
+    CHECK_EQ(tactus_wayland_keysym_to_key(XKB_KEY_0), TACTUS_KEY_0);
+    CHECK_EQ(tactus_wayland_keysym_to_key(XKB_KEY_F12), TACTUS_KEY_F12);
+    CHECK_EQ(tactus_wayland_keysym_to_key(XKB_KEY_Shift_L), TACTUS_KEY_LEFT_SHIFT);
+    CHECK_EQ(tactus_wayland_keysym_to_key(XKB_KEY_Alt_R), TACTUS_KEY_RIGHT_ALT);
+    CHECK_EQ(tactus_wayland_keysym_to_key(XKB_KEY_KP_Enter), TACTUS_KEY_KP_ENTER);
+    CHECK_EQ(tactus_wayland_keysym_to_key(XKB_KEY_Print), TACTUS_KEY_PRINT_SCREEN);
+    CHECK_EQ(tactus_wayland_keysym_to_key(0x12345u), TACTUS_KEY_UNKNOWN);
+#endif
+#ifdef TACTUS_HAS_MACOS
+    /* Letter keys depend on the active macOS layout, so test layout-independent
+     * usages here. */
+    CHECK_EQ(tactus_macos_hid_usage_to_key(0x28), TACTUS_KEY_ENTER);
+    CHECK_EQ(tactus_macos_hid_usage_to_key(0x3A), TACTUS_KEY_F1);
+    CHECK_EQ(tactus_macos_hid_usage_to_key(0xE1), TACTUS_KEY_LEFT_SHIFT);
+    CHECK_EQ(tactus_macos_hid_usage_to_key(0x59), TACTUS_KEY_KP_1);
+    CHECK_EQ(tactus_macos_hid_usage_to_key(0x65), TACTUS_KEY_MENU);
+    CHECK_EQ(tactus_macos_hid_button_to_key(1), TACTUS_KEY_MOUSE_LEFT);
+    CHECK_EQ(tactus_macos_hid_button_to_key(2), TACTUS_KEY_MOUSE_RIGHT);
+    CHECK_EQ(tactus_macos_hid_button_to_key(3), TACTUS_KEY_MOUSE_MIDDLE);
+    CHECK_EQ(tactus_macos_hid_button_to_key(4), TACTUS_KEY_MOUSE_BACK);
+    CHECK_EQ(tactus_macos_hid_button_to_key(5), TACTUS_KEY_MOUSE_FORWARD);
+    CHECK_EQ(tactus_macos_hid_button_to_key(99), TACTUS_KEY_UNKNOWN);
 #endif
     CHECK(TACTUS_KEY_COUNT > TACTUS_KEY_MOUSE_FORWARD);
     CHECK(TACTUS_KEY_COUNT <= 256);

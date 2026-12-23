@@ -158,6 +158,23 @@ unsigned tactus_win32_raw_key_code(
     unsigned vkey, unsigned make_code, unsigned flags);
 #endif
 
+#ifdef TACTUS_HAS_EVDEV
+extern const tactus_backend_ops tactus_evdev_ops;
+unsigned tactus_evdev_keycode_to_key(unsigned keycode);
+unsigned tactus_evdev_button_to_key(unsigned button);
+#endif
+
+#ifdef TACTUS_HAS_WAYLAND
+extern const tactus_backend_ops tactus_wayland_ops;
+unsigned tactus_wayland_keysym_to_key(uint32_t keysym);
+#endif
+
+#ifdef TACTUS_HAS_MACOS
+extern const tactus_backend_ops tactus_macos_ops;
+unsigned tactus_macos_hid_usage_to_key(unsigned usage);
+unsigned tactus_macos_hid_button_to_key(unsigned usage);
+#endif
+
 /* Fake backend descriptor (always compiled). */
 extern const tactus_backend_ops tactus_fake_ops;
 

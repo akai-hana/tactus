@@ -16,6 +16,12 @@
 #ifdef _WIN32
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
+#elif defined(__APPLE__)
+#include <errno.h>
+#include <mach/mach_time.h>
+#include <sched.h>
+#include <time.h>
+#include <unistd.h>
 #else
 #include <errno.h>
 #include <sched.h>
@@ -66,6 +72,26 @@ uint64_t tactus_now_ns(void) {
     const uint64_t sec = c / f;
     const uint64_t rem = c % f;
     return sec * 1000000000ull + (rem * 1000000000ull) / f;
+#elif defined(__APPLE__)
+    static _Atomic uint64_t timebase_numer;
+    static _Atomic uint64_t timebase_denom;
+    uint64_t denom = atomic_load_explicit(&timebase_denom, memory_order_acquire);
+    if (denom == 0) {
+        mach_timebase_info_data_t info;
+        if (mach_timebase_info(&info) != KERN_SUCCESS || info.denom == 0) {
+            return 0;
+        }
+        atomic_store_explicit(
+            &timebase_numer, (uint64_t)info.numer, memory_order_relaxed);
+        atomic_store_explicit(
+            &timebase_denom, (uint64_t)info.denom, memory_order_release);
+        denom = (uint64_t)info.denom;
+    }
+    const uint64_t numer =
+        atomic_load_explicit(&timebase_numer, memory_order_relaxed);
+    const uint64_t ticks = (uint64_t)mach_absolute_time();
+    if (numer == denom) return ticks;
+    return (ticks / denom) * numer + ((ticks % denom) * numer) / denom;
 #else
     struct timespec ts;
     clock_gettime(CLOCK_MONOTONIC, &ts);
@@ -360,11 +386,35 @@ static const tactus_backend_ops *find_explicit_backend(
             *supported = 0;
             return NULL;
 #endif
+#ifdef TACTUS_HAS_EVDEV
+        case TACTUS_BACKEND_EVDEV:
+            return &tactus_evdev_ops;
+#else
+        case TACTUS_BACKEND_EVDEV:
+            *supported = 0;
+            return NULL;
+#endif
 #ifdef TACTUS_HAS_WIN32
         case TACTUS_BACKEND_WIN32:
             return &tactus_win32_ops;
 #else
         case TACTUS_BACKEND_WIN32:
+            *supported = 0;
+            return NULL;
+#endif
+#ifdef TACTUS_HAS_MACOS
+        case TACTUS_BACKEND_MACOS_HID:
+            return &tactus_macos_ops;
+#else
+        case TACTUS_BACKEND_MACOS_HID:
+            *supported = 0;
+            return NULL;
+#endif
+#ifdef TACTUS_HAS_WAYLAND
+        case TACTUS_BACKEND_WAYLAND:
+            return &tactus_wayland_ops;
+#else
+        case TACTUS_BACKEND_WAYLAND:
             *supported = 0;
             return NULL;
 #endif
@@ -374,16 +424,50 @@ static const tactus_backend_ops *find_explicit_backend(
     }
 }
 
+#if !defined(TACTUS_HAS_MACOS) && !defined(TACTUS_HAS_WIN32) && \
+    (defined(TACTUS_HAS_WAYLAND) || defined(TACTUS_HAS_X11))
+static int env_is_set(const char *name) {
+    const char *value = getenv(name);
+    return value != NULL && value[0] != '\0';
+}
+#endif
+
 static const tactus_backend_ops *find_auto_backend(tactus_backend *resolved) {
-#ifdef TACTUS_HAS_X11
-    *resolved = TACTUS_BACKEND_X11_XI2;
-    return &tactus_x11_ops;
+#if defined(TACTUS_HAS_MACOS)
+    *resolved = TACTUS_BACKEND_MACOS_HID;
+    return &tactus_macos_ops;
 #elif defined(TACTUS_HAS_WIN32)
     *resolved = TACTUS_BACKEND_WIN32;
     return &tactus_win32_ops;
 #else
+    /* On Linux/Unix prefer the backend matching the active display server.
+     * Wayland sessions often also export DISPLAY for XWayland, so check
+     * WAYLAND_DISPLAY first. Fall back to evdev on console/headless systems. */
+#if defined(TACTUS_HAS_WAYLAND)
+    if (env_is_set("WAYLAND_DISPLAY")) {
+        *resolved = TACTUS_BACKEND_WAYLAND;
+        return &tactus_wayland_ops;
+    }
+#endif
+#if defined(TACTUS_HAS_X11)
+    if (env_is_set("DISPLAY")) {
+        *resolved = TACTUS_BACKEND_X11_XI2;
+        return &tactus_x11_ops;
+    }
+#endif
+#if defined(TACTUS_HAS_EVDEV)
+    *resolved = TACTUS_BACKEND_EVDEV;
+    return &tactus_evdev_ops;
+#elif defined(TACTUS_HAS_WAYLAND)
+    *resolved = TACTUS_BACKEND_WAYLAND;
+    return &tactus_wayland_ops;
+#elif defined(TACTUS_HAS_X11)
+    *resolved = TACTUS_BACKEND_X11_XI2;
+    return &tactus_x11_ops;
+#else
     (void)resolved;
     return NULL;
+#endif
 #endif
 }
 

@@ -22,6 +22,7 @@ pub const backend_evdev: Backend = c.TACTUS_BACKEND_EVDEV;
 pub const backend_win32: Backend = c.TACTUS_BACKEND_WIN32;
 pub const backend_macos_hid: Backend = c.TACTUS_BACKEND_MACOS_HID;
 pub const backend_fake: Backend = c.TACTUS_BACKEND_FAKE;
+pub const backend_wayland: Backend = c.TACTUS_BACKEND_WAYLAND;
 
 pub const event_mouse_motion: EventType = c.TACTUS_EVENT_MOUSE_MOTION;
 pub const event_mouse_button: EventType = c.TACTUS_EVENT_MOUSE_BUTTON;
