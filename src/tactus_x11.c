@@ -2,11 +2,10 @@
 /*
  * Linux/X11 XInput2 raw input backend.
  *
- * Runs on the Tactus input thread: opens its own Display connection, selects
- * XI_RawMotion / XI_RawButton* / XI_RawKey* on the root window for all master
- * devices, and blocks in poll() on the X connection plus a wake pipe. No
- * special permissions are required; cursor capture/focus gating is owned by
- * the Tactus core and reported via tactus_set_capture().
+ * Runs on the input thread with its own Display connection. Selects raw
+ * pointer/keyboard events on the root window and blocks in poll() on the X
+ * connection plus a wake pipe. Focus/capture gating and synthetic releases
+ * belong to the core.
  */
 #if !defined(_WIN32)
 #define _POSIX_C_SOURCE 200809L
@@ -28,6 +27,12 @@
 #include <unistd.h>
 
 #define X11_DEVICE_CACHE_SIZE 32u
+#define X11_KEY_CACHE_GROUPS 4u
+#define X11_KEY_CACHE_KEYCODES 256u
+#define X11_KEY_CACHE_INVALID 0xFFu
+
+_Static_assert(TACTUS_KEY_COUNT < X11_KEY_CACHE_INVALID,
+               "tactus_key must fit in the X11 key cache");
 
 typedef struct x11_device_mode {
     int device_id;
@@ -38,7 +43,14 @@ typedef struct x11_device_mode {
 typedef struct x11_state {
     Display *dpy;
     int xi_opcode;
+    int xkb_event_base; /* -1 when XKB events are unavailable */
     int wake_pipe[2];
+    _Atomic int wake_pending;
+
+    /* Active XKB group and lazy keycode-to-tactus_key cache. */
+    unsigned group;
+    unsigned char key_cache[X11_KEY_CACHE_GROUPS][X11_KEY_CACHE_KEYCODES];
+
     x11_device_mode device_modes[X11_DEVICE_CACHE_SIZE];
     size_t device_mode_count;
     size_t device_mode_next;
@@ -48,6 +60,32 @@ static int32_t round_to_i32(double value) {
     if (value >= 2147483647.0) return 2147483647;
     if (value <= -2147483648.0) return -2147483648;
     return (int32_t)(value >= 0.0 ? value + 0.5 : value - 0.5);
+}
+
+static void x11_clear_key_cache(x11_state *st) {
+    memset(st->key_cache, X11_KEY_CACHE_INVALID, sizeof(st->key_cache));
+}
+
+static unsigned x11_query_group(Display *dpy) {
+    XkbStateRec state;
+    if (XkbGetState(dpy, XkbUseCoreKbd, &state) == Success) {
+        return (unsigned)state.group;
+    }
+    return 0;
+}
+
+static void x11_update_keyboard_state(x11_state *st, const XEvent *event) {
+    if (st->xkb_event_base >= 0 &&
+        event->type == st->xkb_event_base + XkbEventCode) {
+        const XkbEvent *xkb = (const XkbEvent *)event;
+        if (xkb->any.xkb_type == XkbStateNotify) {
+            st->group = (unsigned)xkb->state.group;
+        } else if (xkb->any.xkb_type == XkbMapNotify) {
+            x11_clear_key_cache(st);
+        }
+    } else if (event->type == MappingNotify) {
+        x11_clear_key_cache(st);
+    }
 }
 
 static int x11_start(tactus *core, char *err, size_t err_cap) {
@@ -64,8 +102,8 @@ static int x11_start(tactus *core, char *err, size_t err_cap) {
         return -1;
     }
 
-    // XI 2.1 delivers raw events regardless of grabs, including the pointer
-    // grab a game uses to capture the cursor on its own X connection.
+    /* XI 2.1 delivers raw events regardless of grabs, including the pointer
+     * grab a game uses to capture the cursor on its own X connection. */
     int major = 2, minor = 1;
     if (XIQueryVersion(dpy, &major, &minor) != Success ||
         major < 2 || (major == 2 && minor < 1)) {
@@ -74,17 +112,64 @@ static int x11_start(tactus *core, char *err, size_t err_cap) {
         return -1;
     }
 
-    int pipe_fds[2];
-    if (pipe(pipe_fds) != 0) {
+    int xkb_event_base = -1;
+    int xkb_opcode = 0, xkb_error = 0;
+    int xkb_major = XkbMajorVersion;
+    int xkb_minor = XkbMinorVersion;
+    if (XkbQueryExtension(dpy, &xkb_opcode, &xkb_event_base, &xkb_error,
+                          &xkb_major, &xkb_minor)) {
+        /* Track active layout group changes without per-key server roundtrips. */
+        XkbSelectEvents(
+            dpy,
+            XkbUseCoreKbd,
+            XkbStateNotifyMask | XkbMapNotifyMask,
+            XkbStateNotifyMask | XkbMapNotifyMask);
+        XkbSelectEventDetails(
+            dpy,
+            XkbUseCoreKbd,
+            XkbStateNotify,
+            XkbAllStateComponentsMask,
+            XkbGroupStateMask);
+        XkbSelectEventDetails(
+            dpy,
+            XkbUseCoreKbd,
+            XkbMapNotify,
+            XkbAllMapComponentsMask,
+            XkbAllMapComponentsMask);
+    } else {
+        xkb_event_base = -1;
+    }
+
+    x11_state *st = (x11_state *)calloc(1, sizeof(*st));
+    if (!st) {
+        snprintf(err, err_cap, "X11: state allocation failed");
+        XCloseDisplay(dpy);
+        return -1;
+    }
+    st->dpy = dpy;
+    st->xi_opcode = opcode;
+    st->xkb_event_base = xkb_event_base;
+    st->wake_pipe[0] = -1;
+    st->wake_pipe[1] = -1;
+    st->group = xkb_event_base >= 0 ? x11_query_group(dpy) : 0;
+    x11_clear_key_cache(st);
+    atomic_init(&st->wake_pending, 0);
+
+    if (pipe(st->wake_pipe) != 0) {
         snprintf(err, err_cap, "X11: cannot create wake pipe");
+        free(st);
         XCloseDisplay(dpy);
         return -1;
     }
     for (int i = 0; i < 2; ++i) {
-        int flags = fcntl(pipe_fds[i], F_GETFL, 0);
-        if (flags >= 0) fcntl(pipe_fds[i], F_SETFL, flags | O_NONBLOCK);
-        int fdflags = fcntl(pipe_fds[i], F_GETFD, 0);
-        if (fdflags >= 0) fcntl(pipe_fds[i], F_SETFD, fdflags | FD_CLOEXEC);
+        const int flags = fcntl(st->wake_pipe[i], F_GETFL, 0);
+        if (flags >= 0) {
+            (void)fcntl(st->wake_pipe[i], F_SETFL, flags | O_NONBLOCK);
+        }
+        const int fdflags = fcntl(st->wake_pipe[i], F_GETFD, 0);
+        if (fdflags >= 0) {
+            (void)fcntl(st->wake_pipe[i], F_SETFD, fdflags | FD_CLOEXEC);
+        }
     }
 
     unsigned char mask_bits[XIMaskLen(XI_LASTEVENT)];
@@ -96,25 +181,14 @@ static int x11_start(tactus *core, char *err, size_t err_cap) {
     XISetMask(mask_bits, XI_RawKeyRelease);
     XISetMask(mask_bits, XI_DeviceChanged);
 
-    XIEventMask event_mask;
-    event_mask.deviceid = XIAllMasterDevices;
-    event_mask.mask_len = (int)sizeof(mask_bits);
-    event_mask.mask = mask_bits;
+    XIEventMask event_mask = {
+        .deviceid = XIAllMasterDevices,
+        .mask_len = (int)sizeof(mask_bits),
+        .mask = mask_bits,
+    };
     XISelectEvents(dpy, DefaultRootWindow(dpy), &event_mask, 1);
     XSync(dpy, False);
 
-    x11_state *st = (x11_state *)calloc(1, sizeof(*st));
-    if (!st) {
-        close(pipe_fds[0]);
-        close(pipe_fds[1]);
-        XCloseDisplay(dpy);
-        snprintf(err, err_cap, "X11: state allocation failed");
-        return -1;
-    }
-    st->dpy = dpy;
-    st->xi_opcode = opcode;
-    st->wake_pipe[0] = pipe_fds[0];
-    st->wake_pipe[1] = pipe_fds[1];
     core->backend = st;
     return 0;
 }
@@ -132,31 +206,43 @@ static void x11_stop(tactus *core) {
 static void x11_wake(tactus *core) {
     x11_state *st = (x11_state *)core->backend;
     if (!st || st->wake_pipe[1] < 0) return;
-    unsigned char byte = 1;
-    ssize_t rc = write(st->wake_pipe[1], &byte, 1);
+    atomic_store_explicit(&st->wake_pending, 1, memory_order_release);
+    const unsigned char byte = 1;
+    const ssize_t rc = write(st->wake_pipe[1], &byte, 1);
     (void)rc;
 }
 
-static int x11_wake_pending(x11_state *st) {
-    struct pollfd pfd;
-    pfd.fd = st->wake_pipe[0];
-    pfd.events = POLLIN;
-    pfd.revents = 0;
-    return poll(&pfd, 1, 0) > 0 && (pfd.revents & POLLIN);
+static void x11_drain_pipe(x11_state *st) {
+    unsigned char buf[64];
+    while (read(st->wake_pipe[0], buf, sizeof(buf)) > 0) {}
+}
+
+static int x11_take_wake(x11_state *st) {
+    if (!atomic_load_explicit(&st->wake_pending, memory_order_acquire)) {
+        return 0;
+    }
+    if (!atomic_exchange_explicit(&st->wake_pending, 0, memory_order_acq_rel)) {
+        return 0;
+    }
+    x11_drain_pipe(st);
+    return 1;
 }
 
 static void x11_drain_wake(x11_state *st) {
-    unsigned char buf[64];
-    while (read(st->wake_pipe[0], buf, sizeof(buf)) > 0) {}
+    atomic_store_explicit(&st->wake_pending, 0, memory_order_release);
+    x11_drain_pipe(st);
 }
 
 static void x11_flush(tactus *core) {
     x11_state *st = (x11_state *)core->backend;
     if (!st || !st->dpy) return;
+
     XSync(st->dpy, False);
     while (XPending(st->dpy) > 0) {
         XEvent event;
         XNextEvent(st->dpy, &event);
+        /* Keep keyboard state current even though raw input is discarded. */
+        x11_update_keyboard_state(st, &event);
     }
     st->device_mode_count = 0;
     st->device_mode_next = 0;
@@ -170,8 +256,8 @@ int tactus_x11_button_to_wheel(
     switch (button) {
         case 4: v = 120; break;
         case 5: v = -120; break;
-        case 6: h = -120; break; /* X11 button 6 is horizontal scroll left. */
-        case 7: h = 120; break;  /* X11 button 7 is horizontal scroll right. */
+        case 6: h = -120; break; /* X11 button 6 scrolls left. */
+        case 7: h = 120; break;  /* X11 button 7 scrolls right. */
         default: return 0;
     }
     if (vertical) *vertical = v;
@@ -311,6 +397,24 @@ unsigned tactus_x11_keysym_to_key(unsigned long keysym) {
     }
 }
 
+static unsigned x11_keycode_to_key(
+    x11_state *st, KeyCode keycode, unsigned group) {
+    const unsigned keycode_index = (unsigned)keycode;
+    if (keycode_index < X11_KEY_CACHE_KEYCODES &&
+        group < X11_KEY_CACHE_GROUPS) {
+        unsigned char *cached = &st->key_cache[group][keycode_index];
+        if (*cached != X11_KEY_CACHE_INVALID) return *cached;
+        const KeySym symbol =
+            XkbKeycodeToKeysym(st->dpy, keycode, (int)group, 0);
+        const unsigned code =
+            tactus_x11_keysym_to_key((unsigned long)symbol);
+        *cached = (unsigned char)code;
+        return code;
+    }
+    const KeySym symbol = XkbKeycodeToKeysym(st->dpy, keycode, (int)group, 0);
+    return tactus_x11_keysym_to_key((unsigned long)symbol);
+}
+
 static unsigned x11_device_absolute_axes(x11_state *st, int device_id) {
     if (device_id <= 0) return 0;
 
@@ -353,23 +457,13 @@ static unsigned x11_device_absolute_axes(x11_state *st, int device_id) {
     return absolute_axes;
 }
 
-static unsigned x11_active_group(Display *dpy) {
-    XkbStateRec state;
-    if (XkbGetState(dpy, XkbUseCoreKbd, &state) == Success) {
-        return (unsigned)state.group;
-    }
-    return 0;
-}
-
 static void handle_xevent(tactus *core, x11_state *st, XEvent *event) {
+    x11_update_keyboard_state(st, event);
     if (event->type != GenericEvent) return;
     if (event->xcookie.extension != st->xi_opcode) return;
     if (!XGetEventData(st->dpy, &event->xcookie)) return;
 
-    const XIRawEvent *raw = (const XIRawEvent *)event->xcookie.data;
     const int evtype = event->xcookie.evtype;
-    const uint64_t timestamp = tactus_now_ns();
-
     switch (evtype) {
         case XI_DeviceChanged:
             st->device_mode_count = 0;
@@ -377,78 +471,87 @@ static void handle_xevent(tactus *core, x11_state *st, XEvent *event) {
             break;
 
         case XI_RawMotion: {
+            const XIRawEvent *raw = (const XIRawEvent *)event->xcookie.data;
+            const XIValuatorState *valuators = &raw->valuators;
+            const int source = raw->sourceid > 0 ? raw->sourceid : raw->deviceid;
+            const unsigned absolute_axes = x11_device_absolute_axes(st, source);
+
             double dx = 0.0;
             double dy = 0.0;
             int have_x = 0;
             int have_y = 0;
             int value_index = 0;
-            const XIValuatorState *valuators = &raw->valuators;
-            const int source = raw->sourceid > 0 ? raw->sourceid : raw->deviceid;
-            const unsigned absolute_axes = x11_device_absolute_axes(st, source);
 
             if (valuators->mask) {
                 for (int byte = 0; byte < valuators->mask_len; ++byte) {
-                    const unsigned char bits = valuators->mask[byte];
+                    const unsigned bits = valuators->mask[byte];
+                    if (bits == 0) continue;
                     for (int bit = 0; bit < 8; ++bit) {
                         if ((bits & (1u << bit)) == 0) continue;
                         const int axis = byte * 8 + bit;
-                        double value = 0.0;
-                        if (raw->raw_values) {
-                            value = raw->raw_values[value_index];
-                        } else if (valuators->values) {
-                            value = valuators->values[value_index];
-                        }
-                        if ((axis == 0 || axis == 1) &&
-                            (absolute_axes & (1u << (unsigned)axis)) == 0) {
-                            if (axis == 0) {
-                                dx = value;
-                                have_x = 1;
-                            } else {
-                                dy = value;
-                                have_y = 1;
+                        if (axis == 0 || axis == 1) {
+                            if ((absolute_axes & (1u << (unsigned)axis)) == 0) {
+                                double value = 0.0;
+                                if (raw->raw_values) {
+                                    value = raw->raw_values[value_index];
+                                } else if (valuators->values) {
+                                    value = valuators->values[value_index];
+                                }
+                                if (axis == 0) {
+                                    dx = value;
+                                    have_x = 1;
+                                } else {
+                                    dy = value;
+                                    have_y = 1;
+                                }
                             }
                         }
-                        value_index++;
+                        ++value_index;
                     }
                 }
             }
 
-            int32_t ix = have_x ? round_to_i32(dx) : 0;
-            int32_t iy = have_y ? round_to_i32(dy) : 0;
+            const int32_t ix = have_x ? round_to_i32(dx) : 0;
+            const int32_t iy = have_y ? round_to_i32(dy) : 0;
             if (ix != 0 || iy != 0) {
                 tactus_internal_submit(
-                    core, timestamp, TACTUS_EVENT_MOUSE_MOTION, 0, ix, iy);
+                    core, tactus_now_ns(), TACTUS_EVENT_MOUSE_MOTION, 0, ix, iy);
             }
             break;
         }
 
         case XI_RawButtonPress:
         case XI_RawButtonRelease: {
+            const XIRawEvent *raw = (const XIRawEvent *)event->xcookie.data;
             const int press = evtype == XI_RawButtonPress;
             const unsigned detail = (unsigned)raw->detail;
             int32_t vertical = 0;
             int32_t horizontal = 0;
             if (tactus_x11_button_to_wheel(detail, &vertical, &horizontal)) {
-                if (!press) break;
-                tactus_internal_submit(
-                    core, timestamp, TACTUS_EVENT_WHEEL, 0, vertical, horizontal);
+                if (press) {
+                    tactus_internal_submit(
+                        core, tactus_now_ns(), TACTUS_EVENT_WHEEL, 0,
+                        vertical, horizontal);
+                }
             } else {
-                unsigned code = tactus_x11_button_to_key(detail);
+                const unsigned code = tactus_x11_button_to_key(detail);
                 tactus_internal_submit(
-                    core, timestamp, TACTUS_EVENT_MOUSE_BUTTON, code, press ? 1 : 0, 0);
+                    core, tactus_now_ns(), TACTUS_EVENT_MOUSE_BUTTON,
+                    code, press ? 1 : 0, 0);
             }
             break;
         }
 
         case XI_RawKeyPress:
         case XI_RawKeyRelease: {
+            const XIRawEvent *raw = (const XIRawEvent *)event->xcookie.data;
             const int press = evtype == XI_RawKeyPress;
             const KeyCode keycode = (KeyCode)raw->detail;
-            const unsigned group = x11_active_group(st->dpy);
-            KeySym symbol = XkbKeycodeToKeysym(st->dpy, keycode, group, 0);
-            unsigned code = tactus_x11_keysym_to_key((unsigned long)symbol);
+            const unsigned code =
+                x11_keycode_to_key(st, keycode, st->group);
             tactus_internal_submit(
-                core, timestamp, TACTUS_EVENT_KEY, code, press ? 1 : 0, 0);
+                core, tactus_now_ns(), TACTUS_EVENT_KEY, code,
+                press ? 1 : 0, 0);
             break;
         }
 
@@ -465,19 +568,12 @@ static void x11_wait(tactus *core) {
 
     for (;;) {
         if (tactus_internal_stopping(core)) return;
-
-        if (x11_wake_pending(st)) {
-            x11_drain_wake(st);
-            return;
-        }
+        if (x11_take_wake(st)) return;
 
         if (XPending(st->dpy) > 0) {
             while (XPending(st->dpy) > 0) {
                 if (tactus_internal_stopping(core)) return;
-                if (x11_wake_pending(st)) {
-                    x11_drain_wake(st);
-                    return;
-                }
+                if (x11_take_wake(st)) return;
                 XEvent event;
                 XNextEvent(st->dpy, &event);
                 handle_xevent(core, st, &event);
@@ -485,15 +581,20 @@ static void x11_wait(tactus *core) {
             return;
         }
 
-        struct pollfd fds[2];
-        fds[0].fd = ConnectionNumber(st->dpy);
-        fds[0].events = POLLIN;
-        fds[0].revents = 0;
-        fds[1].fd = st->wake_pipe[0];
-        fds[1].events = POLLIN;
-        fds[1].revents = 0;
+        struct pollfd fds[2] = {
+            {
+                .fd = ConnectionNumber(st->dpy),
+                .events = POLLIN,
+                .revents = 0,
+            },
+            {
+                .fd = st->wake_pipe[0],
+                .events = POLLIN,
+                .revents = 0,
+            },
+        };
 
-        int rc = poll(fds, 2, -1);
+        const int rc = poll(fds, 2, -1);
         if (rc < 0) {
             if (errno == EINTR) continue;
             return;
@@ -502,12 +603,9 @@ static void x11_wait(tactus *core) {
             x11_drain_wake(st);
             return;
         }
-        if (fds[0].revents & POLLIN) {
-            continue;
-        }
-        if (fds[0].revents & (POLLHUP | POLLERR | POLLNVAL)) {
-            return;
-        }
+        if (fds[1].revents & (POLLHUP | POLLERR | POLLNVAL)) return;
+        if (fds[0].revents & POLLIN) continue;
+        if (fds[0].revents & (POLLHUP | POLLERR | POLLNVAL)) return;
     }
 }
 

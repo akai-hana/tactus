@@ -5,7 +5,6 @@ const c_flags = &.{ "-std=c11", "-Wall", "-Wextra", "-Wpedantic" };
 const core_sources = &.{ "src/tactus.c", "src/tactus_fake.c" };
 
 fn addPlatformBackend(
-    b: *std.Build,
     target: std.Build.ResolvedTarget,
     module: *std.Build.Module,
 ) void {
@@ -30,7 +29,6 @@ fn addPlatformBackend(
         },
         else => {},
     }
-    _ = b;
 }
 
 pub fn build(b: *std.Build) void {
@@ -57,7 +55,7 @@ pub fn build(b: *std.Build) void {
     mod.addImport("tactus_c", c_mod);
     mod.addIncludePath(b.path("include"));
     mod.addCSourceFiles(.{ .files = core_sources, .flags = c_flags });
-    addPlatformBackend(b, target, mod);
+    addPlatformBackend(target, mod);
 
     // Static C library for non-Zig consumers / installation.
     const lib_mod = b.createModule(.{
@@ -67,7 +65,7 @@ pub fn build(b: *std.Build) void {
     });
     lib_mod.addIncludePath(b.path("include"));
     lib_mod.addCSourceFiles(.{ .files = core_sources, .flags = c_flags });
-    addPlatformBackend(b, target, lib_mod);
+    addPlatformBackend(target, lib_mod);
     const lib = b.addLibrary(.{
         .name = "tactus",
         .linkage = .static,
@@ -101,7 +99,7 @@ pub fn build(b: *std.Build) void {
         .files = &.{ "src/tactus.c", "src/tactus_fake.c", "tests/test_tactus.c" },
         .flags = c_flags,
     });
-    addPlatformBackend(b, target, c_tests.root_module);
+    addPlatformBackend(target, c_tests.root_module);
     const run_c_tests = b.addRunArtifact(c_tests);
 
     const test_step = b.step("test", "Run C and Zig tests");

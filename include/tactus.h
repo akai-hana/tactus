@@ -1,40 +1,30 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 /*
- * Tactus - portable raw input acquisition for real-time games.
+ * Tactus - portable raw input acquisition for real-time applications.
  *
- * Tactus owns OS raw input devices, a dedicated input thread, timestamped
- * normalized events, a lock-free single-producer/single-consumer ring, and
- * focus/capture gating with synthetic release generation. It owns no gameplay
- * policy: bindings, action mapping, SOCD, simulation ticks, and rendering stay
- * in the consuming game.
+ * Owns OS raw input, a dedicated input thread, timestamped normalized events,
+ * a lock-free SPSC ring, and focus/capture gating with synthetic releases.
+ * Policy (bindings, action mapping, simulation ticks) belongs to the caller.
  *
- * Threading summary:
- *   - tactus_create/destroy: one owner (game startup/shutdown).
- *   - tactus_set_capture: safe from the main/window thread; when it changes
- *     the focus/capture state it wakes the input thread so releases/flushes
- *     happen promptly. Calling it with the current state is a no-op.
- *   - tactus_drain: single consumer (simulation/input service thread).
- *   - tactus_dropped_count: safe from any thread (approximate snapshot).
- *   - tactus_now_ns: safe from any thread, same clock as event timestamps.
- *   - capabilities returned by tactus_capabilities_get are immutable after
- *     tactus_create returns.
+ * Threading:
+ *   - tactus_create/destroy: one owner, at startup and shutdown.
+ *   - tactus_set_capture: one thread (usually window/main); wakes the input
+ *     thread on state changes. Repeating the current state is a no-op.
+ *   - tactus_drain: single consumer.
+ *   - tactus_capabilities_get, tactus_dropped_count, tactus_now_ns: any thread.
+ *     Capabilities are immutable after create; dropped_count is a snapshot.
  *
  * Units:
- *   - timestamps: monotonic nanoseconds on the same clock as tactus_now_ns().
- *   - mouse motion: relative, unaccelerated raw device counts. Positive dx is
- *     right, positive dy is down. X11/XInput2 reports raw_values in device
- *     units rounded to nearest integer and ignores absolute devices. Win32
- *     reports lLastX/lLastY raw mouse units (absolute/tablet reports are not
- *     emitted as relative motion).
- *   - wheel: 120 units per detent (matching Windows WHEEL_DELTA). Positive
- *     value is up/away from the user; positive value_y is right. X11 maps
- *     buttons 4/5 to +120/-120 vertical and 6/7 to -120/+120 horizontal.
- *     Win32 emits the RAWMOUSE wheel delta directly.
- *   - keys/buttons: portable tactus_key values. Keyboard keys are named by
- *     their unshifted key symbol in the active keyboard layout; backends map
- *     native keycodes/key symbols to these names. Unmapped layout symbols are
- *     reported as TACTUS_KEY_UNKNOWN. Key codes are layout-dependent, not
- *     physical key positions.
+ *   - timestamp_ns: monotonic nanoseconds, same clock as tactus_now_ns().
+ *   - mouse motion: relative unaccelerated device counts; +dx right, +dy down.
+ *     X11 rounds raw values to nearest integer and ignores absolute valuators;
+ *     Win32 ignores absolute mouse reports.
+ *   - wheel: 120 units per detent; +value up, +value_y right. X11 maps buttons
+ *     4/5 to +/-120 vertical and 6/7 to -/+120 horizontal; Win32 passes through
+ *     the RAWMOUSE delta.
+ *   - keys/buttons: portable tactus_key codes named by the active layout's
+ *     unshifted symbol, not physical key position. Unmapped symbols report
+ *     TACTUS_KEY_UNKNOWN.
  */
 #ifndef TACTUS_H
 #define TACTUS_H
@@ -74,11 +64,9 @@ typedef enum tactus_event_type {
 #define TACTUS_CAP_WHEEL      (1u << 2)
 #define TACTUS_CAP_RAW_MOTION (1u << 3)
 
-/*
- * Portable normalized key/button codes. Keyboard codes cover the common
- * keyboard; mouse buttons are namespaced at the end. UNKNOWN is reported for
- * native codes that do not map rather than silently aliasing another key.
- */
+/* Portable key/button codes. Keyboard codes follow the active layout's
+ * unshifted symbols; mouse buttons are namespaced at the end. UNKNOWN is
+ * reported for unmapped native codes rather than aliasing another key. */
 typedef enum tactus_key {
     TACTUS_KEY_UNKNOWN = 0,
 
@@ -224,44 +212,39 @@ typedef struct tactus_capabilities {
 /*
  * Create and start an input handle.
  *
- * TACTUS_BACKEND_AUTO selects the first compiled platform backend that
- * initializes and never selects TACTUS_BACKEND_FAKE. It returns a handle even
- * when no backend is available; capabilities then report TACTUS_BACKEND_NONE
- * and a non-NULL unavailable_reason, and the game should use its own fallback
- * input path. TACTUS_BACKEND_FAKE is always available for deterministic tests.
- *
- * An explicit backend that is compiled for this target but cannot initialize
- * also returns a handle reporting NONE and the reason. An invalid enum value
- * or an explicit backend that is not compiled into this target returns NULL.
- * Allocation/thread-start failure returns NULL.
+ * AUTO selects the target's platform backend (never FAKE). An unavailable or
+ * failed backend still returns a handle reporting TACTUS_BACKEND_NONE with a
+ * non-NULL unavailable_reason, so callers can fall back to their own input
+ * path. An explicit backend compiled for this target that fails to initialize
+ * behaves the same way. An invalid enum value, an uncompiled explicit backend,
+ * or allocation/thread-start failure returns NULL.
  */
 tactus *tactus_create(tactus_backend requested);
 
-/* Stop and join the input thread, release OS resources, and free the handle. */
+/* Stop and join the input thread, release backend resources, and free input. */
 void tactus_destroy(tactus *input);
 
-/* Immutable capabilities; valid until tactus_destroy. NULL is safe. */
+/* Immutable capabilities; valid until tactus_destroy. NULL input returns NULL. */
 const tactus_capabilities *tactus_capabilities_get(const tactus *input);
 
 /*
- * Update focus/capture gating from the main/window thread. Gameplay events are
- * emitted only while both focused and captured are non-zero. Losing capture or
- * focus synthesizes release events for held keys/buttons. Entering capture
- * flushes stale OS events. When the state changes, this function wakes the
- * input thread so the transition is handled promptly; an unchanged state is a
- * no-op. Returns 0 on success, -1 if input is NULL.
+ * Update focus/capture gating from one thread. Events are emitted only while
+ * both focused and captured are non-zero. Losing either synthesizes release
+ * events for held keys/buttons; entering both flushes stale OS events. State
+ * changes wake the input thread; an unchanged state is a no-op. Returns 0 on
+ * success, -1 if input is NULL.
  */
 int tactus_set_capture(tactus *input, int focused, int captured);
 
 /*
- * Drain up to capacity events in timestamp order. Single consumer only.
- * Never allocates. NULL input or output/capacity 0 returns 0. If the fixed ring
- * overflows, the oldest buffered events are dropped to preserve the newest
- * edges and counted by tactus_dropped_count.
+ * Drain up to capacity events oldest-first. Single consumer only; never
+ * allocates. NULL input or output/capacity 0 returns 0. On ring overflow the
+ * oldest buffered events are dropped to preserve the newest edges and counted
+ * by tactus_dropped_count.
  */
 size_t tactus_drain(tactus *input, tactus_event *out, size_t capacity);
 
-/* Number of events dropped due to ring overflow so far. */
+/* Number of events dropped by ring overflow so far. */
 uint64_t tactus_dropped_count(const tactus *input);
 
 /* Monotonic clock in nanoseconds shared by all event timestamps. */

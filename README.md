@@ -29,7 +29,7 @@ Tactus currently has backends for Windows (Raw Input) and Linux/X11 (XInput2 2.1
 - Dedicated input thread that sleeps until the OS delivers input.
 - Lock-free single-producer/single-consumer (SPSC) event ring holding 2048 events; `tactus_drain` never allocates.
 - A monotonic nanosecond timestamp on every event.
-- One set of key and mouse button codes for all OS'es and platforms.
+- One set of key and mouse button codes for all OSes and platforms.
 - Raw relative mouse motion and wheel deltas.
 - When your application loses focus or cursor capture, Tactus stops emitting input and sends release events for held keys and buttons.
  
@@ -253,13 +253,13 @@ Tactus does not grab or move the cursor; `tactus_set_capture` only tells it whet
  
 ## Contributing
  
-Pull requests are welcome, including bug fixes, bindings for other languages, or improvements of any sorts.
+Pull requests are welcome, including bug fixes, bindings for other languages, or improvements of any kind.
  
 ## Motivations
 
 This library was developed as part of a videogame I'm developing in [raylib](https://www.raylib.com/).
 
-On a quest to achieve the lowest possible input delays and possible latencies, I settled on the idea to multi-thread, and to separate the input thread from the main game rendering thread, similar to what [osu!lazer](https://github.com/ppy/osu-framework/wiki/Threading) does.
+On a quest to achieve the lowest possible input delays and latency, I settled on the idea to multi-thread, and to separate the input thread from the main game rendering thread, similar to what [osu!lazer](https://github.com/ppy/osu-framework/wiki/Threading) does.
  
 ## License
  

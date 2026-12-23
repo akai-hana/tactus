@@ -28,7 +28,7 @@ target_include_directories(tactus PUBLIC
 if(MSVC)
     target_compile_options(tactus PRIVATE /W4)
 else()
-    target_compile_options(tactus PRIVATE -Wall -Wextra)
+    target_compile_options(tactus PRIVATE -Wall -Wextra -Wpedantic)
 endif()
 
 if(WIN32)

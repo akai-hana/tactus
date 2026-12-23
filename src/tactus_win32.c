@@ -2,11 +2,10 @@
 /*
  * Windows Raw Input backend.
  *
- * Runs on the Tactus input thread: creates a message-only window, registers
- * raw mouse/keyboard devices with RIDEV_INPUTSINK, and waits on a wake event
- * together with the thread message queue. Reports are timestamped with
- * QueryPerformanceCounter via tactus_now_ns() on receipt. Focus/capture
- * gating and synthetic releases are owned by the Tactus core.
+ * Runs on the input thread: creates a message-only window, registers raw
+ * mouse/keyboard devices with RIDEV_INPUTSINK, and waits on a wake event plus
+ * the thread message queue. Reports are timestamped on receipt; capture gating
+ * and synthetic releases belong to the core.
  */
 #define WIN32_LEAN_AND_MEAN
 #include "tactus_internal.h"
@@ -24,7 +23,26 @@ typedef struct win32_state {
     ATOM class_atom;
 } win32_state;
 
-static const wchar_t *win32_class_name = L"TactusRawInputWindow";
+typedef struct win32_button_event {
+    USHORT mask;
+    unsigned key;
+    int press;
+} win32_button_event;
+
+static const wchar_t win32_class_name[] = L"TactusRawInputWindow";
+
+static const win32_button_event win32_button_events[] = {
+    { RI_MOUSE_LEFT_BUTTON_DOWN, TACTUS_KEY_MOUSE_LEFT, 1 },
+    { RI_MOUSE_LEFT_BUTTON_UP, TACTUS_KEY_MOUSE_LEFT, 0 },
+    { RI_MOUSE_RIGHT_BUTTON_DOWN, TACTUS_KEY_MOUSE_RIGHT, 1 },
+    { RI_MOUSE_RIGHT_BUTTON_UP, TACTUS_KEY_MOUSE_RIGHT, 0 },
+    { RI_MOUSE_MIDDLE_BUTTON_DOWN, TACTUS_KEY_MOUSE_MIDDLE, 1 },
+    { RI_MOUSE_MIDDLE_BUTTON_UP, TACTUS_KEY_MOUSE_MIDDLE, 0 },
+    { RI_MOUSE_BUTTON_4_DOWN, TACTUS_KEY_MOUSE_BACK, 1 },
+    { RI_MOUSE_BUTTON_4_UP, TACTUS_KEY_MOUSE_BACK, 0 },
+    { RI_MOUSE_BUTTON_5_DOWN, TACTUS_KEY_MOUSE_FORWARD, 1 },
+    { RI_MOUSE_BUTTON_5_UP, TACTUS_KEY_MOUSE_FORWARD, 0 },
+};
 
 unsigned tactus_win32_mouse_button_to_key(unsigned flag) {
     switch (flag) {
@@ -127,8 +145,8 @@ unsigned tactus_win32_raw_key_code(
         return extended ? TACTUS_KEY_KP_ENTER : TACTUS_KEY_ENTER;
     }
 
-    /* Numpad keys share scan codes with navigation keys when Num Lock is off.
-     * Navigation keys carry the E0 prefix and fall through to VKey mapping. */
+    /* Numpad keys share scan codes with navigation keys when Num Lock is off;
+     * navigation keys carry the E0 prefix and fall through to VKey mapping. */
     if (!extended) {
         switch (make_code) {
             case 0x52: return TACTUS_KEY_KP_0;
@@ -163,79 +181,68 @@ unsigned tactus_win32_raw_key_code(
     }
 }
 
-static void handle_raw_input(tactus *core, HRAWINPUT raw_handle, int emit) {
+static void handle_raw_input(tactus *core, HRAWINPUT raw_handle) {
     RAWINPUT raw;
     UINT size = (UINT)sizeof(raw);
-    UINT got = GetRawInputData(
+    const UINT got = GetRawInputData(
         raw_handle, RID_INPUT, &raw, &size, (UINT)sizeof(RAWINPUTHEADER));
     if (got == (UINT)-1 || got != size) return;
 
     if (raw.header.dwType == RIM_TYPEMOUSE) {
         const RAWMOUSE *mouse = &raw.data.mouse;
-        if (!emit) return;
         const uint64_t timestamp = tactus_now_ns();
 
         if ((mouse->usFlags & MOUSE_MOVE_ABSOLUTE) == 0) {
-            int32_t dx = (int32_t)mouse->lLastX;
-            int32_t dy = (int32_t)mouse->lLastY;
+            const int32_t dx = (int32_t)mouse->lLastX;
+            const int32_t dy = (int32_t)mouse->lLastY;
             if (dx != 0 || dy != 0) {
                 tactus_internal_submit(
                     core, timestamp, TACTUS_EVENT_MOUSE_MOTION, 0, dx, dy);
             }
         }
 
-        static const struct {
-            USHORT mask;
-            unsigned key;
-            int press;
-        } button_events[] = {
-            { RI_MOUSE_LEFT_BUTTON_DOWN, TACTUS_KEY_MOUSE_LEFT, 1 },
-            { RI_MOUSE_LEFT_BUTTON_UP, TACTUS_KEY_MOUSE_LEFT, 0 },
-            { RI_MOUSE_RIGHT_BUTTON_DOWN, TACTUS_KEY_MOUSE_RIGHT, 1 },
-            { RI_MOUSE_RIGHT_BUTTON_UP, TACTUS_KEY_MOUSE_RIGHT, 0 },
-            { RI_MOUSE_MIDDLE_BUTTON_DOWN, TACTUS_KEY_MOUSE_MIDDLE, 1 },
-            { RI_MOUSE_MIDDLE_BUTTON_UP, TACTUS_KEY_MOUSE_MIDDLE, 0 },
-            { RI_MOUSE_BUTTON_4_DOWN, TACTUS_KEY_MOUSE_BACK, 1 },
-            { RI_MOUSE_BUTTON_4_UP, TACTUS_KEY_MOUSE_BACK, 0 },
-            { RI_MOUSE_BUTTON_5_DOWN, TACTUS_KEY_MOUSE_FORWARD, 1 },
-            { RI_MOUSE_BUTTON_5_UP, TACTUS_KEY_MOUSE_FORWARD, 0 },
-        };
-        for (size_t i = 0; i < sizeof(button_events) / sizeof(button_events[0]); ++i) {
-            if ((mouse->usButtonFlags & button_events[i].mask) != 0) {
-                tactus_internal_submit(
-                    core, timestamp, TACTUS_EVENT_MOUSE_BUTTON,
-                    button_events[i].key, button_events[i].press, 0);
+        const USHORT flags = mouse->usButtonFlags;
+        if (flags != 0) {
+            for (size_t i = 0;
+                 i < sizeof(win32_button_events) / sizeof(win32_button_events[0]);
+                 ++i) {
+                const win32_button_event *be = &win32_button_events[i];
+                if ((flags & be->mask) != 0) {
+                    tactus_internal_submit(
+                        core, timestamp, TACTUS_EVENT_MOUSE_BUTTON,
+                        be->key, be->press, 0);
+                }
             }
-        }
 
-        if (mouse->usButtonFlags & RI_MOUSE_WHEEL) {
-            int32_t delta = (int32_t)(int16_t)mouse->usButtonData;
-            if (delta != 0) {
-                tactus_internal_submit(
-                    core, timestamp, TACTUS_EVENT_WHEEL, 0, delta, 0);
+            if (flags & RI_MOUSE_WHEEL) {
+                const int32_t delta = (int32_t)(int16_t)mouse->usButtonData;
+                if (delta != 0) {
+                    tactus_internal_submit(
+                        core, timestamp, TACTUS_EVENT_WHEEL, 0, delta, 0);
+                }
             }
-        }
-        if (mouse->usButtonFlags & RI_MOUSE_HWHEEL) {
-            int32_t delta = (int32_t)(int16_t)mouse->usButtonData;
-            if (delta != 0) {
-                tactus_internal_submit(
-                    core, timestamp, TACTUS_EVENT_WHEEL, 0, 0, delta);
+            if (flags & RI_MOUSE_HWHEEL) {
+                const int32_t delta = (int32_t)(int16_t)mouse->usButtonData;
+                if (delta != 0) {
+                    tactus_internal_submit(
+                        core, timestamp, TACTUS_EVENT_WHEEL, 0, 0, delta);
+                }
             }
         }
     } else if (raw.header.dwType == RIM_TYPEKEYBOARD) {
         const RAWKEYBOARD *kb = &raw.data.keyboard;
-        if (!emit) return;
         if (kb->VKey == 0 || kb->VKey == 0xFF) return;
         const uint64_t timestamp = tactus_now_ns();
-        unsigned code = tactus_win32_raw_key_code(
+        const unsigned code = tactus_win32_raw_key_code(
             kb->VKey, kb->MakeCode, kb->Flags);
-        int press = (kb->Flags & RI_KEY_BREAK) == 0;
+        const int press = (kb->Flags & RI_KEY_BREAK) == 0;
         tactus_internal_submit(
             core, timestamp, TACTUS_EVENT_KEY, code, press ? 1 : 0, 0);
     }
 }
 
-static LRESULT CALLBACK win32_window_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
+static LRESULT CALLBACK win32_window_proc(
+    HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     return DefWindowProcW(hwnd, msg, wp, lp);
 }
 
@@ -246,15 +253,17 @@ static int win32_start(tactus *core, char *err, size_t err_cap) {
         return -1;
     }
 
+    WNDCLASSEXW wc;
+    RAWINPUTDEVICE devices[2];
+
     st->wake_event = CreateEventW(NULL, FALSE, FALSE, NULL);
     if (!st->wake_event) {
-        snprintf(err, err_cap, "Win32: CreateEvent failed (%lu)", (unsigned long)GetLastError());
-        free(st);
-        return -1;
+        snprintf(err, err_cap, "Win32: CreateEvent failed (%lu)",
+                 (unsigned long)GetLastError());
+        goto fail;
     }
 
     st->instance = GetModuleHandleW(NULL);
-    WNDCLASSEXW wc;
     memset(&wc, 0, sizeof(wc));
     wc.cbSize = sizeof(wc);
     wc.lpfnWndProc = win32_window_proc;
@@ -262,24 +271,20 @@ static int win32_start(tactus *core, char *err, size_t err_cap) {
     wc.lpszClassName = win32_class_name;
     st->class_atom = RegisterClassExW(&wc);
     if (!st->class_atom && GetLastError() != ERROR_CLASS_ALREADY_EXISTS) {
-        snprintf(err, err_cap, "Win32: RegisterClass failed (%lu)", (unsigned long)GetLastError());
-        CloseHandle(st->wake_event);
-        free(st);
-        return -1;
+        snprintf(err, err_cap, "Win32: RegisterClass failed (%lu)",
+                 (unsigned long)GetLastError());
+        goto fail;
     }
 
     st->hwnd = CreateWindowExW(
         0, win32_class_name, L"", 0, 0, 0, 0, 0,
         HWND_MESSAGE, NULL, st->instance, NULL);
     if (!st->hwnd) {
-        snprintf(err, err_cap, "Win32: CreateWindow failed (%lu)", (unsigned long)GetLastError());
-        if (st->class_atom) UnregisterClassW(win32_class_name, st->instance);
-        CloseHandle(st->wake_event);
-        free(st);
-        return -1;
+        snprintf(err, err_cap, "Win32: CreateWindow failed (%lu)",
+                 (unsigned long)GetLastError());
+        goto fail;
     }
 
-    RAWINPUTDEVICE devices[2];
     devices[0].usUsagePage = 0x01; /* generic desktop controls */
     devices[0].usUsage = 0x02;     /* mouse */
     devices[0].dwFlags = RIDEV_INPUTSINK;
@@ -291,15 +296,18 @@ static int win32_start(tactus *core, char *err, size_t err_cap) {
     if (!RegisterRawInputDevices(devices, 2, (UINT)sizeof(RAWINPUTDEVICE))) {
         snprintf(err, err_cap, "Win32: RegisterRawInputDevices failed (%lu)",
                  (unsigned long)GetLastError());
-        DestroyWindow(st->hwnd);
-        if (st->class_atom) UnregisterClassW(win32_class_name, st->instance);
-        CloseHandle(st->wake_event);
-        free(st);
-        return -1;
+        goto fail;
     }
 
     core->backend = st;
     return 0;
+
+fail:
+    if (st->hwnd) DestroyWindow(st->hwnd);
+    if (st->class_atom) UnregisterClassW(win32_class_name, st->instance);
+    if (st->wake_event) CloseHandle(st->wake_event);
+    free(st);
+    return -1;
 }
 
 static void win32_stop(tactus *core) {
@@ -335,9 +343,7 @@ static void win32_flush(tactus *core) {
     if (!st) return;
     MSG msg;
     while (PeekMessageW(&msg, NULL, 0, 0, PM_REMOVE)) {
-        if (msg.message == WM_INPUT) {
-            handle_raw_input(core, (HRAWINPUT)msg.lParam, 0);
-        } else {
+        if (msg.message != WM_INPUT) {
             TranslateMessage(&msg);
             DispatchMessageW(&msg);
         }
@@ -351,7 +357,7 @@ static void win32_wait(tactus *core) {
     for (;;) {
         if (tactus_internal_stopping(core)) return;
         HANDLE wake = st->wake_event;
-        DWORD result = MsgWaitForMultipleObjects(
+        const DWORD result = MsgWaitForMultipleObjects(
             1, &wake, FALSE, INFINITE, QS_ALLINPUT);
         if (result == WAIT_OBJECT_0) {
             return; /* wake event (auto-reset) */
@@ -360,7 +366,7 @@ static void win32_wait(tactus *core) {
             MSG msg;
             while (PeekMessageW(&msg, NULL, 0, 0, PM_REMOVE)) {
                 if (msg.message == WM_INPUT) {
-                    handle_raw_input(core, (HRAWINPUT)msg.lParam, 1);
+                    handle_raw_input(core, (HRAWINPUT)msg.lParam);
                 } else {
                     TranslateMessage(&msg);
                     DispatchMessageW(&msg);

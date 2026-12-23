@@ -40,12 +40,7 @@ static tactus_ring *make_ring(void) {
     tactus_ring *ring = (tactus_ring *)calloc(1, sizeof(*ring));
     CHECK(ring != NULL);
     if (!ring) return NULL;
-    atomic_init(&ring->head, 0);
-    atomic_init(&ring->tail, 0);
-    atomic_init(&ring->dropped, 0);
-    for (size_t i = 0; i < TACTUS_RING_CAPACITY; ++i) {
-        atomic_init(&ring->slots[i].stamp, 0);
-    }
+    tactus_ring_init(ring);
     return ring;
 }
 

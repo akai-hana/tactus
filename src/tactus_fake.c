@@ -1,9 +1,9 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 /*
- * Deterministic fake backend for Tactus tests. Events are injected from the
- * test thread into a mutex-protected queue, then normalized/submitted by the
- * real input thread. Barriers verify that pending capture/focus transitions
- * and earlier events have been handled.
+ * Deterministic fake backend for tests. The test thread enqueues commands into
+ * a mutex-protected queue; the input thread submits them through the normal
+ * core path. Barriers wait until earlier events and capture transitions have
+ * been handled.
  */
 #if !defined(_WIN32)
 #define _POSIX_C_SOURCE 200809L
@@ -25,6 +25,7 @@
 #endif
 
 #define FAKE_QUEUE_CAPACITY (TACTUS_RING_CAPACITY * 2u)
+#define FAKE_QUEUE_MASK (FAKE_QUEUE_CAPACITY - 1u)
 
 typedef struct fake_command {
     tactus_event event;
@@ -103,7 +104,7 @@ static int fake_enqueue(fake_state *st, const fake_command *cmd) {
         fake_unlock(st);
         return -1;
     }
-    size_t index = (st->head + st->count) % FAKE_QUEUE_CAPACITY;
+    size_t index = (st->head + st->count) & FAKE_QUEUE_MASK;
     st->queue[index] = *cmd;
     st->count++;
     fake_signal(st);
@@ -151,17 +152,17 @@ static void fake_wake(tactus *core) {
     fake_unlock(st);
 }
 
-/* Drop queued events when capture is entered, preserving barriers so a test's
- * post-transition barrier still completes after the flush. */
+/* Drop queued events on capture entry but keep barriers so a post-transition
+ * barrier still completes after the flush. */
 static void fake_flush(tactus *core) {
     fake_state *st = (fake_state *)core->backend;
     if (!st) return;
     fake_lock(st);
     size_t kept = 0;
     for (size_t i = 0; i < st->count; ++i) {
-        size_t src = (st->head + i) % FAKE_QUEUE_CAPACITY;
+        size_t src = (st->head + i) & FAKE_QUEUE_MASK;
         if (!st->queue[src].barrier) continue;
-        size_t dst = (st->head + kept) % FAKE_QUEUE_CAPACITY;
+        size_t dst = (st->head + kept) & FAKE_QUEUE_MASK;
         if (dst != src) st->queue[dst] = st->queue[src];
         kept++;
     }
@@ -198,7 +199,7 @@ static void fake_wait(tactus *core) {
         if (st->count == 0) break;
 
         fake_command cmd = st->queue[st->head];
-        st->head = (st->head + 1u) % FAKE_QUEUE_CAPACITY;
+        st->head = (st->head + 1u) & FAKE_QUEUE_MASK;
         st->count--;
         fake_unlock(st);
 
@@ -257,7 +258,7 @@ int tactus_fake_barrier(tactus *input, uint32_t timeout_ms) {
         return -1;
     }
     uint64_t target = ++st->enqueued_barriers;
-    size_t index = (st->head + st->count) % FAKE_QUEUE_CAPACITY;
+    size_t index = (st->head + st->count) & FAKE_QUEUE_MASK;
     memset(&st->queue[index], 0, sizeof(st->queue[index]));
     st->queue[index].barrier = 1;
     st->count++;

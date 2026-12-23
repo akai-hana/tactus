@@ -1,8 +1,7 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 /*
  * Tactus core: public API, lock-free SPSC ring, input thread lifecycle,
- * monotonic clock, focus/capture gating, held-state tracking, and synthetic
- * release generation.
+ * monotonic clock, capture gating, and synthetic release generation.
  */
 #if !defined(_WIN32)
 #define _POSIX_C_SOURCE 200809L
@@ -45,16 +44,25 @@ uint64_t tactus_now_ns(void) {
         return atomic_load_explicit(&test_clock_ns, memory_order_acquire);
     }
 #ifdef _WIN32
-    static _Atomic int freq_ready;
-    static LARGE_INTEGER freq;
-    if (!atomic_load_explicit(&freq_ready, memory_order_acquire)) {
+    static _Atomic uint64_t qpc_freq;
+    static _Atomic uint64_t qpc_mul;
+    uint64_t f = atomic_load_explicit(&qpc_freq, memory_order_acquire);
+    if (f == 0) {
+        LARGE_INTEGER freq;
         QueryPerformanceFrequency(&freq);
-        atomic_store_explicit(&freq_ready, 1, memory_order_release);
+        f = (uint64_t)freq.QuadPart;
+        const uint64_t mul = (f != 0 && 1000000000ull % f == 0)
+            ? 1000000000ull / f
+            : 0;
+        atomic_store_explicit(&qpc_mul, mul, memory_order_relaxed);
+        atomic_store_explicit(&qpc_freq, f, memory_order_release);
     }
+    if (f == 0) return 0;
     LARGE_INTEGER counter;
     QueryPerformanceCounter(&counter);
-    const uint64_t f = (uint64_t)freq.QuadPart;
     const uint64_t c = (uint64_t)counter.QuadPart;
+    const uint64_t mul = atomic_load_explicit(&qpc_mul, memory_order_relaxed);
+    if (mul != 0) return c * mul;
     const uint64_t sec = c / f;
     const uint64_t rem = c % f;
     return sec * 1000000000ull + (rem * 1000000000ull) / f;
@@ -69,21 +77,32 @@ uint64_t tactus_now_ns(void) {
 /* Lock-free SPSC ring (drop-oldest overflow)                                */
 /* ------------------------------------------------------------------------- */
 
+void tactus_ring_init(tactus_ring *ring) {
+    atomic_init(&ring->head, 0);
+    atomic_init(&ring->tail, 0);
+    atomic_init(&ring->dropped, 0);
+    for (size_t i = 0; i < TACTUS_RING_CAPACITY; ++i) {
+        atomic_init(&ring->slots[i].stamp, 0);
+    }
+}
+
 void tactus_ring_push(tactus_ring *ring, const tactus_event *event) {
     uint64_t head = atomic_load_explicit(&ring->head, memory_order_relaxed);
     uint64_t tail = atomic_load_explicit(&ring->tail, memory_order_acquire);
 
     while (head - tail >= TACTUS_RING_CAPACITY) {
         uint64_t expected = tail;
-        if (atomic_compare_exchange_weak_explicit(
+        if (atomic_compare_exchange_strong_explicit(
                 &ring->tail,
                 &expected,
-                expected + 1,
+                tail + 1,
                 memory_order_acq_rel,
                 memory_order_acquire)) {
             atomic_fetch_add_explicit(&ring->dropped, 1, memory_order_relaxed);
-            tail = expected + 1;
+            tail += 1;
         } else {
+            /* A spurious-free strong CAS only fails if the consumer advanced
+             * tail, which frees a slot and ends the loop. */
             tail = expected;
         }
     }
@@ -96,22 +115,34 @@ void tactus_ring_push(tactus_ring *ring, const tactus_event *event) {
 
 size_t tactus_ring_drain(tactus_ring *ring, tactus_event *out, size_t capacity) {
     size_t count = 0;
+    uint64_t tail = atomic_load_explicit(&ring->tail, memory_order_acquire);
+    /* Snapshot head once per batch so the producer's head cache line is not
+     * reloaded for every event; refresh only when this batch catches up. */
+    uint64_t head = atomic_load_explicit(&ring->head, memory_order_acquire);
+
     while (count < capacity) {
-        uint64_t tail = atomic_load_explicit(&ring->tail, memory_order_acquire);
-        uint64_t head = atomic_load_explicit(&ring->head, memory_order_acquire);
-        if (tail == head) break;
+        if (tail >= head) {
+            head = atomic_load_explicit(&ring->head, memory_order_acquire);
+            if (tail >= head) break;
+        }
 
-        /* The producer may have dropped this slot to make room; retry. */
-        if (head - tail > TACTUS_RING_CAPACITY) continue;
-
-        tactus_ring_slot *slot = &ring->slots[tail & TACTUS_RING_MASK];
-        if (atomic_load_explicit(&slot->stamp, memory_order_acquire) != tail + 1) {
+        /* A stale tail can trail the producer's overflow drops. */
+        if (head - tail > TACTUS_RING_CAPACITY) {
+            tail = atomic_load_explicit(&ring->tail, memory_order_acquire);
             continue;
         }
 
-        tactus_event event = slot->event;
+        tactus_ring_slot *slot = &ring->slots[tail & TACTUS_RING_MASK];
+        if (atomic_load_explicit(&slot->stamp, memory_order_acquire) != tail + 1) {
+            tail = atomic_load_explicit(&ring->tail, memory_order_acquire);
+            continue;
+        }
+
+        out[count] = slot->event;
         atomic_thread_fence(memory_order_acquire);
         if (atomic_load_explicit(&slot->stamp, memory_order_acquire) != tail + 1) {
+            /* The slot was overwritten while being copied; retry it. */
+            tail = atomic_load_explicit(&ring->tail, memory_order_acquire);
             continue;
         }
 
@@ -122,10 +153,11 @@ size_t tactus_ring_drain(tactus_ring *ring, tactus_event *out, size_t capacity) 
                 tail + 1,
                 memory_order_acq_rel,
                 memory_order_acquire)) {
+            tail = expected;
             continue;
         }
-
-        out[count++] = event;
+        ++count;
+        ++tail;
     }
     return count;
 }
@@ -135,7 +167,7 @@ uint64_t tactus_ring_dropped(const tactus_ring *ring) {
 }
 
 /* ------------------------------------------------------------------------- */
-/* Core state (input thread)                                                 */
+/* Capture gating and held-state tracking                                    */
 /* ------------------------------------------------------------------------- */
 
 static int core_is_active(const tactus *input) {
@@ -144,41 +176,45 @@ static int core_is_active(const tactus *input) {
 }
 
 static void release_all_held(tactus *input) {
-    uint64_t timestamp = tactus_now_ns();
+    const uint64_t timestamp = tactus_now_ns();
     for (unsigned code = 1; code < TACTUS_KEY_COUNT; ++code) {
-        uint8_t kind = input->held_kind[code];
+        const uint8_t kind = input->held_kind[code];
         if (kind == 0) continue;
         input->held_kind[code] = 0;
 
-        tactus_event event;
-        event.timestamp_ns = timestamp;
-        event.type = kind;
-        event.code = code;
-        event.value = 0;
-        event.value_y = 0;
-        event.flags = TACTUS_EVENT_FLAG_SYNTHETIC;
+        const tactus_event event = {
+            .timestamp_ns = timestamp,
+            .type = kind,
+            .code = code,
+            .value = 0,
+            .value_y = 0,
+            .flags = TACTUS_EVENT_FLAG_SYNTHETIC,
+        };
         tactus_ring_push(&input->ring, &event);
     }
 }
 
 static void core_sync_capture(tactus *input) {
-    uint64_t release_epoch = atomic_load_explicit(&input->release_epoch, memory_order_acquire);
-    uint64_t enter_epoch = atomic_load_explicit(&input->enter_epoch, memory_order_acquire);
-    int active = core_is_active(input);
+    const uint64_t release_epoch =
+        atomic_load_explicit(&input->release_epoch, memory_order_acquire);
+    const uint64_t enter_epoch =
+        atomic_load_explicit(&input->enter_epoch, memory_order_acquire);
+    const int active = core_is_active(input);
+    int released = 0;
 
     if (release_epoch != input->seen_release_epoch) {
         input->seen_release_epoch = release_epoch;
         release_all_held(input);
+        released = 1;
     }
 
     if (enter_epoch != input->seen_enter_epoch) {
         input->seen_enter_epoch = enter_epoch;
         if (input->ops && input->ops->flush) input->ops->flush(input);
-        /* Starting capture begins from a clean held state. */
         memset(input->held_kind, 0, sizeof(input->held_kind));
     }
 
-    if (input->last_active && !active) {
+    if (!released && input->last_active && !active) {
         release_all_held(input);
     }
     input->last_active = active;
@@ -195,9 +231,7 @@ void tactus_internal_submit(
     uint32_t code,
     int32_t value,
     int32_t value_y) {
-    if (!input) return;
-    if (!core_is_active(input)) return;
-
+    if (!input || !core_is_active(input)) return;
     if (timestamp_ns == 0) timestamp_ns = tactus_now_ns();
 
     if (type == TACTUS_EVENT_KEY || type == TACTUS_EVENT_MOUSE_BUTTON) {
@@ -207,13 +241,14 @@ void tactus_internal_submit(
         }
     }
 
-    tactus_event event;
-    event.timestamp_ns = timestamp_ns;
-    event.type = type;
-    event.code = code;
-    event.value = value;
-    event.value_y = value_y;
-    event.flags = 0;
+    const tactus_event event = {
+        .timestamp_ns = timestamp_ns,
+        .type = type,
+        .code = code,
+        .value = value,
+        .value_y = value_y,
+        .flags = 0,
+    };
     tactus_ring_push(&input->ring, &event);
 }
 
@@ -221,19 +256,30 @@ void tactus_internal_submit(
 /* Input thread lifecycle                                                    */
 /* ------------------------------------------------------------------------- */
 
+static void core_record_unavailable(tactus *input, const char *reason) {
+    input->caps.backend = TACTUS_BACKEND_NONE;
+    input->caps.flags = 0;
+    input->caps.backend_name = "none";
+    snprintf(input->reason, sizeof(input->reason), "%s", reason);
+    input->caps.unavailable_reason = input->reason;
+}
+
+static void thread_yield(void) {
+#ifdef _WIN32
+    SwitchToThread();
+#else
+    sched_yield();
+#endif
+}
+
 static void input_thread_main(tactus *input) {
     char err[TACTUS_REASON_CAPACITY];
     err[0] = '\0';
 
     if (!input->ops || input->ops->start(input, err, sizeof err) != 0) {
         input->init_ok = 0;
-        snprintf(input->init_error, sizeof input->init_error, "%s",
-                 err[0] ? err : "backend initialization failed");
-        input->caps.backend = TACTUS_BACKEND_NONE;
-        input->caps.flags = 0;
-        input->caps.backend_name = "none";
-        snprintf(input->reason, sizeof input->reason, "%s", input->init_error);
-        input->caps.unavailable_reason = input->reason;
+        core_record_unavailable(
+            input, err[0] ? err : "backend initialization failed");
         atomic_store_explicit(&input->ready, 1, memory_order_release);
         return;
     }
@@ -251,6 +297,10 @@ static void input_thread_main(tactus *input) {
         input->ops->wait(input);
     }
 
+    /* Do not free backend state until destroy's final wake has returned. */
+    while (!atomic_load_explicit(&input->wake_done, memory_order_acquire)) {
+        thread_yield();
+    }
     input->ops->stop(input);
 }
 
@@ -270,9 +320,7 @@ static void startup_sleep(void) {
 #ifdef _WIN32
     Sleep(0);
 #else
-    struct timespec ts;
-    ts.tv_sec = 0;
-    ts.tv_nsec = 1000000L; /* 1 ms; only during startup waiting for backend init */
+    const struct timespec ts = { .tv_sec = 0, .tv_nsec = 1000000L };
     nanosleep(&ts, NULL);
 #endif
 }
@@ -335,41 +383,53 @@ tactus *tactus_create(tactus_backend requested) {
 
     if (requested == TACTUS_BACKEND_AUTO) {
         ops = find_auto_backend(&resolved);
-    } else if (requested == TACTUS_BACKEND_NONE) {
-        ops = NULL;
-    } else {
+    } else if (requested != TACTUS_BACKEND_NONE) {
         int supported = 0;
         ops = find_explicit_backend(requested, &resolved, &supported);
         if (!supported) return NULL;
     }
 
-    tactus *input = (tactus *)calloc(1, sizeof(*input));
+    tactus *input = (tactus *)malloc(sizeof(*input));
     if (!input) return NULL;
+
+    input->caps = (tactus_capabilities){
+        .backend = TACTUS_BACKEND_NONE,
+        .flags = 0,
+        .backend_name = "none",
+        .unavailable_reason = NULL,
+    };
+    input->reason[0] = '\0';
+    input->ops = ops;
+    input->backend = NULL;
+    input->resolved_backend = resolved;
+    tactus_ring_init(&input->ring);
 
     atomic_init(&input->capture_state, 0);
     atomic_init(&input->release_epoch, 0);
     atomic_init(&input->enter_epoch, 0);
+
+    memset(input->held_kind, 0, sizeof(input->held_kind));
+    input->last_active = 0;
+    input->seen_release_epoch = 0;
+    input->seen_enter_epoch = 0;
+
     atomic_init(&input->stop, 0);
     atomic_init(&input->ready, 0);
-    atomic_init(&input->ring.head, 0);
-    atomic_init(&input->ring.tail, 0);
-    atomic_init(&input->ring.dropped, 0);
-    for (size_t i = 0; i < TACTUS_RING_CAPACITY; ++i) {
-        atomic_init(&input->ring.slots[i].stamp, 0);
-    }
+    atomic_init(&input->wake_done, 0);
+    input->init_ok = 0;
 
-    input->caps.backend = TACTUS_BACKEND_NONE;
-    input->caps.flags = 0;
-    input->caps.backend_name = "none";
-    input->ops = ops;
-    input->resolved_backend = resolved;
+#ifdef _WIN32
+    input->thread = NULL;
+#else
+    input->thread_started = 0;
+#endif
 
     if (!ops) {
-        const char *reason = requested == TACTUS_BACKEND_NONE
-            ? "raw input disabled (TACTUS_BACKEND_NONE requested)"
-            : "no raw input backend compiled for this target";
-        snprintf(input->reason, sizeof input->reason, "%s", reason);
-        input->caps.unavailable_reason = input->reason;
+        core_record_unavailable(
+            input,
+            requested == TACTUS_BACKEND_NONE
+                ? "raw input disabled (TACTUS_BACKEND_NONE requested)"
+                : "no raw input backend compiled for this target");
         return input;
     }
 
@@ -377,16 +437,16 @@ tactus *tactus_create(tactus_backend requested) {
     input->thread = CreateThread(NULL, 0, input_thread_proc, input, 0, NULL);
     if (!input->thread) {
         input->ops = NULL;
-        snprintf(input->reason, sizeof input->reason, "failed to start input thread");
-        input->caps.unavailable_reason = input->reason;
+        core_record_unavailable(input, "failed to start input thread");
         return input;
     }
 #else
-    int rc = pthread_create(&input->thread, NULL, input_thread_proc, input);
+    const int rc = pthread_create(&input->thread, NULL, input_thread_proc, input);
     if (rc != 0) {
         input->ops = NULL;
-        snprintf(input->reason, sizeof input->reason, "failed to start input thread (%d)", rc);
-        input->caps.unavailable_reason = input->reason;
+        char reason[64];
+        snprintf(reason, sizeof reason, "failed to start input thread (%d)", rc);
+        core_record_unavailable(input, reason);
         return input;
     }
     input->thread_started = 1;
@@ -402,10 +462,11 @@ void tactus_destroy(tactus *input) {
     if (!input) return;
 
     atomic_store_explicit(&input->stop, 1, memory_order_release);
+    if (input->ops && input->init_ok) {
+        input->ops->wake(input);
+        atomic_store_explicit(&input->wake_done, 1, memory_order_release);
+    }
     if (input->ops) {
-        if (input->init_ok) {
-            input->ops->wake(input);
-        }
 #ifdef _WIN32
         if (input->thread) {
             WaitForSingleObject((HANDLE)input->thread, INFINITE);
@@ -427,12 +488,14 @@ const tactus_capabilities *tactus_capabilities_get(const tactus *input) {
 int tactus_set_capture(tactus *input, int focused, int captured) {
     if (!input) return -1;
 
-    uint32_t old_state = atomic_load_explicit(&input->capture_state, memory_order_acquire);
-    uint32_t new_state = (focused ? 1u : 0u) | (captured ? 2u : 0u);
+    const uint32_t old_state =
+        atomic_load_explicit(&input->capture_state, memory_order_acquire);
+    const uint32_t new_state =
+        (focused ? 1u : 0u) | (captured ? 2u : 0u);
     if (old_state == new_state) return 0;
 
-    int old_active = (old_state & 3u) == 3u;
-    int new_active = (new_state & 3u) == 3u;
+    const int old_active = (old_state & 3u) == 3u;
+    const int new_active = (new_state & 3u) == 3u;
 
     if (old_active && !new_active) {
         atomic_fetch_add_explicit(&input->release_epoch, 1, memory_order_acq_rel);
