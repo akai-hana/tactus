@@ -4,7 +4,7 @@
 
 ###### Mouse & keyboard raw input for real-time applications.
 
-<img alt="Tactus input thread, lock-free ring, 30 fps consumer, and synthetic release on capture loss" src="https://github.com/user-attachments/assets/b23fd490-953c-4e23-99c0-ca67e0c17e64" />
+<img alt="Tactus reading X11/XInput2 raw mouse motion at about 950 Hz while a raylib 3D demo renders at 30 fps" src="https://github.com/user-attachments/assets/9b770083-7693-4aa1-b2ee-8e07cf4c3fde" />
 
 </div>
 
