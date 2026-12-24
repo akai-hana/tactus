@@ -2,20 +2,28 @@
 /*
  * macOS IOHIDManager raw input backend.
  *
- * Runs on the input thread: creates an IOHIDManager matched to mouse, pointer,
- * keyboard, and keypad devices, schedules it on the thread's CFRunLoop, and
- * submits relative pointer motion, buttons, wheel, and keys from IOHID callbacks.
- * A CFRunLoopSource wakes the loop for capture changes and shutdown.
- * Focus/capture gating and synthetic releases belong to the core.
+ * Runs on the input thread: creates an IOHIDManager matched to Generic Desktop
+ * pointer/mouse/joystick/gamepad/keyboard/keypad/multiaxis/system-control,
+ * Consumer Control, and generic/pen Digitizer collections, schedules it on the
+ * thread's CFRunLoop, enumerates input elements, and submits generic
+ * control/axis frames from IOHID value callbacks. Device matching/removal
+ * callbacks maintain hotplug state.
+ * Keyboard controls use physical USB HID usages without active layout
+ * translation. A CFRunLoopSource wakes the loop for capture changes and
+ * shutdown. Focus/capture gating and synthetic neutralization belong to the
+ * core.
  */
 #include "tactus_internal.h"
 
 #include <Availability.h>
-#include <Carbon/Carbon.h>
 #include <CoreFoundation/CoreFoundation.h>
+#include <IOKit/hid/IOHIDDevice.h>
+#include <IOKit/hid/IOHIDElement.h>
 #include <IOKit/hid/IOHIDKeys.h>
 #include <IOKit/hid/IOHIDManager.h>
 #include <IOKit/hid/IOHIDUsageTables.h>
+#include <IOKit/hid/IOHIDValue.h>
+#include <mach/mach_time.h>
 #if defined(__MAC_OS_X_VERSION_MAX_ALLOWED) && __MAC_OS_X_VERSION_MAX_ALLOWED >= 101500
 #include <IOKit/hid/IOHIDLib.h>
 #define TACTUS_MACOS_ACCESS_API 1
@@ -32,15 +40,73 @@
 #define MACOS_HID_PAGE_KEYBOARD 0x07u
 #define MACOS_HID_PAGE_BUTTON 0x09u
 #define MACOS_HID_PAGE_CONSUMER 0x0Cu
+#define MACOS_HID_PAGE_DIGITIZER 0x0Du
 
 #define MACOS_HID_USAGE_GD_POINTER 0x01u
 #define MACOS_HID_USAGE_GD_MOUSE 0x02u
+#define MACOS_HID_USAGE_GD_JOYSTICK 0x04u
+#define MACOS_HID_USAGE_GD_GAMEPAD 0x05u
 #define MACOS_HID_USAGE_GD_KEYBOARD 0x06u
 #define MACOS_HID_USAGE_GD_KEYPAD 0x07u
+#define MACOS_HID_USAGE_GD_MULTIAXIS 0x08u
+#define MACOS_HID_USAGE_GD_SYSTEM_CONTROL 0x80u
 #define MACOS_HID_USAGE_GD_X 0x30u
 #define MACOS_HID_USAGE_GD_Y 0x31u
+#define MACOS_HID_USAGE_GD_Z 0x32u
+#define MACOS_HID_USAGE_GD_RX 0x33u
+#define MACOS_HID_USAGE_GD_RY 0x34u
+#define MACOS_HID_USAGE_GD_RZ 0x35u
+#define MACOS_HID_USAGE_GD_SLIDER 0x36u
+#define MACOS_HID_USAGE_GD_DIAL 0x37u
 #define MACOS_HID_USAGE_GD_WHEEL 0x38u
+#define MACOS_HID_USAGE_GD_HAT_SWITCH 0x39u
+#define MACOS_HID_USAGE_CONSUMER_CONTROL 0x01u
 #define MACOS_HID_USAGE_CONSUMER_AC_PAN 0x0238u
+#define MACOS_HID_USAGE_DIGITIZER 0x01u
+#define MACOS_HID_USAGE_DIGITIZER_PEN 0x02u
+#define MACOS_HID_USAGE_DIGITIZER_TIP_SWITCH 0x42u
+
+enum {
+    MACOS_NATIVE_HID = 1
+};
+
+enum {
+    MACOS_PTR_X = 1,
+    MACOS_PTR_Y = 2,
+    MACOS_PTR_WHEEL_X = 3,
+    MACOS_PTR_WHEEL_Y = 4,
+    MACOS_PTR_BUTTON_LEFT = 5,
+    MACOS_PTR_BUTTON_RIGHT = 6,
+    MACOS_PTR_BUTTON_MIDDLE = 7,
+    MACOS_PTR_BUTTON_BACK = 8,
+    MACOS_PTR_BUTTON_FORWARD = 9
+};
+
+typedef struct macos_control_map {
+    uint32_t id;
+    IOHIDElementRef element;
+    uint32_t usage_page;
+    uint32_t usage;
+    uint32_t native_code;
+    tactus_control_kind kind;
+    tactus_control_role role;
+    int32_t logical_min;
+    int32_t logical_max;
+    int32_t target_min;
+    int32_t target_max;
+    int scale_120;
+    int has_last;
+    int32_t last_value;
+} macos_control_map;
+
+typedef struct macos_hid_device {
+    struct macos_state *owner;
+    IOHIDDeviceRef native;
+    tactus_device_token *token;
+    macos_control_map *controls;
+    size_t control_count;
+    size_t control_capacity;
+} macos_hid_device;
 
 typedef struct macos_state {
     tactus *core;
@@ -48,6 +114,12 @@ typedef struct macos_state {
     CFRunLoopRef run_loop;
     CFRunLoopSourceRef wake_source;
     _Atomic int wake_pending;
+    uint64_t timebase_numer;
+    uint64_t timebase_denom;
+    macos_hid_device **devices;
+    size_t device_count;
+    size_t device_capacity;
+    int flushing;
 } macos_state;
 
 static int32_t macos_clamp_i32(int64_t value) {
@@ -56,237 +128,646 @@ static int32_t macos_clamp_i32(int64_t value) {
     return (int32_t)value;
 }
 
-unsigned tactus_macos_hid_button_to_key(unsigned usage) {
+tactus_control_role tactus_macos_hid_button_to_role(unsigned usage) {
     switch (usage) {
-        case 1: return TACTUS_KEY_MOUSE_LEFT;
-        case 2: return TACTUS_KEY_MOUSE_RIGHT;
-        case 3: return TACTUS_KEY_MOUSE_MIDDLE;
-        case 4: return TACTUS_KEY_MOUSE_BACK;
-        case 5: return TACTUS_KEY_MOUSE_FORWARD;
-        default: return TACTUS_KEY_UNKNOWN;
+        case 1: return TACTUS_ROLE_POINTER_BUTTON_LEFT;
+        case 2: return TACTUS_ROLE_POINTER_BUTTON_RIGHT;
+        case 3: return TACTUS_ROLE_POINTER_BUTTON_MIDDLE;
+        case 4: return TACTUS_ROLE_POINTER_BUTTON_BACK;
+        case 5: return TACTUS_ROLE_POINTER_BUTTON_FORWARD;
+        default: return TACTUS_ROLE_NONE;
     }
 }
 
-static unsigned macos_unicode_to_key(UniChar ch) {
-    if (ch >= 'a' && ch <= 'z') {
-        return TACTUS_KEY_A + (unsigned)(ch - 'a');
-    }
-    if (ch >= 'A' && ch <= 'Z') {
-        return TACTUS_KEY_A + (unsigned)(ch - 'A');
-    }
-    if (ch >= '0' && ch <= '9') {
-        return TACTUS_KEY_0 + (unsigned)(ch - '0');
-    }
-    switch (ch) {
-        case '-': return TACTUS_KEY_MINUS;
-        case '=': return TACTUS_KEY_EQUAL;
-        case '[': return TACTUS_KEY_LEFT_BRACKET;
-        case ']': return TACTUS_KEY_RIGHT_BRACKET;
-        case '\\': return TACTUS_KEY_BACKSLASH;
-        case ';': return TACTUS_KEY_SEMICOLON;
-        case '\'': return TACTUS_KEY_APOSTROPHE;
-        case '`': return TACTUS_KEY_GRAVE;
-        case ',': return TACTUS_KEY_COMMA;
-        case '.': return TACTUS_KEY_PERIOD;
-        case '/': return TACTUS_KEY_SLASH;
-        case ' ': return TACTUS_KEY_SPACE;
-        default: return TACTUS_KEY_UNKNOWN;
-    }
-}
-
-/* USB HID keyboard usage -> Apple virtual keycode for the physical position,
- * used to look up the active layout's unshifted symbol with UCKeyTranslate. */
-static int macos_hid_usage_to_vk(unsigned usage) {
-    switch (usage) {
-        case 0x04: return kVK_ANSI_A;
-        case 0x05: return kVK_ANSI_B;
-        case 0x06: return kVK_ANSI_C;
-        case 0x07: return kVK_ANSI_D;
-        case 0x08: return kVK_ANSI_E;
-        case 0x09: return kVK_ANSI_F;
-        case 0x0A: return kVK_ANSI_G;
-        case 0x0B: return kVK_ANSI_H;
-        case 0x0C: return kVK_ANSI_I;
-        case 0x0D: return kVK_ANSI_J;
-        case 0x0E: return kVK_ANSI_K;
-        case 0x0F: return kVK_ANSI_L;
-        case 0x10: return kVK_ANSI_M;
-        case 0x11: return kVK_ANSI_N;
-        case 0x12: return kVK_ANSI_O;
-        case 0x13: return kVK_ANSI_P;
-        case 0x14: return kVK_ANSI_Q;
-        case 0x15: return kVK_ANSI_R;
-        case 0x16: return kVK_ANSI_S;
-        case 0x17: return kVK_ANSI_T;
-        case 0x18: return kVK_ANSI_U;
-        case 0x19: return kVK_ANSI_V;
-        case 0x1A: return kVK_ANSI_W;
-        case 0x1B: return kVK_ANSI_X;
-        case 0x1C: return kVK_ANSI_Y;
-        case 0x1D: return kVK_ANSI_Z;
-        case 0x1E: return kVK_ANSI_1;
-        case 0x1F: return kVK_ANSI_2;
-        case 0x20: return kVK_ANSI_3;
-        case 0x21: return kVK_ANSI_4;
-        case 0x22: return kVK_ANSI_5;
-        case 0x23: return kVK_ANSI_6;
-        case 0x24: return kVK_ANSI_7;
-        case 0x25: return kVK_ANSI_8;
-        case 0x26: return kVK_ANSI_9;
-        case 0x27: return kVK_ANSI_0;
-        case 0x2D: return kVK_ANSI_Minus;
-        case 0x2E: return kVK_ANSI_Equal;
-        case 0x2F: return kVK_ANSI_LeftBracket;
-        case 0x30: return kVK_ANSI_RightBracket;
-        case 0x31: return kVK_ANSI_Backslash;
-        case 0x32: return kVK_ANSI_Backslash;
-        case 0x33: return kVK_ANSI_Semicolon;
-        case 0x34: return kVK_ANSI_Quote;
-        case 0x35: return kVK_ANSI_Grave;
-        case 0x36: return kVK_ANSI_Comma;
-        case 0x37: return kVK_ANSI_Period;
-        case 0x38: return kVK_ANSI_Slash;
-        case 0x64: return kVK_ISO_Section;
-        default: return -1;
-    }
-}
-
-static unsigned macos_us_hid_usage_to_key(unsigned usage) {
+tactus_control_role tactus_macos_hid_usage_to_role(uint32_t usage) {
     if (usage >= 0x04 && usage <= 0x1D) {
-        return TACTUS_KEY_A + (usage - 0x04u);
+        return (tactus_control_role)(TACTUS_ROLE_KEY_A + (usage - 0x04u));
+    }
+    if (usage >= 0x3A && usage <= 0x45) {
+        return (tactus_control_role)(TACTUS_ROLE_KEY_F1 + (usage - 0x3Au));
     }
     switch (usage) {
-        case 0x1E: return TACTUS_KEY_1;
-        case 0x1F: return TACTUS_KEY_2;
-        case 0x20: return TACTUS_KEY_3;
-        case 0x21: return TACTUS_KEY_4;
-        case 0x22: return TACTUS_KEY_5;
-        case 0x23: return TACTUS_KEY_6;
-        case 0x24: return TACTUS_KEY_7;
-        case 0x25: return TACTUS_KEY_8;
-        case 0x26: return TACTUS_KEY_9;
-        case 0x27: return TACTUS_KEY_0;
-        case 0x2C: return TACTUS_KEY_SPACE;
-        case 0x2D: return TACTUS_KEY_MINUS;
-        case 0x2E: return TACTUS_KEY_EQUAL;
-        case 0x2F: return TACTUS_KEY_LEFT_BRACKET;
-        case 0x30: return TACTUS_KEY_RIGHT_BRACKET;
+        case 0x1E: return TACTUS_ROLE_KEY_1;
+        case 0x1F: return TACTUS_ROLE_KEY_2;
+        case 0x20: return TACTUS_ROLE_KEY_3;
+        case 0x21: return TACTUS_ROLE_KEY_4;
+        case 0x22: return TACTUS_ROLE_KEY_5;
+        case 0x23: return TACTUS_ROLE_KEY_6;
+        case 0x24: return TACTUS_ROLE_KEY_7;
+        case 0x25: return TACTUS_ROLE_KEY_8;
+        case 0x26: return TACTUS_ROLE_KEY_9;
+        case 0x27: return TACTUS_ROLE_KEY_0;
+
+        case 0x28: return TACTUS_ROLE_KEY_ENTER;
+        case 0x29: return TACTUS_ROLE_KEY_ESCAPE;
+        case 0x2A: return TACTUS_ROLE_KEY_BACKSPACE;
+        case 0x2B: return TACTUS_ROLE_KEY_TAB;
+        case 0x2C: return TACTUS_ROLE_KEY_SPACE;
+        case 0x39: return TACTUS_ROLE_KEY_CAPS_LOCK;
+
+        case 0x2D: return TACTUS_ROLE_KEY_MINUS;
+        case 0x2E: return TACTUS_ROLE_KEY_EQUAL;
+        case 0x2F: return TACTUS_ROLE_KEY_LEFT_BRACKET;
+        case 0x30: return TACTUS_ROLE_KEY_RIGHT_BRACKET;
         case 0x31:
         case 0x32:
-        case 0x64: return TACTUS_KEY_BACKSLASH;
-        case 0x33: return TACTUS_KEY_SEMICOLON;
-        case 0x34: return TACTUS_KEY_APOSTROPHE;
-        case 0x35: return TACTUS_KEY_GRAVE;
-        case 0x36: return TACTUS_KEY_COMMA;
-        case 0x37: return TACTUS_KEY_PERIOD;
-        case 0x38: return TACTUS_KEY_SLASH;
-        default: return TACTUS_KEY_UNKNOWN;
+        case 0x64: return TACTUS_ROLE_KEY_BACKSLASH;
+        case 0x33: return TACTUS_ROLE_KEY_SEMICOLON;
+        case 0x34: return TACTUS_ROLE_KEY_APOSTROPHE;
+        case 0x35: return TACTUS_ROLE_KEY_GRAVE;
+        case 0x36: return TACTUS_ROLE_KEY_COMMA;
+        case 0x37: return TACTUS_ROLE_KEY_PERIOD;
+        case 0x38: return TACTUS_ROLE_KEY_SLASH;
+
+        case 0x46: return TACTUS_ROLE_KEY_PRINT_SCREEN;
+        case 0x47: return TACTUS_ROLE_KEY_SCROLL_LOCK;
+        case 0x48: return TACTUS_ROLE_KEY_PAUSE;
+        case 0x49: return TACTUS_ROLE_KEY_INSERT;
+        case 0x4A: return TACTUS_ROLE_KEY_HOME;
+        case 0x4B: return TACTUS_ROLE_KEY_PAGE_UP;
+        case 0x4C: return TACTUS_ROLE_KEY_DELETE;
+        case 0x4D: return TACTUS_ROLE_KEY_END;
+        case 0x4E: return TACTUS_ROLE_KEY_PAGE_DOWN;
+        case 0x4F: return TACTUS_ROLE_KEY_RIGHT;
+        case 0x50: return TACTUS_ROLE_KEY_LEFT;
+        case 0x51: return TACTUS_ROLE_KEY_DOWN;
+        case 0x52: return TACTUS_ROLE_KEY_UP;
+        case 0x53: return TACTUS_ROLE_KEY_NUM_LOCK;
+
+        case 0x54: return TACTUS_ROLE_KEY_KP_DIVIDE;
+        case 0x55: return TACTUS_ROLE_KEY_KP_MULTIPLY;
+        case 0x56: return TACTUS_ROLE_KEY_KP_SUBTRACT;
+        case 0x57: return TACTUS_ROLE_KEY_KP_ADD;
+        case 0x58: return TACTUS_ROLE_KEY_KP_ENTER;
+        case 0x59: return TACTUS_ROLE_KEY_KP_1;
+        case 0x5A: return TACTUS_ROLE_KEY_KP_2;
+        case 0x5B: return TACTUS_ROLE_KEY_KP_3;
+        case 0x5C: return TACTUS_ROLE_KEY_KP_4;
+        case 0x5D: return TACTUS_ROLE_KEY_KP_5;
+        case 0x5E: return TACTUS_ROLE_KEY_KP_6;
+        case 0x5F: return TACTUS_ROLE_KEY_KP_7;
+        case 0x60: return TACTUS_ROLE_KEY_KP_8;
+        case 0x61: return TACTUS_ROLE_KEY_KP_9;
+        case 0x62: return TACTUS_ROLE_KEY_KP_0;
+        case 0x63: return TACTUS_ROLE_KEY_KP_DECIMAL;
+        case 0x65: return TACTUS_ROLE_KEY_MENU;
+
+        case 0xE0: return TACTUS_ROLE_KEY_LEFT_CONTROL;
+        case 0xE1: return TACTUS_ROLE_KEY_LEFT_SHIFT;
+        case 0xE2: return TACTUS_ROLE_KEY_LEFT_ALT;
+        case 0xE3: return TACTUS_ROLE_KEY_LEFT_SUPER;
+        case 0xE4: return TACTUS_ROLE_KEY_RIGHT_CONTROL;
+        case 0xE5: return TACTUS_ROLE_KEY_RIGHT_SHIFT;
+        case 0xE6: return TACTUS_ROLE_KEY_RIGHT_ALT;
+        case 0xE7: return TACTUS_ROLE_KEY_RIGHT_SUPER;
+        default: return TACTUS_ROLE_NONE;
     }
 }
 
-static unsigned macos_translate_usage_with_layout(unsigned usage) {
-    const int vk = macos_hid_usage_to_vk(usage);
-    if (vk < 0) return macos_us_hid_usage_to_key(usage);
-
-    TISInputSourceRef source = TISCopyCurrentKeyboardLayoutInputSource();
-    if (!source) return macos_us_hid_usage_to_key(usage);
-    CFDataRef data = (CFDataRef)TISGetInputSourceProperty(
-        source, kTISPropertyUnicodeKeyLayoutData);
-    if (!data) {
-        CFRelease(source);
-        return macos_us_hid_usage_to_key(usage);
-    }
-
-    const UCKeyboardLayout *layout =
-        (const UCKeyboardLayout *)CFDataGetBytePtr(data);
-    UInt32 dead_key_state = 0;
-    UniChar chars[4];
-    UniCharCount length = 0;
-    const OSStatus status = UCKeyTranslate(
-        layout, (UInt16)vk, kUCKeyActionDown, 0, (UInt32)LMGetKbdType(),
-        kUCKeyTranslateNoDeadKeysMask, &dead_key_state,
-        (UniCharCount)(sizeof(chars) / sizeof(chars[0])), &length, chars);
-    CFRelease(source);
-
-    if (status != noErr || length == 0) {
-        return macos_us_hid_usage_to_key(usage);
-    }
-    return macos_unicode_to_key(chars[0]);
-}
-
-unsigned tactus_macos_hid_usage_to_key(unsigned usage) {
+static tactus_control_role macos_gamepad_button_role(uint32_t usage) {
     switch (usage) {
-        case 0x28: return TACTUS_KEY_ENTER;
-        case 0x29: return TACTUS_KEY_ESCAPE;
-        case 0x2A: return TACTUS_KEY_BACKSPACE;
-        case 0x2B: return TACTUS_KEY_TAB;
-        case 0x2C: return TACTUS_KEY_SPACE;
-        case 0x39: return TACTUS_KEY_CAPS_LOCK;
+        case 1: return TACTUS_ROLE_GAMEPAD_SOUTH;
+        case 2: return TACTUS_ROLE_GAMEPAD_EAST;
+        case 3: return TACTUS_ROLE_GAMEPAD_WEST;
+        case 4: return TACTUS_ROLE_GAMEPAD_NORTH;
+        case 5: return TACTUS_ROLE_GAMEPAD_LEFT_SHOULDER;
+        case 6: return TACTUS_ROLE_GAMEPAD_RIGHT_SHOULDER;
+        case 7: return TACTUS_ROLE_GAMEPAD_SELECT;
+        case 8: return TACTUS_ROLE_GAMEPAD_START;
+        case 9: return TACTUS_ROLE_GAMEPAD_HOME;
+        case 10: return TACTUS_ROLE_GAMEPAD_LEFT_STICK_BUTTON;
+        case 11: return TACTUS_ROLE_GAMEPAD_RIGHT_STICK_BUTTON;
+        default: return TACTUS_ROLE_NONE;
+    }
+}
 
-        case 0x3A: case 0x3B: case 0x3C: case 0x3D:
-        case 0x3E: case 0x3F: case 0x40: case 0x41:
-        case 0x42: case 0x43: case 0x44: case 0x45:
-            return TACTUS_KEY_F1 + (usage - 0x3Au);
+static tactus_control_role macos_media_usage_role(uint32_t usage) {
+    switch (usage) {
+        case 0xB5: return TACTUS_ROLE_MEDIA_NEXT;
+        case 0xB6: return TACTUS_ROLE_MEDIA_PREVIOUS;
+        case 0xB7: return TACTUS_ROLE_MEDIA_STOP;
+        case 0xCD: return TACTUS_ROLE_MEDIA_PLAY_PAUSE;
+        case 0xE2: return TACTUS_ROLE_MEDIA_MUTE;
+        case 0xE9: return TACTUS_ROLE_MEDIA_VOLUME_UP;
+        case 0xEA: return TACTUS_ROLE_MEDIA_VOLUME_DOWN;
+        default: return TACTUS_ROLE_NONE;
+    }
+}
 
-        case 0x46: return TACTUS_KEY_PRINT_SCREEN;
-        case 0x47: return TACTUS_KEY_SCROLL_LOCK;
-        case 0x48: return TACTUS_KEY_PAUSE;
-        case 0x49: return TACTUS_KEY_INSERT;
-        case 0x4A: return TACTUS_KEY_HOME;
-        case 0x4B: return TACTUS_KEY_PAGE_UP;
-        case 0x4C: return TACTUS_KEY_DELETE;
-        case 0x4D: return TACTUS_KEY_END;
-        case 0x4E: return TACTUS_KEY_PAGE_DOWN;
-        case 0x4F: return TACTUS_KEY_RIGHT;
-        case 0x50: return TACTUS_KEY_LEFT;
-        case 0x51: return TACTUS_KEY_DOWN;
-        case 0x52: return TACTUS_KEY_UP;
-        case 0x53: return TACTUS_KEY_NUM_LOCK;
+static tactus_control_role macos_element_role(
+    uint32_t class_flags, uint32_t page, uint32_t usage, int axis) {
+    if (page == MACOS_HID_PAGE_KEYBOARD) {
+        return tactus_macos_hid_usage_to_role(usage);
+    }
+    if (page == MACOS_HID_PAGE_BUTTON) {
+        if ((class_flags & TACTUS_DEVICE_CLASS_POINTER) != 0) {
+            return tactus_macos_hid_button_to_role(usage);
+        }
+        if ((class_flags & TACTUS_DEVICE_CLASS_GAMEPAD) != 0) {
+            return macos_gamepad_button_role(usage);
+        }
+        return TACTUS_ROLE_NONE;
+    }
+    if (page == MACOS_HID_PAGE_CONSUMER) {
+        if (usage == MACOS_HID_USAGE_CONSUMER_AC_PAN) {
+            return axis ? TACTUS_ROLE_WHEEL_X : TACTUS_ROLE_NONE;
+        }
+        return macos_media_usage_role(usage);
+    }
+    if (page == MACOS_HID_PAGE_GENERIC_DESKTOP) {
+        if ((class_flags & TACTUS_DEVICE_CLASS_POINTER) != 0) {
+            if (usage == MACOS_HID_USAGE_GD_X) return TACTUS_ROLE_POINTER_X;
+            if (usage == MACOS_HID_USAGE_GD_Y) return TACTUS_ROLE_POINTER_Y;
+            if (usage == MACOS_HID_USAGE_GD_WHEEL) return TACTUS_ROLE_WHEEL_Y;
+        }
+        if ((class_flags & TACTUS_DEVICE_CLASS_GAMEPAD) != 0 &&
+            !axis) {
+            return TACTUS_ROLE_NONE;
+        }
+        if ((class_flags & TACTUS_DEVICE_CLASS_GAMEPAD) != 0) {
+            switch (usage) {
+                case MACOS_HID_USAGE_GD_X:
+                    return TACTUS_ROLE_GAMEPAD_LEFT_STICK_X;
+                case MACOS_HID_USAGE_GD_Y:
+                    return TACTUS_ROLE_GAMEPAD_LEFT_STICK_Y;
+                case MACOS_HID_USAGE_GD_RX:
+                    return TACTUS_ROLE_GAMEPAD_RIGHT_STICK_X;
+                case MACOS_HID_USAGE_GD_RY:
+                    return TACTUS_ROLE_GAMEPAD_RIGHT_STICK_Y;
+                case MACOS_HID_USAGE_GD_Z:
+                    return TACTUS_ROLE_GAMEPAD_LEFT_TRIGGER;
+                case MACOS_HID_USAGE_GD_RZ:
+                    return TACTUS_ROLE_GAMEPAD_RIGHT_TRIGGER;
+                default:
+                    break;
+            }
+        }
+        if ((class_flags & (TACTUS_DEVICE_CLASS_JOYSTICK |
+                            TACTUS_DEVICE_CLASS_MULTI_AXIS)) != 0) {
+            switch (usage) {
+                case MACOS_HID_USAGE_GD_X: return TACTUS_ROLE_JOYSTICK_X;
+                case MACOS_HID_USAGE_GD_Y: return TACTUS_ROLE_JOYSTICK_Y;
+                case MACOS_HID_USAGE_GD_Z: return TACTUS_ROLE_JOYSTICK_Z;
+                case MACOS_HID_USAGE_GD_RX: return TACTUS_ROLE_JOYSTICK_RX;
+                case MACOS_HID_USAGE_GD_RY: return TACTUS_ROLE_JOYSTICK_RY;
+                case MACOS_HID_USAGE_GD_RZ: return TACTUS_ROLE_JOYSTICK_RZ;
+                case MACOS_HID_USAGE_GD_SLIDER:
+                    return TACTUS_ROLE_JOYSTICK_SLIDER;
+                case MACOS_HID_USAGE_GD_DIAL:
+                    return TACTUS_ROLE_JOYSTICK_DIAL;
+                case MACOS_HID_USAGE_GD_WHEEL:
+                    return TACTUS_ROLE_JOYSTICK_WHEEL;
+                default: break;
+            }
+        }
+        return TACTUS_ROLE_NONE;
+    }
+    return TACTUS_ROLE_NONE;
+}
 
-        case 0x54: return TACTUS_KEY_KP_DIVIDE;
-        case 0x55: return TACTUS_KEY_KP_MULTIPLY;
-        case 0x56: return TACTUS_KEY_KP_SUBTRACT;
-        case 0x57: return TACTUS_KEY_KP_ADD;
-        case 0x58: return TACTUS_KEY_KP_ENTER;
-        case 0x59: return TACTUS_KEY_KP_1;
-        case 0x5A: return TACTUS_KEY_KP_2;
-        case 0x5B: return TACTUS_KEY_KP_3;
-        case 0x5C: return TACTUS_KEY_KP_4;
-        case 0x5D: return TACTUS_KEY_KP_5;
-        case 0x5E: return TACTUS_KEY_KP_6;
-        case 0x5F: return TACTUS_KEY_KP_7;
-        case 0x60: return TACTUS_KEY_KP_8;
-        case 0x61: return TACTUS_KEY_KP_9;
-        case 0x62: return TACTUS_KEY_KP_0;
-        case 0x63: return TACTUS_KEY_KP_DECIMAL;
-        case 0x65: return TACTUS_KEY_MENU;
+static uint32_t macos_top_level_class(uint32_t page, uint32_t usage) {
+    if (page == MACOS_HID_PAGE_GENERIC_DESKTOP) {
+        switch (usage) {
+            case MACOS_HID_USAGE_GD_POINTER:
+            case MACOS_HID_USAGE_GD_MOUSE:
+                return TACTUS_DEVICE_CLASS_POINTER;
+            case MACOS_HID_USAGE_GD_KEYBOARD:
+            case MACOS_HID_USAGE_GD_KEYPAD:
+                return TACTUS_DEVICE_CLASS_KEYBOARD;
+            case MACOS_HID_USAGE_GD_JOYSTICK:
+                return TACTUS_DEVICE_CLASS_JOYSTICK;
+            case MACOS_HID_USAGE_GD_GAMEPAD:
+                return TACTUS_DEVICE_CLASS_GAMEPAD;
+            case MACOS_HID_USAGE_GD_MULTIAXIS:
+                return TACTUS_DEVICE_CLASS_MULTI_AXIS;
+            case MACOS_HID_USAGE_GD_SYSTEM_CONTROL:
+                return TACTUS_DEVICE_CLASS_OTHER;
+            default:
+                return 0;
+        }
+    }
+    if (page == MACOS_HID_PAGE_CONSUMER &&
+        usage == MACOS_HID_USAGE_CONSUMER_CONTROL) {
+        return TACTUS_DEVICE_CLASS_MEDIA;
+    }
+    if (page == MACOS_HID_PAGE_DIGITIZER &&
+        (usage == MACOS_HID_USAGE_DIGITIZER ||
+         usage == MACOS_HID_USAGE_DIGITIZER_PEN)) {
+        return TACTUS_DEVICE_CLASS_TABLET;
+    }
+    return 0;
+}
 
-        case 0xE0: return TACTUS_KEY_LEFT_CONTROL;
-        case 0xE1: return TACTUS_KEY_LEFT_SHIFT;
-        case 0xE2: return TACTUS_KEY_LEFT_ALT;
-        case 0xE3: return TACTUS_KEY_LEFT_SUPER;
-        case 0xE4: return TACTUS_KEY_RIGHT_CONTROL;
-        case 0xE5: return TACTUS_KEY_RIGHT_SHIFT;
-        case 0xE6: return TACTUS_KEY_RIGHT_ALT;
-        case 0xE7: return TACTUS_KEY_RIGHT_SUPER;
+static uint32_t macos_property_u32(IOHIDDeviceRef device, CFStringRef key) {
+    CFTypeRef value = IOHIDDeviceGetProperty(device, key);
+    if (!value || CFGetTypeID(value) != CFNumberGetTypeID()) return 0;
+    int32_t number = 0;
+    if (!CFNumberGetValue((CFNumberRef)value, kCFNumberSInt32Type, &number)) {
+        return 0;
+    }
+    return (uint32_t)number;
+}
 
-        case 0x04: case 0x05: case 0x06: case 0x07:
-        case 0x08: case 0x09: case 0x0A: case 0x0B:
-        case 0x0C: case 0x0D: case 0x0E: case 0x0F:
-        case 0x10: case 0x11: case 0x12: case 0x13:
-        case 0x14: case 0x15: case 0x16: case 0x17:
-        case 0x18: case 0x19: case 0x1A: case 0x1B:
-        case 0x1C: case 0x1D: case 0x1E: case 0x1F:
-        case 0x20: case 0x21: case 0x22: case 0x23:
-        case 0x24: case 0x25: case 0x26: case 0x27:
-        case 0x2D: case 0x2E: case 0x2F: case 0x30:
-        case 0x31: case 0x32: case 0x33: case 0x34:
-        case 0x35: case 0x36: case 0x37: case 0x38:
-        case 0x64:
-            return macos_translate_usage_with_layout(usage);
+static void macos_property_string(
+    IOHIDDeviceRef device, CFStringRef key, char *out, size_t capacity) {
+    if (!out || capacity == 0) return;
+    out[0] = '\0';
+    CFTypeRef value = IOHIDDeviceGetProperty(device, key);
+    if (!value || CFGetTypeID(value) != CFStringGetTypeID()) return;
+    if (!CFStringGetCString(
+            (CFStringRef)value, out, (CFIndex)capacity,
+            kCFStringEncodingUTF8)) {
+        out[0] = '\0';
+    }
+}
 
+static uint64_t macos_value_timestamp(
+    const macos_state *st, IOHIDValueRef value) {
+    const uint64_t ticks = (uint64_t)IOHIDValueGetTimeStamp(value);
+    if (ticks == 0 || !st || st->timebase_denom == 0 ||
+        st->timebase_numer == 0) {
+        return 0;
+    }
+    return (ticks / st->timebase_denom) * st->timebase_numer +
+           ((ticks % st->timebase_denom) * st->timebase_numer) /
+               st->timebase_denom;
+}
+
+static int macos_convert_value(
+    const macos_control_map *control, CFIndex raw, int32_t *out) {
+    if (!out) return 0;
+    switch (control->kind) {
+        case TACTUS_CONTROL_KIND_BUTTON:
+            *out = raw != 0 ? 1 : 0;
+            return 1;
+        case TACTUS_CONTROL_KIND_SWITCH:
+            *out = raw != 0 ? 1 : 0;
+            return 1;
+        case TACTUS_CONTROL_KIND_HAT:
+            if (raw >= 0 && raw <= 7) {
+                *out = (int32_t)raw + 1;
+            } else {
+                *out = control->target_min > 0 ? control->target_min : 0;
+            }
+            return 1;
+        case TACTUS_CONTROL_KIND_RELATIVE_AXIS: {
+            int64_t value = (int64_t)raw;
+            if (control->scale_120) value *= 120;
+            *out = macos_clamp_i32(value);
+            return 1;
+        }
+        case TACTUS_CONTROL_KIND_ABSOLUTE_AXIS:
+            return tactus_normalize_axis(
+                (int64_t)raw,
+                control->logical_min,
+                control->logical_max,
+                control->target_min,
+                control->target_max,
+                out);
         default:
-            return TACTUS_KEY_UNKNOWN;
+            return 0;
+    }
+}
+
+static void macos_free_hid_device(macos_hid_device *dev) {
+    if (!dev) return;
+    for (size_t i = 0; i < dev->control_count; ++i) {
+        if (dev->controls[i].element) {
+            CFRelease(dev->controls[i].element);
+        }
+    }
+    free(dev->controls);
+    free(dev);
+}
+
+static macos_hid_device *macos_find_device(
+    macos_state *st, IOHIDDeviceRef native) {
+    for (size_t i = 0; i < st->device_count; ++i) {
+        if (st->devices[i] && st->devices[i]->native == native) {
+            return st->devices[i];
+        }
+    }
+    return NULL;
+}
+
+static int macos_add_control(
+    macos_hid_device *dev,
+    tactus_control_desc **descs,
+    size_t *count,
+    size_t *capacity,
+    const tactus_control_desc *desc,
+    const macos_control_map *map) {
+    if (*count == *capacity) {
+        const size_t next = *capacity ? *capacity * 2 : 32;
+        tactus_control_desc *grown =
+            (tactus_control_desc *)realloc(*descs, next * sizeof(*grown));
+        if (!grown) return -1;
+        *descs = grown;
+        macos_control_map *grown_map =
+            (macos_control_map *)realloc(
+                dev->controls, next * sizeof(*grown_map));
+        if (!grown_map) return -1;
+        dev->controls = grown_map;
+        dev->control_capacity = next;
+    }
+    tactus_control_desc copy = *desc;
+    copy.flags &= ~(uint32_t)TACTUS_CONTROL_FLAG_VALUE_VALID;
+    (*descs)[*count] = copy;
+    macos_control_map map_copy = *map;
+    map_copy.id = (uint32_t)(*count) + 1;
+    dev->controls[*count] = map_copy;
+    ++*count;
+    dev->control_count = *count;
+    return 0;
+}
+
+static const char *macos_control_name(
+    uint32_t class_flags, uint32_t page, tactus_control_kind kind) {
+    if (page == MACOS_HID_PAGE_KEYBOARD) return "macOS Keyboard Key";
+    if (page == MACOS_HID_PAGE_CONSUMER) return "macOS Media Control";
+    if (page == MACOS_HID_PAGE_DIGITIZER) return "macOS Digitizer Control";
+    if (kind == TACTUS_CONTROL_KIND_HAT) return "macOS HID Hat";
+    if (kind == TACTUS_CONTROL_KIND_RELATIVE_AXIS) {
+        return "macOS HID Relative Axis";
+    }
+    if (kind == TACTUS_CONTROL_KIND_ABSOLUTE_AXIS) {
+        return "macOS HID Absolute Axis";
+    }
+    if ((class_flags & TACTUS_DEVICE_CLASS_POINTER) != 0) {
+        return "macOS Pointer Button";
+    }
+    if ((class_flags & TACTUS_DEVICE_CLASS_GAMEPAD) != 0) {
+        return "macOS Gamepad Button";
+    }
+    return "macOS HID Button";
+}
+
+static int macos_build_control(
+    IOHIDDeviceRef native,
+    macos_hid_device *dev,
+    tactus_control_desc **descs,
+    size_t *count,
+    size_t *capacity,
+    IOHIDElementRef element,
+    uint32_t class_flags) {
+    const uint32_t page = IOHIDElementGetUsagePage(element);
+    const uint32_t usage = IOHIDElementGetUsage(element);
+    if (page == 0 || usage == 0) return 0;
+    const IOHIDElementType type = IOHIDElementGetType(element);
+    const int type_number = (int)type;
+    /* Input Misc/Button/Axis only; skip scan codes, output, feature, and
+     * collection elements. */
+    if (type_number < 1 || type_number > 3) return 0;
+
+    const CFIndex logical_min_raw = IOHIDElementGetLogicalMin(element);
+    const CFIndex logical_max_raw = IOHIDElementGetLogicalMax(element);
+    if (logical_min_raw < INT32_MIN || logical_min_raw > INT32_MAX ||
+        logical_max_raw < INT32_MIN || logical_max_raw > INT32_MAX) {
+        return 0;
+    }
+    const int32_t logical_min = (int32_t)logical_min_raw;
+    const int32_t logical_max = (int32_t)logical_max_raw;
+
+    tactus_control_kind kind = TACTUS_CONTROL_KIND_BUTTON;
+    tactus_control_role role = TACTUS_ROLE_NONE;
+    int32_t target_min = 0;
+    int32_t target_max = 1;
+    int32_t neutral = 0;
+    int scale_120 = 0;
+    uint32_t flags = 0;
+    const char *unit = NULL;
+    if (page == MACOS_HID_PAGE_GENERIC_DESKTOP &&
+        usage == MACOS_HID_USAGE_GD_HAT_SWITCH) {
+        kind = TACTUS_CONTROL_KIND_HAT;
+        target_min = 0;
+        target_max = 8;
+        neutral = 0;
+    } else if (page == MACOS_HID_PAGE_CONSUMER &&
+               usage == MACOS_HID_USAGE_CONSUMER_AC_PAN) {
+        kind = TACTUS_CONTROL_KIND_RELATIVE_AXIS;
+        role = TACTUS_ROLE_WHEEL_X;
+        target_min = INT32_MIN;
+        target_max = INT32_MAX;
+        neutral = 0;
+        scale_120 = 1;
+        unit = "120 per detent";
+    } else if (type == kIOHIDElementTypeInput_Button ||
+               page == MACOS_HID_PAGE_KEYBOARD ||
+               page == MACOS_HID_PAGE_BUTTON ||
+               (page == MACOS_HID_PAGE_DIGITIZER &&
+                usage == MACOS_HID_USAGE_DIGITIZER_TIP_SWITCH)) {
+        kind = TACTUS_CONTROL_KIND_BUTTON;
+        target_min = 0;
+        target_max = 1;
+        neutral = 0;
+        role = macos_element_role(class_flags, page, usage, 0);
+    } else if (type == kIOHIDElementTypeInput_Axis ||
+               type == kIOHIDElementTypeInput_Misc) {
+        const int relative = IOHIDElementIsRelative(element) != 0;
+        role = macos_element_role(class_flags, page, usage, 1);
+        if (relative) {
+            kind = TACTUS_CONTROL_KIND_RELATIVE_AXIS;
+            target_min = INT32_MIN;
+            target_max = INT32_MAX;
+            neutral = 0;
+            unit = "count";
+            if (page == MACOS_HID_PAGE_GENERIC_DESKTOP &&
+                usage == MACOS_HID_USAGE_GD_WHEEL) {
+                scale_120 = 1;
+                unit = "120 per detent";
+            }
+        } else {
+            if (logical_max <= logical_min) return 0;
+            kind = TACTUS_CONTROL_KIND_ABSOLUTE_AXIS;
+            const int bipolar = logical_min < 0 && logical_max > 0;
+            target_min = bipolar ? -TACTUS_AXIS_FULL_SCALE : 0;
+            target_max = TACTUS_AXIS_FULL_SCALE;
+            neutral = 0;
+            unit = "normalized";
+            flags = bipolar ? TACTUS_CONTROL_FLAG_BIPOLAR : 0;
+        }
+    } else {
+        return 0;
+    }
+    macos_control_map map;
+    memset(&map, 0, sizeof(map));
+    map.element = element;
+    CFRetain(element);
+    map.usage_page = page;
+    map.usage = usage;
+    map.native_code = ((page & 0xFFFFu) << 16) | (usage & 0xFFFFu);
+    map.kind = kind;
+    map.role = role;
+    map.logical_min = logical_min;
+    map.logical_max = logical_max;
+    map.target_min = target_min;
+    map.target_max = target_max;
+    map.scale_120 = scale_120;
+
+    tactus_control_desc desc;
+    memset(&desc, 0, sizeof(desc));
+    desc.kind = kind;
+    desc.flags = flags;
+    desc.role = role;
+    desc.usage_page = page;
+    desc.usage = usage;
+    desc.native_type = MACOS_NATIVE_HID;
+    desc.native_code = map.native_code;
+    desc.min_value = target_min;
+    desc.max_value = target_max;
+    desc.neutral_value = neutral;
+    desc.initial_value = neutral;
+    desc.initial_valid = 0;
+    desc.name = macos_control_name(class_flags, page, kind);
+    desc.unit = unit;
+
+    if (kind != TACTUS_CONTROL_KIND_RELATIVE_AXIS) {
+        IOHIDValueRef value = NULL;
+        if (IOHIDDeviceGetValue(native, element, &value) ==
+                kIOReturnSuccess &&
+            value) {
+            int32_t initial = neutral;
+            if (macos_convert_value(&map, IOHIDValueGetIntegerValue(value),
+                                    &initial)) {
+                desc.initial_value = initial;
+                desc.initial_valid = 1;
+                map.has_last = 1;
+                map.last_value = initial;
+            }
+        }
+    }
+
+    if (macos_add_control(
+            dev, descs, count, capacity, &desc, &map) != 0) {
+        CFRelease(element);
+        return -1;
+    }
+    return 1;
+}
+
+static macos_hid_device *macos_register_device_control_lists(
+    tactus *core, macos_state *st, IOHIDDeviceRef native) {
+    const uint32_t primary_page =
+        macos_property_u32(native, CFSTR("PrimaryUsagePage"));
+    const uint32_t primary_usage =
+        macos_property_u32(native, CFSTR("PrimaryUsage"));
+    uint32_t class_flags =
+        macos_top_level_class(primary_page, primary_usage);
+    if (class_flags == 0) class_flags = TACTUS_DEVICE_CLASS_OTHER;
+
+    macos_hid_device *dev =
+        (macos_hid_device *)calloc(1, sizeof(*dev));
+    if (!dev) return NULL;
+    dev->owner = st;
+    dev->native = native;
+
+    CFArrayRef elements = IOHIDDeviceCopyMatchingElements(
+        native, NULL, kIOHIDOptionsTypeNone);
+    if (!elements) {
+        macos_free_hid_device(dev);
+        return NULL;
+    }
+    tactus_control_desc *descs = NULL;
+    size_t count = 0;
+    size_t capacity = 0;
+    int failed = 0;
+    const CFIndex n = CFArrayGetCount(elements);
+    for (CFIndex i = 0; i < n; ++i) {
+        IOHIDElementRef element = (IOHIDElementRef)CFArrayGetValueAtIndex(
+            elements, i);
+        if (!element) continue;
+        const int rc = macos_build_control(
+            native, dev, &descs, &count, &capacity,
+            element, class_flags);
+        if (rc < 0) {
+            failed = 1;
+            break;
+        }
+    }
+    CFRelease(elements);
+    if (failed || count == 0) {
+        free(descs);
+        macos_free_hid_device(dev);
+        return NULL;
+    }
+
+    char product[128];
+    macos_property_string(native, CFSTR("Product"), product, sizeof(product));
+    const char *name = product[0] ? product : "macOS HID Device";
+    const uint32_t vendor = macos_property_u32(native, CFSTR("VendorID"));
+    const uint32_t product_id =
+        macos_property_u32(native, CFSTR("ProductID"));
+
+    if (st->device_count == st->device_capacity) {
+        const size_t next = st->device_capacity ? st->device_capacity * 2 : 8;
+        macos_hid_device **grown =
+            (macos_hid_device **)realloc(
+                st->devices, next * sizeof(*grown));
+        if (!grown) {
+            free(descs);
+            macos_free_hid_device(dev);
+            return NULL;
+        }
+        st->devices = grown;
+        st->device_capacity = next;
+    }
+
+    const tactus_device_desc desc = {
+        .class_flags = class_flags,
+        .vendor_id = vendor,
+        .product_id = product_id,
+        .name = name,
+        .controls = descs,
+        .control_count = (uint32_t)count,
+    };
+    dev->token = tactus_core_register_device(core, &desc);
+    free(descs);
+    if (!dev->token) {
+        macos_free_hid_device(dev);
+        return NULL;
+    }
+    st->devices[st->device_count++] = dev;
+    return dev;
+}
+
+static void macos_input_value_callback(
+    void *context, IOReturn result, void *sender, IOHIDValueRef value);
+
+static void macos_device_matched_callback(
+    void *context, IOReturn result, void *sender, IOHIDDeviceRef device) {
+    (void)result;
+    (void)sender;
+    macos_state *st = (macos_state *)context;
+    if (!st || !st->core || !device) return;
+    if (macos_find_device(st, device)) return;
+    macos_hid_device *dev =
+        macos_register_device_control_lists(st->core, st, device);
+    if (!dev) return;
+    IOHIDDeviceRegisterInputValueCallback(
+        device, macos_input_value_callback, dev);
+}
+
+static void macos_device_removal_callback(
+    void *context, IOReturn result, void *sender, IOHIDDeviceRef device) {
+    (void)result;
+    (void)sender;
+    macos_state *st = (macos_state *)context;
+    if (!st || !device) return;
+    for (size_t i = 0; i < st->device_count; ++i) {
+        macos_hid_device *dev = st->devices[i];
+        if (!dev || dev->native != device) continue;
+        if (st->core && dev->token) {
+            tactus_core_unregister_device(st->core, dev->token);
+            dev->token = NULL;
+        }
+        IOHIDDeviceRegisterInputValueCallback(device, NULL, NULL);
+        macos_free_hid_device(dev);
+        --st->device_count;
+        if (i != st->device_count) {
+            st->devices[i] = st->devices[st->device_count];
+        }
+        st->devices[st->device_count] = NULL;
+        return;
     }
 }
 
@@ -294,58 +775,46 @@ static void macos_input_value_callback(
     void *context, IOReturn result, void *sender, IOHIDValueRef value) {
     (void)result;
     (void)sender;
-    macos_state *st = (macos_state *)context;
-    if (!st || !st->core || !value) return;
-
+    macos_hid_device *dev = (macos_hid_device *)context;
+    if (!dev || !dev->owner || !dev->owner->core || !value) return;
+    macos_state *st = dev->owner;
     IOHIDElementRef element = IOHIDValueGetElement(value);
     if (!element) return;
-    const uint32_t page = IOHIDElementGetUsagePage(element);
-    const uint32_t usage = IOHIDElementGetUsage(element);
-    const CFIndex integer = IOHIDValueGetIntegerValue(value);
-    const uint64_t timestamp = tactus_now_ns();
 
-    if (page == MACOS_HID_PAGE_GENERIC_DESKTOP) {
-        if (usage == MACOS_HID_USAGE_GD_X) {
-            if (!IOHIDElementIsRelative(element)) return;
-            const int32_t dx = macos_clamp_i32((int64_t)integer);
-            if (dx != 0) {
-                tactus_internal_submit(
-                    st->core, timestamp, TACTUS_EVENT_MOUSE_MOTION, 0, dx, 0);
-            }
-        } else if (usage == MACOS_HID_USAGE_GD_Y) {
-            if (!IOHIDElementIsRelative(element)) return;
-            const int32_t dy = macos_clamp_i32((int64_t)integer);
-            if (dy != 0) {
-                tactus_internal_submit(
-                    st->core, timestamp, TACTUS_EVENT_MOUSE_MOTION, 0, 0, dy);
-            }
-        } else if (usage == MACOS_HID_USAGE_GD_WHEEL) {
-            const int32_t delta =
-                macos_clamp_i32((int64_t)integer * 120);
-            if (delta != 0) {
-                tactus_internal_submit(
-                    st->core, timestamp, TACTUS_EVENT_WHEEL, 0, delta, 0);
-            }
+    macos_control_map *control = NULL;
+    for (size_t i = 0; i < dev->control_count; ++i) {
+        if (dev->controls[i].element == element) {
+            control = &dev->controls[i];
+            break;
         }
-    } else if (page == MACOS_HID_PAGE_CONSUMER &&
-               usage == MACOS_HID_USAGE_CONSUMER_AC_PAN) {
-        const int32_t delta = macos_clamp_i32((int64_t)integer * 120);
-        if (delta != 0) {
-            tactus_internal_submit(
-                st->core, timestamp, TACTUS_EVENT_WHEEL, 0, 0, delta);
-        }
-    } else if (page == MACOS_HID_PAGE_BUTTON) {
-        const unsigned code = tactus_macos_hid_button_to_key(usage);
-        tactus_internal_submit(
-            st->core, timestamp, TACTUS_EVENT_MOUSE_BUTTON, code,
-            integer != 0 ? 1 : 0, 0);
-    } else if (page == MACOS_HID_PAGE_KEYBOARD) {
-        if (usage < 0x04) return; /* error/rollover usages */
-        const unsigned code = tactus_macos_hid_usage_to_key(usage);
-        tactus_internal_submit(
-            st->core, timestamp, TACTUS_EVENT_KEY, code,
-            integer != 0 ? 1 : 0, 0);
     }
+    if (!control) return;
+
+    int32_t normalized = 0;
+    if (!macos_convert_value(
+            control, IOHIDValueGetIntegerValue(value), &normalized)) {
+        return;
+    }
+    if (control->kind == TACTUS_CONTROL_KIND_RELATIVE_AXIS) {
+        if (normalized == 0 || st->flushing) return;
+    } else {
+        if (control->has_last && control->last_value == normalized) {
+            return;
+        }
+        control->has_last = 1;
+        control->last_value = normalized;
+        if (st->flushing) return;
+    }
+
+    if (!dev->token) return;
+    const tactus_frame_entry entry = {
+        .control_id = control->id,
+        .value = normalized,
+        .flags = 0,
+    };
+    tactus_core_submit_frame(
+        st->core, dev->token,
+        macos_value_timestamp(st, value), 0, &entry, 1);
 }
 
 static void macos_wake_perform(void *info) {
@@ -380,6 +849,22 @@ static CFDictionaryRef macos_matching_dictionary(
     return dict;
 }
 
+static void macos_free_all_devices(macos_state *st) {
+    for (size_t i = 0; i < st->device_count; ++i) {
+        if (st->devices[i]) {
+            if (st->devices[i]->native) {
+                IOHIDDeviceRegisterInputValueCallback(
+                    st->devices[i]->native, NULL, NULL);
+            }
+            macos_free_hid_device(st->devices[i]);
+        }
+    }
+    free(st->devices);
+    st->devices = NULL;
+    st->device_count = 0;
+    st->device_capacity = 0;
+}
+
 static int macos_start(tactus *core, char *err, size_t err_cap) {
 #if defined(TACTUS_MACOS_ACCESS_API)
     IOHIDAccessType access = IOHIDCheckAccess(kIOHIDRequestTypeListenEvent);
@@ -402,6 +887,12 @@ static int macos_start(tactus *core, char *err, size_t err_cap) {
     }
     st->core = core;
     atomic_init(&st->wake_pending, 0);
+    mach_timebase_info_data_t timebase;
+    memset(&timebase, 0, sizeof(timebase));
+    if (mach_timebase_info(&timebase) == KERN_SUCCESS) {
+        st->timebase_numer = (uint64_t)timebase.numer;
+        st->timebase_denom = (uint64_t)timebase.denom;
+    }
     st->run_loop = CFRunLoopGetCurrent();
     CFRetain(st->run_loop);
 
@@ -413,16 +904,23 @@ static int macos_start(tactus *core, char *err, size_t err_cap) {
     }
 
     CFMutableArrayRef matches = CFArrayCreateMutable(
-        kCFAllocatorDefault, 4, &kCFTypeArrayCallBacks);
+        kCFAllocatorDefault, 12, &kCFTypeArrayCallBacks);
     if (!matches) {
         snprintf(err, err_cap, "macOS: matching array allocation failed");
         goto fail;
     }
     static const uint32_t usages[][2] = {
-        { MACOS_HID_PAGE_GENERIC_DESKTOP, MACOS_HID_USAGE_GD_MOUSE },
         { MACOS_HID_PAGE_GENERIC_DESKTOP, MACOS_HID_USAGE_GD_POINTER },
+        { MACOS_HID_PAGE_GENERIC_DESKTOP, MACOS_HID_USAGE_GD_MOUSE },
+        { MACOS_HID_PAGE_GENERIC_DESKTOP, MACOS_HID_USAGE_GD_JOYSTICK },
+        { MACOS_HID_PAGE_GENERIC_DESKTOP, MACOS_HID_USAGE_GD_GAMEPAD },
         { MACOS_HID_PAGE_GENERIC_DESKTOP, MACOS_HID_USAGE_GD_KEYBOARD },
         { MACOS_HID_PAGE_GENERIC_DESKTOP, MACOS_HID_USAGE_GD_KEYPAD },
+        { MACOS_HID_PAGE_GENERIC_DESKTOP, MACOS_HID_USAGE_GD_MULTIAXIS },
+        { MACOS_HID_PAGE_GENERIC_DESKTOP, MACOS_HID_USAGE_GD_SYSTEM_CONTROL },
+        { MACOS_HID_PAGE_CONSUMER, MACOS_HID_USAGE_CONSUMER_CONTROL },
+        { MACOS_HID_PAGE_DIGITIZER, MACOS_HID_USAGE_DIGITIZER },
+        { MACOS_HID_PAGE_DIGITIZER, MACOS_HID_USAGE_DIGITIZER_PEN },
     };
     for (size_t i = 0; i < sizeof(usages) / sizeof(usages[0]); ++i) {
         CFDictionaryRef dict =
@@ -447,8 +945,10 @@ static int macos_start(tactus *core, char *err, size_t err_cap) {
     CFRunLoopAddSource(
         st->run_loop, st->wake_source, kCFRunLoopDefaultMode);
 
-    IOHIDManagerRegisterInputValueCallback(
-        st->manager, macos_input_value_callback, st);
+    IOHIDManagerRegisterDeviceMatchingCallback(
+        st->manager, macos_device_matched_callback, st);
+    IOHIDManagerRegisterDeviceRemovalCallback(
+        st->manager, macos_device_removal_callback, st);
     IOHIDManagerScheduleWithRunLoop(
         st->manager, st->run_loop, kCFRunLoopDefaultMode);
 
@@ -464,10 +964,14 @@ static int macos_start(tactus *core, char *err, size_t err_cap) {
     }
 
     core->backend = st;
+    /* Process already-connected devices before the first wait iteration. */
+    (void)CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.0, false);
     return 0;
 
 fail:
     if (st->manager) {
+        IOHIDManagerRegisterDeviceMatchingCallback(st->manager, NULL, NULL);
+        IOHIDManagerRegisterDeviceRemovalCallback(st->manager, NULL, NULL);
         IOHIDManagerUnscheduleFromRunLoop(
             st->manager, st->run_loop, kCFRunLoopDefaultMode);
         IOHIDManagerClose(st->manager, kIOHIDOptionsTypeNone);
@@ -479,6 +983,7 @@ fail:
         CFRelease(st->wake_source);
     }
     if (st->run_loop) CFRelease(st->run_loop);
+    macos_free_all_devices(st);
     free(st);
     return -1;
 }
@@ -486,7 +991,15 @@ fail:
 static void macos_stop(tactus *core) {
     macos_state *st = (macos_state *)core->backend;
     if (!st) return;
+    for (size_t i = 0; i < st->device_count; ++i) {
+        if (st->devices[i] && st->devices[i]->native) {
+            IOHIDDeviceRegisterInputValueCallback(
+                st->devices[i]->native, NULL, NULL);
+        }
+    }
     if (st->manager) {
+        IOHIDManagerRegisterDeviceMatchingCallback(st->manager, NULL, NULL);
+        IOHIDManagerRegisterDeviceRemovalCallback(st->manager, NULL, NULL);
         IOHIDManagerUnscheduleFromRunLoop(
             st->manager, st->run_loop, kCFRunLoopDefaultMode);
         IOHIDManagerClose(st->manager, kIOHIDOptionsTypeNone);
@@ -503,6 +1016,7 @@ static void macos_stop(tactus *core) {
         CFRelease(st->run_loop);
         st->run_loop = NULL;
     }
+    macos_free_all_devices(st);
     free(st);
     core->backend = NULL;
 }
@@ -516,8 +1030,12 @@ static void macos_wake(tactus *core) {
 
 static void macos_flush(tactus *core) {
     macos_state *st = (macos_state *)core->backend;
-    if (!st) return;
-    CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0, false);
+    if (!st || !st->run_loop) return;
+    st->flushing = 1;
+    CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.0, false);
+    st->flushing = 0;
+    (void)atomic_exchange_explicit(
+        &st->wake_pending, 0, memory_order_acq_rel);
 }
 
 static void macos_wait(tactus *core) {
@@ -536,8 +1054,7 @@ static void macos_wait(tactus *core) {
 
 const tactus_backend_ops tactus_macos_ops = {
     .name = "macos-iohid",
-    .flags = TACTUS_CAP_MOUSE | TACTUS_CAP_KEYBOARD |
-             TACTUS_CAP_WHEEL | TACTUS_CAP_RAW_MOTION,
+    .flags = TACTUS_CAP_HOTPLUG,
     .start = macos_start,
     .stop = macos_stop,
     .wake = macos_wake,

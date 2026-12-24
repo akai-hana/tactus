@@ -1,17 +1,11 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 /*
- * Linux/Wayland raw input backend.
+ * Linux/Wayland raw input backend via libinput and udev.
  *
- * Wayland deliberately has no protocol for global raw device input; a client
- * only receives events while one of its own surfaces has focus. To provide the
- * same process-independent raw input model as the X11 and Windows backends,
- * this backend reads the compositor input stack through libinput (udev seat
- * discovery) and maps keyboard events with xkbcommon. Focus/capture gating and
- * synthetic releases belong to the core.
- *
- * Access to /dev/input devices is required (for example through the active
- * session's logind/uaccess ACL or the input group), just like the evdev
- * backend.
+ * Runs on the input thread. Devices and controls are exposed through generic
+ * Tactus descriptors; keyboard codes map to physical roles without active
+ * layout translation. Focus/capture gating and synthetic neutralization
+ * belong to the core.
  */
 #if !defined(_WIN32)
 #define _GNU_SOURCE
@@ -30,8 +24,6 @@
 
 #include <libinput.h>
 #include <libudev.h>
-#include <xkbcommon/xkbcommon-keysyms.h>
-#include <xkbcommon/xkbcommon.h>
 
 #include "tactus_linux_map.h"
 
@@ -39,12 +31,61 @@
 #define O_CLOEXEC 0
 #endif
 
+#define WAYLAND_MAX_DEVICES 64u
+
+/* Native identifiers for libinput controls that have no single evdev code. */
+enum {
+    WAYLAND_NATIVE_SCROLL_CONTINUOUS = 0x1001,
+    WAYLAND_NATIVE_TABLET_AXIS = 0x1002,
+    WAYLAND_NATIVE_TABLET_TOOL = 0x1003,
+    WAYLAND_NATIVE_TABLET_PAD_BUTTON = 0x1004,
+    WAYLAND_NATIVE_TABLET_PAD_RING = 0x1005,
+    WAYLAND_NATIVE_TABLET_PAD_STRIP = 0x1006
+};
+
+enum {
+    WAYLAND_SCROLL_CONT_X = 1,
+    WAYLAND_SCROLL_CONT_Y = 2
+};
+
+enum {
+    WAYLAND_TABLET_X = 1,
+    WAYLAND_TABLET_Y = 2,
+    WAYLAND_TABLET_PRESSURE = 3,
+    WAYLAND_TABLET_DISTANCE = 4,
+    WAYLAND_TABLET_TILT_X = 5,
+    WAYLAND_TABLET_TILT_Y = 6,
+    WAYLAND_TABLET_WHEEL = 7
+};
+
+typedef struct wayland_control_map {
+    uint32_t id;
+    uint32_t native_type;
+    uint32_t native_code;
+    tactus_control_kind kind;
+    tactus_control_role role;
+} wayland_control_map;
+
+typedef struct wayland_device {
+    struct libinput_device *native;
+    tactus_device_token *token;
+    wayland_control_map *controls;
+    size_t control_count;
+    size_t control_capacity;
+    uint32_t x_id;
+    uint32_t y_id;
+    uint32_t wheel_x_id;
+    uint32_t wheel_y_id;
+    double tablet_width;
+    double tablet_height;
+    uint32_t active_tool_id;
+} wayland_device;
+
 typedef struct wayland_state {
     struct libinput *libinput;
     struct udev *udev;
-    struct xkb_context *xkb_context;
-    struct xkb_keymap *xkb_keymap;
-    struct xkb_state *xkb_state;
+    wayland_device devices[WAYLAND_MAX_DEVICES];
+    size_t device_count;
     int wake_pipe[2];
     _Atomic int wake_pending;
 } wayland_state;
@@ -55,188 +96,921 @@ static int32_t wayland_round_to_i32(double value) {
     return (int32_t)(value >= 0.0 ? value + 0.5 : value - 0.5);
 }
 
-unsigned tactus_wayland_keysym_to_key(uint32_t keysym) {
-    switch (keysym) {
-        case XKB_KEY_a: case XKB_KEY_A: return TACTUS_KEY_A;
-        case XKB_KEY_b: case XKB_KEY_B: return TACTUS_KEY_B;
-        case XKB_KEY_c: case XKB_KEY_C: return TACTUS_KEY_C;
-        case XKB_KEY_d: case XKB_KEY_D: return TACTUS_KEY_D;
-        case XKB_KEY_e: case XKB_KEY_E: return TACTUS_KEY_E;
-        case XKB_KEY_f: case XKB_KEY_F: return TACTUS_KEY_F;
-        case XKB_KEY_g: case XKB_KEY_G: return TACTUS_KEY_G;
-        case XKB_KEY_h: case XKB_KEY_H: return TACTUS_KEY_H;
-        case XKB_KEY_i: case XKB_KEY_I: return TACTUS_KEY_I;
-        case XKB_KEY_j: case XKB_KEY_J: return TACTUS_KEY_J;
-        case XKB_KEY_k: case XKB_KEY_K: return TACTUS_KEY_K;
-        case XKB_KEY_l: case XKB_KEY_L: return TACTUS_KEY_L;
-        case XKB_KEY_m: case XKB_KEY_M: return TACTUS_KEY_M;
-        case XKB_KEY_n: case XKB_KEY_N: return TACTUS_KEY_N;
-        case XKB_KEY_o: case XKB_KEY_O: return TACTUS_KEY_O;
-        case XKB_KEY_p: case XKB_KEY_P: return TACTUS_KEY_P;
-        case XKB_KEY_q: case XKB_KEY_Q: return TACTUS_KEY_Q;
-        case XKB_KEY_r: case XKB_KEY_R: return TACTUS_KEY_R;
-        case XKB_KEY_s: case XKB_KEY_S: return TACTUS_KEY_S;
-        case XKB_KEY_t: case XKB_KEY_T: return TACTUS_KEY_T;
-        case XKB_KEY_u: case XKB_KEY_U: return TACTUS_KEY_U;
-        case XKB_KEY_v: case XKB_KEY_V: return TACTUS_KEY_V;
-        case XKB_KEY_w: case XKB_KEY_W: return TACTUS_KEY_W;
-        case XKB_KEY_x: case XKB_KEY_X: return TACTUS_KEY_X;
-        case XKB_KEY_y: case XKB_KEY_Y: return TACTUS_KEY_Y;
-        case XKB_KEY_z: case XKB_KEY_Z: return TACTUS_KEY_Z;
+tactus_control_role tactus_wayland_keycode_to_role(unsigned code) {
+    return tactus_linux_keycode_to_role(code);
+}
 
-        case XKB_KEY_0: return TACTUS_KEY_0;
-        case XKB_KEY_1: return TACTUS_KEY_1;
-        case XKB_KEY_2: return TACTUS_KEY_2;
-        case XKB_KEY_3: return TACTUS_KEY_3;
-        case XKB_KEY_4: return TACTUS_KEY_4;
-        case XKB_KEY_5: return TACTUS_KEY_5;
-        case XKB_KEY_6: return TACTUS_KEY_6;
-        case XKB_KEY_7: return TACTUS_KEY_7;
-        case XKB_KEY_8: return TACTUS_KEY_8;
-        case XKB_KEY_9: return TACTUS_KEY_9;
+static uint32_t wayland_find_control_id(
+    const wayland_device *dev, uint32_t native_type, uint32_t native_code) {
+    for (size_t i = 0; i < dev->control_count; ++i) {
+        if (dev->controls[i].native_type == native_type &&
+            dev->controls[i].native_code == native_code) {
+            return dev->controls[i].id;
+        }
+    }
+    return 0;
+}
 
-        case XKB_KEY_F1: return TACTUS_KEY_F1;
-        case XKB_KEY_F2: return TACTUS_KEY_F2;
-        case XKB_KEY_F3: return TACTUS_KEY_F3;
-        case XKB_KEY_F4: return TACTUS_KEY_F4;
-        case XKB_KEY_F5: return TACTUS_KEY_F5;
-        case XKB_KEY_F6: return TACTUS_KEY_F6;
-        case XKB_KEY_F7: return TACTUS_KEY_F7;
-        case XKB_KEY_F8: return TACTUS_KEY_F8;
-        case XKB_KEY_F9: return TACTUS_KEY_F9;
-        case XKB_KEY_F10: return TACTUS_KEY_F10;
-        case XKB_KEY_F11: return TACTUS_KEY_F11;
-        case XKB_KEY_F12: return TACTUS_KEY_F12;
+static uint32_t wayland_find_control_by_role(
+    const wayland_device *dev, tactus_control_role role) {
+    if (role == TACTUS_ROLE_NONE) return 0;
+    for (size_t i = 0; i < dev->control_count; ++i) {
+        if (dev->controls[i].role == role) return dev->controls[i].id;
+    }
+    return 0;
+}
 
-        case XKB_KEY_Escape: return TACTUS_KEY_ESCAPE;
-        case XKB_KEY_Tab: return TACTUS_KEY_TAB;
-        case XKB_KEY_Caps_Lock: return TACTUS_KEY_CAPS_LOCK;
-        case XKB_KEY_BackSpace: return TACTUS_KEY_BACKSPACE;
-        case XKB_KEY_Return: return TACTUS_KEY_ENTER;
-        case XKB_KEY_space: return TACTUS_KEY_SPACE;
+static int wayland_add_control(
+    wayland_device *dev,
+    tactus_control_desc **descs,
+    size_t *count,
+    size_t *capacity,
+    const tactus_control_desc *src) {
+    if (*count == *capacity) {
+        const size_t next = *capacity ? *capacity * 2 : 32;
+        tactus_control_desc *grown_desc = (tactus_control_desc *)realloc(
+            *descs, next * sizeof(*grown_desc));
+        if (!grown_desc) return -1;
+        *descs = grown_desc;
+        wayland_control_map *grown_map = (wayland_control_map *)realloc(
+            dev->controls, next * sizeof(*grown_map));
+        if (!grown_map) return -1;
+        dev->controls = grown_map;
+        dev->control_capacity = next;
+    }
+    (*descs)[*count] = *src;
+    (*descs)[*count].flags &= ~(uint32_t)TACTUS_CONTROL_FLAG_VALUE_VALID;
+    dev->controls[*count] = (wayland_control_map){
+        .id = (uint32_t)(*count) + 1,
+        .native_type = src->native_type,
+        .native_code = src->native_code,
+        .kind = src->kind,
+        .role = src->role,
+    };
+    (*count)++;
+    dev->control_count = *count;
+    return 0;
+}
 
-        case XKB_KEY_Shift_L: return TACTUS_KEY_LEFT_SHIFT;
-        case XKB_KEY_Shift_R: return TACTUS_KEY_RIGHT_SHIFT;
-        case XKB_KEY_Control_L: return TACTUS_KEY_LEFT_CONTROL;
-        case XKB_KEY_Control_R: return TACTUS_KEY_RIGHT_CONTROL;
-        case XKB_KEY_Alt_L: return TACTUS_KEY_LEFT_ALT;
-        case XKB_KEY_Alt_R:
-        case XKB_KEY_ISO_Level3_Shift:
-        case XKB_KEY_Mode_switch:
-            return TACTUS_KEY_RIGHT_ALT;
-        case XKB_KEY_Super_L:
-        case XKB_KEY_Meta_L:
-            return TACTUS_KEY_LEFT_SUPER;
-        case XKB_KEY_Super_R:
-        case XKB_KEY_Meta_R:
-            return TACTUS_KEY_RIGHT_SUPER;
+static void wayland_free_device(wayland_device *dev) {
+    free(dev->controls);
+    memset(dev, 0, sizeof(*dev));
+}
 
-        case XKB_KEY_minus: return TACTUS_KEY_MINUS;
-        case XKB_KEY_equal: return TACTUS_KEY_EQUAL;
-        case XKB_KEY_bracketleft: return TACTUS_KEY_LEFT_BRACKET;
-        case XKB_KEY_bracketright: return TACTUS_KEY_RIGHT_BRACKET;
-        case XKB_KEY_backslash: return TACTUS_KEY_BACKSLASH;
-        case XKB_KEY_semicolon: return TACTUS_KEY_SEMICOLON;
-        case XKB_KEY_apostrophe: return TACTUS_KEY_APOSTROPHE;
-        case XKB_KEY_grave: return TACTUS_KEY_GRAVE;
-        case XKB_KEY_comma: return TACTUS_KEY_COMMA;
-        case XKB_KEY_period: return TACTUS_KEY_PERIOD;
-        case XKB_KEY_slash: return TACTUS_KEY_SLASH;
+static wayland_device *wayland_find_device(
+    wayland_state *st, struct libinput_device *native) {
+    for (size_t i = 0; i < st->device_count; ++i) {
+        if (st->devices[i].native == native) return &st->devices[i];
+    }
+    return NULL;
+}
 
-        case XKB_KEY_Insert: return TACTUS_KEY_INSERT;
-        case XKB_KEY_Delete: return TACTUS_KEY_DELETE;
-        case XKB_KEY_Home: return TACTUS_KEY_HOME;
-        case XKB_KEY_End: return TACTUS_KEY_END;
-        case XKB_KEY_Prior: return TACTUS_KEY_PAGE_UP;
-        case XKB_KEY_Next: return TACTUS_KEY_PAGE_DOWN;
-        case XKB_KEY_Up: return TACTUS_KEY_UP;
-        case XKB_KEY_Down: return TACTUS_KEY_DOWN;
-        case XKB_KEY_Left: return TACTUS_KEY_LEFT;
-        case XKB_KEY_Right: return TACTUS_KEY_RIGHT;
+#ifndef SW_LID
+#define SW_LID 0x00
+#endif
+#ifndef SW_TABLET_MODE
+#define SW_TABLET_MODE 0x01
+#endif
+#ifndef SW_KEYPAD_SLIDE
+#define SW_KEYPAD_SLIDE 0x08
+#endif
 
-        case XKB_KEY_KP_0: case XKB_KEY_KP_Insert: return TACTUS_KEY_KP_0;
-        case XKB_KEY_KP_1: case XKB_KEY_KP_End: return TACTUS_KEY_KP_1;
-        case XKB_KEY_KP_2: case XKB_KEY_KP_Down: return TACTUS_KEY_KP_2;
-        case XKB_KEY_KP_3: case XKB_KEY_KP_Page_Down: return TACTUS_KEY_KP_3;
-        case XKB_KEY_KP_4: case XKB_KEY_KP_Left: return TACTUS_KEY_KP_4;
-        case XKB_KEY_KP_5: case XKB_KEY_KP_Begin: return TACTUS_KEY_KP_5;
-        case XKB_KEY_KP_6: case XKB_KEY_KP_Right: return TACTUS_KEY_KP_6;
-        case XKB_KEY_KP_7: case XKB_KEY_KP_Home: return TACTUS_KEY_KP_7;
-        case XKB_KEY_KP_8: case XKB_KEY_KP_Up: return TACTUS_KEY_KP_8;
-        case XKB_KEY_KP_9: case XKB_KEY_KP_Page_Up: return TACTUS_KEY_KP_9;
-        case XKB_KEY_KP_Decimal:
-        case XKB_KEY_KP_Separator:
-            return TACTUS_KEY_KP_DECIMAL;
-        case XKB_KEY_KP_Divide: return TACTUS_KEY_KP_DIVIDE;
-        case XKB_KEY_KP_Multiply: return TACTUS_KEY_KP_MULTIPLY;
-        case XKB_KEY_KP_Subtract: return TACTUS_KEY_KP_SUBTRACT;
-        case XKB_KEY_KP_Add: return TACTUS_KEY_KP_ADD;
-        case XKB_KEY_KP_Enter: return TACTUS_KEY_KP_ENTER;
-        case XKB_KEY_Num_Lock: return TACTUS_KEY_NUM_LOCK;
+static int wayland_register_device(
+    tactus *core, wayland_state *st, struct libinput_device *native) {
+    if (wayland_find_device(st, native)) return 0;
+    if (st->device_count >= WAYLAND_MAX_DEVICES) return -1;
 
-        case XKB_KEY_Print: return TACTUS_KEY_PRINT_SCREEN;
-        case XKB_KEY_Scroll_Lock: return TACTUS_KEY_SCROLL_LOCK;
-        case XKB_KEY_Pause: return TACTUS_KEY_PAUSE;
-        case XKB_KEY_Menu: return TACTUS_KEY_MENU;
-        default: return TACTUS_KEY_UNKNOWN;
+    const int has_keyboard = libinput_device_has_capability(
+        native, LIBINPUT_DEVICE_CAP_KEYBOARD);
+    const int has_pointer = libinput_device_has_capability(
+        native, LIBINPUT_DEVICE_CAP_POINTER);
+    const int has_switch = libinput_device_has_capability(
+        native, LIBINPUT_DEVICE_CAP_SWITCH);
+    const int has_tablet_tool = libinput_device_has_capability(
+        native, LIBINPUT_DEVICE_CAP_TABLET_TOOL);
+    const int has_tablet_pad = libinput_device_has_capability(
+        native, LIBINPUT_DEVICE_CAP_TABLET_PAD);
+    if (!has_keyboard && !has_pointer && !has_switch &&
+        !has_tablet_tool && !has_tablet_pad) {
+        return -1;
+    }
+
+    wayland_device dev;
+    memset(&dev, 0, sizeof(dev));
+    dev.native = native;
+
+    tactus_control_desc *descs = NULL;
+    size_t count = 0;
+    size_t capacity = 0;
+
+    if (has_pointer) {
+        const tactus_control_desc pointer_controls[] = {
+            {
+                .kind = TACTUS_CONTROL_KIND_RELATIVE_AXIS,
+                .role = TACTUS_ROLE_POINTER_X,
+                .native_type = EV_REL,
+                .native_code = REL_X,
+                .min_value = INT32_MIN,
+                .max_value = INT32_MAX,
+                .neutral_value = 0,
+                .name = "Pointer X",
+                .unit = "count",
+            },
+            {
+                .kind = TACTUS_CONTROL_KIND_RELATIVE_AXIS,
+                .role = TACTUS_ROLE_POINTER_Y,
+                .native_type = EV_REL,
+                .native_code = REL_Y,
+                .min_value = INT32_MIN,
+                .max_value = INT32_MAX,
+                .neutral_value = 0,
+                .name = "Pointer Y",
+                .unit = "count",
+            },
+            {
+                .kind = TACTUS_CONTROL_KIND_RELATIVE_AXIS,
+                .role = TACTUS_ROLE_WHEEL_X,
+                .native_type = EV_REL,
+                .native_code = REL_HWHEEL,
+                .min_value = INT32_MIN,
+                .max_value = INT32_MAX,
+                .neutral_value = 0,
+                .name = "Wheel X",
+                .unit = "120 per detent",
+            },
+            {
+                .kind = TACTUS_CONTROL_KIND_RELATIVE_AXIS,
+                .role = TACTUS_ROLE_WHEEL_Y,
+                .native_type = EV_REL,
+                .native_code = REL_WHEEL,
+                .min_value = INT32_MIN,
+                .max_value = INT32_MAX,
+                .neutral_value = 0,
+                .name = "Wheel Y",
+                .unit = "120 per detent",
+            },
+            {
+                .kind = TACTUS_CONTROL_KIND_RELATIVE_AXIS,
+                .role = TACTUS_ROLE_WHEEL_X,
+                .native_type = WAYLAND_NATIVE_SCROLL_CONTINUOUS,
+                .native_code = WAYLAND_SCROLL_CONT_X,
+                .min_value = INT32_MIN,
+                .max_value = INT32_MAX,
+                .neutral_value = 0,
+                .name = "Continuous Scroll X",
+                .unit = "continuous relative units",
+            },
+            {
+                .kind = TACTUS_CONTROL_KIND_RELATIVE_AXIS,
+                .role = TACTUS_ROLE_WHEEL_Y,
+                .native_type = WAYLAND_NATIVE_SCROLL_CONTINUOUS,
+                .native_code = WAYLAND_SCROLL_CONT_Y,
+                .min_value = INT32_MIN,
+                .max_value = INT32_MAX,
+                .neutral_value = 0,
+                .name = "Continuous Scroll Y",
+                .unit = "continuous relative units",
+            },
+            {
+                .kind = TACTUS_CONTROL_KIND_BUTTON,
+                .role = TACTUS_ROLE_POINTER_BUTTON_LEFT,
+                .usage_page = 0x09,
+                .native_type = EV_KEY,
+                .native_code = BTN_LEFT,
+                .min_value = 0,
+                .max_value = 1,
+                .neutral_value = 0,
+                .name = "Left Button",
+            },
+            {
+                .kind = TACTUS_CONTROL_KIND_BUTTON,
+                .role = TACTUS_ROLE_POINTER_BUTTON_RIGHT,
+                .usage_page = 0x09,
+                .native_type = EV_KEY,
+                .native_code = BTN_RIGHT,
+                .min_value = 0,
+                .max_value = 1,
+                .neutral_value = 0,
+                .name = "Right Button",
+            },
+            {
+                .kind = TACTUS_CONTROL_KIND_BUTTON,
+                .role = TACTUS_ROLE_POINTER_BUTTON_MIDDLE,
+                .usage_page = 0x09,
+                .native_type = EV_KEY,
+                .native_code = BTN_MIDDLE,
+                .min_value = 0,
+                .max_value = 1,
+                .neutral_value = 0,
+                .name = "Middle Button",
+            },
+            {
+                .kind = TACTUS_CONTROL_KIND_BUTTON,
+                .role = TACTUS_ROLE_POINTER_BUTTON_BACK,
+                .usage_page = 0x09,
+                .native_type = EV_KEY,
+                .native_code = BTN_SIDE,
+                .min_value = 0,
+                .max_value = 1,
+                .neutral_value = 0,
+                .name = "Back Button",
+            },
+            {
+                .kind = TACTUS_CONTROL_KIND_BUTTON,
+                .role = TACTUS_ROLE_POINTER_BUTTON_FORWARD,
+                .usage_page = 0x09,
+                .native_type = EV_KEY,
+                .native_code = BTN_EXTRA,
+                .min_value = 0,
+                .max_value = 1,
+                .neutral_value = 0,
+                .name = "Forward Button",
+            },
+        };
+        for (size_t i = 0; i < sizeof(pointer_controls) / sizeof(pointer_controls[0]); ++i) {
+            if (wayland_add_control(
+                    &dev, &descs, &count, &capacity,
+                    &pointer_controls[i]) != 0) goto fail;
+        }
+        dev.x_id = 1;
+        dev.y_id = 2;
+        dev.wheel_x_id = 3;
+        dev.wheel_y_id = 4;
+    }
+
+    if (has_keyboard) {
+        for (unsigned code = 0; code <= KEY_MAX; ++code) {
+            const tactus_control_role role =
+                tactus_linux_keycode_to_role(code);
+            if (role == TACTUS_ROLE_NONE) continue;
+            const tactus_control_desc key = {
+                .kind = TACTUS_CONTROL_KIND_BUTTON,
+                .role = role,
+                .usage_page = 0x07,
+                .native_type = EV_KEY,
+                .native_code = code,
+                .min_value = 0,
+                .max_value = 1,
+                .neutral_value = 0,
+                .name = "Keyboard Key",
+            };
+            if (wayland_add_control(
+                    &dev, &descs, &count, &capacity, &key) != 0) goto fail;
+        }
+    }
+
+    if (has_switch) {
+        static const struct {
+            uint32_t code;
+            tactus_control_role role;
+            const char *name;
+        } switches[] = {
+            { SW_LID, TACTUS_ROLE_SWITCH_LID, "Lid Switch" },
+            { SW_TABLET_MODE, TACTUS_ROLE_SWITCH_TABLET_MODE,
+              "Tablet Mode Switch" },
+            { SW_KEYPAD_SLIDE, TACTUS_ROLE_NONE, "Keypad Slide Switch" },
+        };
+        for (size_t i = 0; i < sizeof(switches) / sizeof(switches[0]); ++i) {
+            const tactus_control_desc sw = {
+                .kind = TACTUS_CONTROL_KIND_SWITCH,
+                .role = switches[i].role,
+                .native_type = EV_SW,
+                .native_code = switches[i].code,
+                .min_value = 0,
+                .max_value = 1,
+                .neutral_value = 0,
+                .name = switches[i].name,
+                .unit = NULL,
+            };
+            if (wayland_add_control(
+                    &dev, &descs, &count, &capacity, &sw) != 0) goto fail;
+        }
+    }
+
+    if (has_tablet_tool) {
+        const tactus_control_desc tablet_axes[] = {
+            {
+                .kind = TACTUS_CONTROL_KIND_ABSOLUTE_AXIS,
+                .usage_page = 0x01,
+                .usage = 0x30,
+                .native_type = WAYLAND_NATIVE_TABLET_AXIS,
+                .native_code = WAYLAND_TABLET_X,
+                .min_value = 0,
+                .max_value = TACTUS_AXIS_FULL_SCALE,
+                .neutral_value = 0,
+                .name = "Tablet X",
+                .unit = "normalized",
+            },
+            {
+                .kind = TACTUS_CONTROL_KIND_ABSOLUTE_AXIS,
+                .usage_page = 0x01,
+                .usage = 0x31,
+                .native_type = WAYLAND_NATIVE_TABLET_AXIS,
+                .native_code = WAYLAND_TABLET_Y,
+                .min_value = 0,
+                .max_value = TACTUS_AXIS_FULL_SCALE,
+                .neutral_value = 0,
+                .name = "Tablet Y",
+                .unit = "normalized",
+            },
+            {
+                .kind = TACTUS_CONTROL_KIND_ABSOLUTE_AXIS,
+                .usage_page = 0x0D,
+                .usage = 0x30,
+                .native_type = WAYLAND_NATIVE_TABLET_AXIS,
+                .native_code = WAYLAND_TABLET_PRESSURE,
+                .min_value = 0,
+                .max_value = TACTUS_AXIS_FULL_SCALE,
+                .neutral_value = 0,
+                .name = "Tablet Pressure",
+                .unit = "normalized",
+            },
+            {
+                .kind = TACTUS_CONTROL_KIND_ABSOLUTE_AXIS,
+                .usage_page = 0x01,
+                .usage = 0x32,
+                .native_type = WAYLAND_NATIVE_TABLET_AXIS,
+                .native_code = WAYLAND_TABLET_DISTANCE,
+                .min_value = 0,
+                .max_value = TACTUS_AXIS_FULL_SCALE,
+                .neutral_value = 0,
+                .name = "Tablet Distance",
+                .unit = "normalized",
+            },
+            {
+                .kind = TACTUS_CONTROL_KIND_ABSOLUTE_AXIS,
+                .flags = TACTUS_CONTROL_FLAG_BIPOLAR,
+                .usage_page = 0x0D,
+                .usage = 0x3D,
+                .native_type = WAYLAND_NATIVE_TABLET_AXIS,
+                .native_code = WAYLAND_TABLET_TILT_X,
+                .min_value = -TACTUS_AXIS_FULL_SCALE,
+                .max_value = TACTUS_AXIS_FULL_SCALE,
+                .neutral_value = 0,
+                .name = "Tablet Tilt X",
+                .unit = "normalized degrees",
+            },
+            {
+                .kind = TACTUS_CONTROL_KIND_ABSOLUTE_AXIS,
+                .flags = TACTUS_CONTROL_FLAG_BIPOLAR,
+                .usage_page = 0x0D,
+                .usage = 0x3E,
+                .native_type = WAYLAND_NATIVE_TABLET_AXIS,
+                .native_code = WAYLAND_TABLET_TILT_Y,
+                .min_value = -TACTUS_AXIS_FULL_SCALE,
+                .max_value = TACTUS_AXIS_FULL_SCALE,
+                .neutral_value = 0,
+                .name = "Tablet Tilt Y",
+                .unit = "normalized degrees",
+            },
+            {
+                .kind = TACTUS_CONTROL_KIND_RELATIVE_AXIS,
+                .role = TACTUS_ROLE_WHEEL_Y,
+                .usage_page = 0x01,
+                .usage = 0x38,
+                .native_type = WAYLAND_NATIVE_TABLET_AXIS,
+                .native_code = WAYLAND_TABLET_WHEEL,
+                .min_value = INT32_MIN,
+                .max_value = INT32_MAX,
+                .neutral_value = 0,
+                .name = "Tool Wheel",
+                .unit = "120 per detent",
+            },
+        };
+        for (size_t i = 0; i < sizeof(tablet_axes) / sizeof(tablet_axes[0]); ++i) {
+            if (wayland_add_control(
+                    &dev, &descs, &count, &capacity,
+                    &tablet_axes[i]) != 0) goto fail;
+        }
+
+        const tactus_control_desc tool_controls[] = {
+            {
+                .kind = TACTUS_CONTROL_KIND_BUTTON,
+                .usage_page = 0x0D,
+                .usage = 0x42,
+                .native_type = EV_KEY,
+                .native_code = BTN_TOUCH,
+                .min_value = 0,
+                .max_value = 1,
+                .neutral_value = 0,
+                .name = "Tablet Tip",
+            },
+            {
+                .kind = TACTUS_CONTROL_KIND_BUTTON,
+                .native_type = EV_KEY,
+                .native_code = BTN_STYLUS,
+                .min_value = 0,
+                .max_value = 1,
+                .neutral_value = 0,
+                .name = "Tablet Button Stylus",
+            },
+            {
+                .kind = TACTUS_CONTROL_KIND_BUTTON,
+                .native_type = EV_KEY,
+                .native_code = BTN_STYLUS2,
+                .min_value = 0,
+                .max_value = 1,
+                .neutral_value = 0,
+                .name = "Tablet Button Stylus 2",
+            },
+            {
+                .kind = TACTUS_CONTROL_KIND_BUTTON,
+                .native_type = EV_KEY,
+                .native_code = BTN_SIDE,
+                .min_value = 0,
+                .max_value = 1,
+                .neutral_value = 0,
+                .name = "Tablet Button Side",
+            },
+            {
+                .kind = TACTUS_CONTROL_KIND_BUTTON,
+                .native_type = EV_KEY,
+                .native_code = BTN_EXTRA,
+                .min_value = 0,
+                .max_value = 1,
+                .neutral_value = 0,
+                .name = "Tablet Button Extra",
+            },
+        };
+        for (size_t i = 0; i < sizeof(tool_controls) / sizeof(tool_controls[0]); ++i) {
+            if (wayland_add_control(
+                    &dev, &descs, &count, &capacity,
+                    &tool_controls[i]) != 0) goto fail;
+        }
+
+        static const char *const tool_names[] = {
+            "Tool Pen", "Tool Eraser", "Tool Brush", "Tool Pencil",
+            "Tool Airbrush", "Tool Mouse", "Tool Lens",
+        };
+        for (unsigned type = LIBINPUT_TABLET_TOOL_TYPE_PEN;
+             type <= LIBINPUT_TABLET_TOOL_TYPE_LENS; ++type) {
+            const size_t name_index = (size_t)type -
+                (size_t)LIBINPUT_TABLET_TOOL_TYPE_PEN;
+            if (name_index >= sizeof(tool_names) / sizeof(tool_names[0])) break;
+            const tactus_control_desc tool = {
+                .kind = TACTUS_CONTROL_KIND_BUTTON,
+                .native_type = WAYLAND_NATIVE_TABLET_TOOL,
+                .native_code = type,
+                .min_value = 0,
+                .max_value = 1,
+                .neutral_value = 0,
+                .name = tool_names[name_index],
+            };
+            if (wayland_add_control(
+                    &dev, &descs, &count, &capacity, &tool) != 0) goto fail;
+        }
+
+        double width = 0.0;
+        double height = 0.0;
+        if (libinput_device_get_size(native, &width, &height) == 0) {
+            dev.tablet_width = width > 0.0 ? width : 0.0;
+            dev.tablet_height = height > 0.0 ? height : 0.0;
+        }
+    }
+
+    if (has_tablet_pad) {
+        int nbuttons = libinput_device_tablet_pad_get_num_buttons(native);
+        int nrings = libinput_device_tablet_pad_get_num_rings(native);
+        int nstrips = libinput_device_tablet_pad_get_num_strips(native);
+        if (nbuttons < 0) nbuttons = 0;
+        if (nrings < 0) nrings = 0;
+        if (nstrips < 0) nstrips = 0;
+        if (nbuttons > 256) nbuttons = 256;
+        if (nrings > 256) nrings = 256;
+        if (nstrips > 256) nstrips = 256;
+        for (int i = 0; i < nbuttons; ++i) {
+            const tactus_control_desc button = {
+                .kind = TACTUS_CONTROL_KIND_BUTTON,
+                .native_type = WAYLAND_NATIVE_TABLET_PAD_BUTTON,
+                .native_code = (uint32_t)i,
+                .min_value = 0,
+                .max_value = 1,
+                .neutral_value = 0,
+                .name = "Tablet Pad Button",
+            };
+            if (wayland_add_control(
+                    &dev, &descs, &count, &capacity, &button) != 0) goto fail;
+        }
+        for (int i = 0; i < nrings; ++i) {
+            const tactus_control_desc ring = {
+                .kind = TACTUS_CONTROL_KIND_ABSOLUTE_AXIS,
+                .native_type = WAYLAND_NATIVE_TABLET_PAD_RING,
+                .native_code = (uint32_t)i,
+                .min_value = 0,
+                .max_value = TACTUS_AXIS_FULL_SCALE,
+                .neutral_value = 0,
+                .name = "Tablet Pad Ring",
+                .unit = "normalized",
+            };
+            if (wayland_add_control(
+                    &dev, &descs, &count, &capacity, &ring) != 0) goto fail;
+        }
+        for (int i = 0; i < nstrips; ++i) {
+            const tactus_control_desc strip = {
+                .kind = TACTUS_CONTROL_KIND_ABSOLUTE_AXIS,
+                .native_type = WAYLAND_NATIVE_TABLET_PAD_STRIP,
+                .native_code = (uint32_t)i,
+                .min_value = 0,
+                .max_value = TACTUS_AXIS_FULL_SCALE,
+                .neutral_value = 0,
+                .name = "Tablet Pad Strip",
+                .unit = "normalized",
+            };
+            if (wayland_add_control(
+                    &dev, &descs, &count, &capacity, &strip) != 0) goto fail;
+        }
+    }
+
+    if (count == 0) goto fail;
+
+    const char *name = libinput_device_get_name(native);
+    if (!name || !name[0]) name = "libinput device";
+    uint32_t class_flags = 0;
+    if (has_keyboard) class_flags |= TACTUS_DEVICE_CLASS_KEYBOARD;
+    if (has_pointer) class_flags |= TACTUS_DEVICE_CLASS_POINTER;
+    if (has_tablet_tool || has_tablet_pad) class_flags |= TACTUS_DEVICE_CLASS_TABLET;
+    if (has_switch) class_flags |= TACTUS_DEVICE_CLASS_SWITCH;
+    if (class_flags == 0) class_flags = TACTUS_DEVICE_CLASS_OTHER;
+
+    const tactus_device_desc desc = {
+        .class_flags = class_flags,
+        .vendor_id = (uint32_t)libinput_device_get_id_vendor(native),
+        .product_id = (uint32_t)libinput_device_get_id_product(native),
+        .bus = (uint32_t)libinput_device_get_id_bustype(native),
+        .name = name,
+        .controls = descs,
+        .control_count = (uint32_t)count,
+    };
+    dev.token = tactus_core_register_device(core, &desc);
+    free(descs);
+    if (!dev.token) goto fail;
+    st->devices[st->device_count++] = dev;
+    return 0;
+
+fail:
+    free(descs);
+    wayland_free_device(&dev);
+    return -1;
+}
+
+static void wayland_unregister_device(
+    tactus *core, wayland_state *st, struct libinput_device *native) {
+    wayland_device *dev = wayland_find_device(st, native);
+    if (!dev) return;
+    const size_t index = (size_t)(dev - st->devices);
+    if (dev->token) tactus_core_unregister_device(core, dev->token);
+    wayland_free_device(&st->devices[index]);
+    st->device_count--;
+    if (index != st->device_count) {
+        st->devices[index] = st->devices[st->device_count];
+    }
+    memset(&st->devices[st->device_count], 0, sizeof(st->devices[0]));
+}
+
+static int32_t wayland_clamp_i32(int64_t value) {
+    if (value > INT32_MAX) return INT32_MAX;
+    if (value < INT32_MIN) return INT32_MIN;
+    return (int32_t)value;
+}
+
+static int32_t wayland_unit_axis(double value) {
+    if (value != value) return 0;
+    if (value <= 0.0) return 0;
+    if (value >= 1.0) return TACTUS_AXIS_FULL_SCALE;
+    return wayland_round_to_i32(value * (double)TACTUS_AXIS_FULL_SCALE);
+}
+
+static int32_t wayland_bipolar_axis(double value) {
+    if (value != value) return 0;
+    if (value <= -1.0) return -TACTUS_AXIS_FULL_SCALE;
+    if (value >= 1.0) return TACTUS_AXIS_FULL_SCALE;
+    return wayland_round_to_i32(value * (double)TACTUS_AXIS_FULL_SCALE);
+}
+
+static void wayland_append_entry(
+    tactus_frame_entry *entries, size_t *count, size_t capacity,
+    uint32_t control_id, int32_t value) {
+    if (control_id == 0 || *count >= capacity) return;
+    entries[*count] = (tactus_frame_entry){
+        .control_id = control_id,
+        .value = value,
+        .flags = 0,
+    };
+    ++*count;
+}
+
+static int wayland_emit_pointer_axes(
+    tactus *core, wayland_device *dev, int32_t x, int32_t y) {
+    tactus_frame_entry entries[2];
+    size_t count = 0;
+    wayland_append_entry(entries, &count, 2, dev->x_id, x);
+    wayland_append_entry(entries, &count, 2, dev->y_id, y);
+    if (count == 0) return 0;
+    tactus_core_submit_frame(core, dev->token, 0, 0, entries, count);
+    return 0;
+}
+
+static int wayland_emit_wheel(
+    tactus *core, wayland_device *dev, int32_t x, int32_t y) {
+    tactus_frame_entry entries[2];
+    size_t count = 0;
+    wayland_append_entry(entries, &count, 2, dev->wheel_x_id, x);
+    wayland_append_entry(entries, &count, 2, dev->wheel_y_id, y);
+    if (count == 0) return 0;
+    tactus_core_submit_frame(core, dev->token, 0, 0, entries, count);
+    return 0;
+}
+
+static int wayland_emit_continuous_scroll(
+    tactus *core, wayland_device *dev, int32_t x, int32_t y) {
+    const uint32_t x_id = wayland_find_control_id(
+        dev, WAYLAND_NATIVE_SCROLL_CONTINUOUS, WAYLAND_SCROLL_CONT_X);
+    const uint32_t y_id = wayland_find_control_id(
+        dev, WAYLAND_NATIVE_SCROLL_CONTINUOUS, WAYLAND_SCROLL_CONT_Y);
+    tactus_frame_entry entries[2];
+    size_t count = 0;
+    wayland_append_entry(entries, &count, 2, x_id, x);
+    wayland_append_entry(entries, &count, 2, y_id, y);
+    if (count == 0) return 0;
+    tactus_core_submit_frame(core, dev->token, 0, 0, entries, count);
+    return 0;
+}
+
+static void wayland_append_tablet_axes(
+    wayland_device *dev, struct libinput_event_tablet_tool *te,
+    tactus_frame_entry *entries, size_t *count, size_t capacity) {
+    const uint32_t x_id = wayland_find_control_id(
+        dev, WAYLAND_NATIVE_TABLET_AXIS, WAYLAND_TABLET_X);
+    const uint32_t y_id = wayland_find_control_id(
+        dev, WAYLAND_NATIVE_TABLET_AXIS, WAYLAND_TABLET_Y);
+    if (libinput_event_tablet_tool_x_has_changed(te) &&
+        dev->tablet_width > 0.0) {
+        const double x = libinput_event_tablet_tool_get_x(te);
+        wayland_append_entry(
+            entries, count, capacity, x_id,
+            wayland_unit_axis(x / dev->tablet_width));
+    }
+    if (libinput_event_tablet_tool_y_has_changed(te) &&
+        dev->tablet_height > 0.0) {
+        const double y = libinput_event_tablet_tool_get_y(te);
+        wayland_append_entry(
+            entries, count, capacity, y_id,
+            wayland_unit_axis(y / dev->tablet_height));
+    }
+    if (libinput_event_tablet_tool_pressure_has_changed(te)) {
+        const uint32_t id = wayland_find_control_id(
+            dev, WAYLAND_NATIVE_TABLET_AXIS, WAYLAND_TABLET_PRESSURE);
+        wayland_append_entry(
+            entries, count, capacity, id,
+            wayland_unit_axis(
+                libinput_event_tablet_tool_get_pressure(te)));
+    }
+    if (libinput_event_tablet_tool_distance_has_changed(te)) {
+        const uint32_t id = wayland_find_control_id(
+            dev, WAYLAND_NATIVE_TABLET_AXIS, WAYLAND_TABLET_DISTANCE);
+        wayland_append_entry(
+            entries, count, capacity, id,
+            wayland_unit_axis(
+                libinput_event_tablet_tool_get_distance(te)));
+    }
+    if (libinput_event_tablet_tool_tilt_x_has_changed(te)) {
+        const uint32_t id = wayland_find_control_id(
+            dev, WAYLAND_NATIVE_TABLET_AXIS, WAYLAND_TABLET_TILT_X);
+        wayland_append_entry(
+            entries, count, capacity, id,
+            wayland_bipolar_axis(
+                libinput_event_tablet_tool_get_tilt_x(te) / 90.0));
+    }
+    if (libinput_event_tablet_tool_tilt_y_has_changed(te)) {
+        const uint32_t id = wayland_find_control_id(
+            dev, WAYLAND_NATIVE_TABLET_AXIS, WAYLAND_TABLET_TILT_Y);
+        wayland_append_entry(
+            entries, count, capacity, id,
+            wayland_bipolar_axis(
+                libinput_event_tablet_tool_get_tilt_y(te) / 90.0));
+    }
+    if (libinput_event_tablet_tool_wheel_has_changed(te)) {
+        const uint32_t id = wayland_find_control_id(
+            dev, WAYLAND_NATIVE_TABLET_AXIS, WAYLAND_TABLET_WHEEL);
+        const int delta_discrete =
+            libinput_event_tablet_tool_get_wheel_delta_discrete(te);
+        const int64_t scaled = delta_discrete != 0
+            ? (int64_t)delta_discrete * 120
+            : (int64_t)wayland_round_to_i32(
+                libinput_event_tablet_tool_get_wheel_delta(te) * 8.0);
+        const int32_t value = wayland_clamp_i32(scaled);
+        if (value != 0) {
+            wayland_append_entry(entries, count, capacity, id, value);
+        }
     }
 }
 
-static unsigned wayland_keycode_to_key(wayland_state *st, uint32_t keycode) {
-    if (!st->xkb_state || !st->xkb_keymap) {
-        return tactus_linux_keycode_to_key(keycode);
-    }
-    const xkb_keycode_t xkb_key = (xkb_keycode_t)keycode + 8u;
-    xkb_layout_index_t layout =
-        xkb_state_key_get_layout(st->xkb_state, xkb_key);
-    if (layout == XKB_LAYOUT_INVALID) layout = 0;
-    const xkb_keysym_t *syms = NULL;
-    const int count = xkb_keymap_key_get_syms_by_level(
-        st->xkb_keymap, xkb_key, layout, 0, &syms);
-    if (count <= 0 || !syms) return TACTUS_KEY_UNKNOWN;
-    return tactus_wayland_keysym_to_key((uint32_t)syms[0]);
+static void wayland_submit_entries(
+    tactus *core, wayland_device *dev,
+    const tactus_frame_entry *entries, size_t count) {
+    if (count == 0) return;
+    tactus_core_submit_frame(core, dev->token, 0, 0, entries, count);
 }
 
-static void wayland_update_xkb_key(
-    wayland_state *st, uint32_t keycode, int pressed) {
-    if (!st->xkb_state) return;
-    (void)xkb_state_update_key(
-        st->xkb_state, (xkb_keycode_t)keycode + 8u,
-        pressed ? XKB_KEY_DOWN : XKB_KEY_UP);
-}
+static void wayland_handle_tablet_event(
+    tactus *core, wayland_device *dev, struct libinput_event *event,
+    enum libinput_event_type type) {
+    struct libinput_event_tablet_tool *te =
+        libinput_event_get_tablet_tool_event(event);
+    if (!te) return;
 
-static void wayland_update_xkb_state(
-    wayland_state *st, struct libinput_event *event) {
-    if (!st->xkb_state ||
-        libinput_event_get_type(event) != LIBINPUT_EVENT_KEYBOARD_KEY) {
+    tactus_frame_entry entries[12];
+    size_t count = 0;
+
+    if (type == LIBINPUT_EVENT_TABLET_TOOL_AXIS) {
+        wayland_append_tablet_axes(
+            dev, te, entries, &count, sizeof(entries) / sizeof(entries[0]));
+        wayland_submit_entries(core, dev, entries, count);
         return;
     }
-    struct libinput_event_keyboard *ke =
-        libinput_event_get_keyboard_event(event);
-    if (!ke) return;
-    wayland_update_xkb_key(
-        st,
-        libinput_event_keyboard_get_key(ke),
-        libinput_event_keyboard_get_key_state(ke) ==
-            LIBINPUT_KEY_STATE_PRESSED);
+
+    if (type == LIBINPUT_EVENT_TABLET_TOOL_PROXIMITY) {
+        wayland_append_tablet_axes(
+            dev, te, entries, &count, sizeof(entries) / sizeof(entries[0]));
+        struct libinput_tablet_tool *tool =
+            libinput_event_tablet_tool_get_tool(te);
+        const enum libinput_tablet_tool_type tool_type = tool
+            ? libinput_tablet_tool_get_type(tool)
+            : (enum libinput_tablet_tool_type)0;
+        const uint32_t tool_id = wayland_find_control_id(
+            dev, WAYLAND_NATIVE_TABLET_TOOL, (uint32_t)tool_type);
+        const enum libinput_tablet_tool_proximity_state state =
+            libinput_event_tablet_tool_get_proximity_state(te);
+        if (state == LIBINPUT_TABLET_TOOL_PROXIMITY_STATE_OUT) {
+            if (dev->active_tool_id != 0) {
+                wayland_append_entry(
+                    entries, &count,
+                    sizeof(entries) / sizeof(entries[0]),
+                    dev->active_tool_id, 0);
+                dev->active_tool_id = 0;
+            }
+        } else {
+            if (dev->active_tool_id != 0 &&
+                dev->active_tool_id != tool_id) {
+                wayland_append_entry(
+                    entries, &count,
+                    sizeof(entries) / sizeof(entries[0]),
+                    dev->active_tool_id, 0);
+                dev->active_tool_id = 0;
+            }
+            if (tool_id != 0) {
+                wayland_append_entry(
+                    entries, &count,
+                    sizeof(entries) / sizeof(entries[0]),
+                    tool_id, 1);
+                dev->active_tool_id = tool_id;
+            }
+        }
+        wayland_submit_entries(core, dev, entries, count);
+        return;
+    }
+
+    if (type == LIBINPUT_EVENT_TABLET_TOOL_TIP) {
+        wayland_append_tablet_axes(
+            dev, te, entries, &count, sizeof(entries) / sizeof(entries[0]));
+        const uint32_t tip_id = wayland_find_control_id(
+            dev, EV_KEY, BTN_TOUCH);
+        const int pressed =
+            libinput_event_tablet_tool_get_tip_state(te) ==
+            LIBINPUT_TABLET_TOOL_TIP_DOWN;
+        wayland_append_entry(
+            entries, &count, sizeof(entries) / sizeof(entries[0]),
+            tip_id, pressed ? 1 : 0);
+        wayland_submit_entries(core, dev, entries, count);
+        return;
+    }
+
+    if (type == LIBINPUT_EVENT_TABLET_TOOL_BUTTON) {
+        const uint32_t button =
+            libinput_event_tablet_tool_get_button(te);
+        const uint32_t id = wayland_find_control_id(dev, EV_KEY, button);
+        const int pressed =
+            libinput_event_tablet_tool_get_button_state(te) ==
+            LIBINPUT_BUTTON_STATE_PRESSED;
+        wayland_append_entry(
+            entries, &count, sizeof(entries) / sizeof(entries[0]),
+            id, pressed ? 1 : 0);
+        wayland_submit_entries(core, dev, entries, count);
+    }
+}
+
+static void wayland_handle_tablet_pad_event(
+    tactus *core, wayland_device *dev, struct libinput_event *event,
+    enum libinput_event_type type) {
+    struct libinput_event_tablet_pad *pe =
+        libinput_event_get_tablet_pad_event(event);
+    if (!pe) return;
+
+    tactus_frame_entry entry = { .control_id = 0, .value = 0, .flags = 0 };
+    if (type == LIBINPUT_EVENT_TABLET_PAD_BUTTON) {
+        const uint32_t index =
+            (uint32_t)libinput_event_tablet_pad_get_button_number(pe);
+        entry.control_id = wayland_find_control_id(
+            dev, WAYLAND_NATIVE_TABLET_PAD_BUTTON, index);
+        entry.value =
+            libinput_event_tablet_pad_get_button_state(pe) ==
+            LIBINPUT_BUTTON_STATE_PRESSED ? 1 : 0;
+    } else if (type == LIBINPUT_EVENT_TABLET_PAD_RING) {
+        const uint32_t index =
+            (uint32_t)libinput_event_tablet_pad_get_ring_number(pe);
+        const double position =
+            libinput_event_tablet_pad_get_ring_position(pe);
+        entry.control_id = wayland_find_control_id(
+            dev, WAYLAND_NATIVE_TABLET_PAD_RING, index);
+        entry.value = position >= 0.0
+            ? wayland_unit_axis(position / 360.0)
+            : 0;
+    } else if (type == LIBINPUT_EVENT_TABLET_PAD_STRIP) {
+        const uint32_t index =
+            (uint32_t)libinput_event_tablet_pad_get_strip_number(pe);
+        const double position =
+            libinput_event_tablet_pad_get_strip_position(pe);
+        entry.control_id = wayland_find_control_id(
+            dev, WAYLAND_NATIVE_TABLET_PAD_STRIP, index);
+        entry.value = position >= 0.0
+            ? wayland_unit_axis(position)
+            : 0;
+    } else {
+        return;
+    }
+    if (entry.control_id == 0) return;
+    tactus_core_submit_frame(core, dev->token, 0, 0, &entry, 1);
+}
+
+static uint32_t wayland_switch_code(unsigned sw) {
+    switch (sw) {
+        case LIBINPUT_SWITCH_LID: return SW_LID;
+        case LIBINPUT_SWITCH_TABLET_MODE: return SW_TABLET_MODE;
+        case LIBINPUT_SWITCH_KEYPAD_SLIDE: return SW_KEYPAD_SLIDE;
+        default: return 0;
+    }
+}
+
+static void wayland_handle_switch_event(
+    tactus *core, wayland_device *dev, struct libinput_event *event) {
+    struct libinput_event_switch *se =
+        libinput_event_get_switch_event(event);
+    if (!se) return;
+    const uint32_t code =
+        wayland_switch_code((unsigned)libinput_event_switch_get_switch(se));
+    if (code == 0) return;
+    uint32_t id = wayland_find_control_id(dev, EV_SW, code);
+    if (id == 0 && code == SW_LID) {
+        id = wayland_find_control_by_role(dev, TACTUS_ROLE_SWITCH_LID);
+    } else if (id == 0 && code == SW_TABLET_MODE) {
+        id = wayland_find_control_by_role(
+            dev, TACTUS_ROLE_SWITCH_TABLET_MODE);
+    }
+    if (id == 0) return;
+    const tactus_frame_entry entry = {
+        .control_id = id,
+        .value = libinput_event_switch_get_switch_state(se) ==
+            LIBINPUT_SWITCH_STATE_ON ? 1 : 0,
+        .flags = 0,
+    };
+    tactus_core_submit_frame(core, dev->token, 0, 0, &entry, 1);
 }
 
 static void wayland_handle_event(
     tactus *core, wayland_state *st, struct libinput_event *event) {
     const enum libinput_event_type type = libinput_event_get_type(event);
+
+    if (type == LIBINPUT_EVENT_DEVICE_ADDED) {
+        wayland_register_device(core, st, libinput_event_get_device(event));
+        return;
+    }
+    if (type == LIBINPUT_EVENT_DEVICE_REMOVED) {
+        wayland_unregister_device(core, st, libinput_event_get_device(event));
+        return;
+    }
+
+    struct libinput_device *native = libinput_event_get_device(event);
+    wayland_device *dev = wayland_find_device(st, native);
+    if (!dev || !dev->token) return;
+
     switch (type) {
         case LIBINPUT_EVENT_KEYBOARD_KEY: {
             struct libinput_event_keyboard *ke =
                 libinput_event_get_keyboard_event(event);
             if (!ke) break;
-            const uint32_t keycode = libinput_event_keyboard_get_key(ke);
+            const uint32_t code = libinput_event_keyboard_get_key(ke);
             const int pressed =
                 libinput_event_keyboard_get_key_state(ke) ==
                 LIBINPUT_KEY_STATE_PRESSED;
-            const unsigned code = wayland_keycode_to_key(st, keycode);
-            wayland_update_xkb_key(st, keycode, pressed);
-            tactus_internal_submit(
-                core, 0, TACTUS_EVENT_KEY, code, pressed ? 1 : 0, 0);
+            const uint32_t id =
+                wayland_find_control_id(dev, EV_KEY, code);
+            if (id == 0) break;
+            const tactus_frame_entry entry = {
+                .control_id = id,
+                .value = pressed ? 1 : 0,
+                .flags = 0,
+            };
+            tactus_core_submit_frame(core, dev->token, 0, 0, &entry, 1);
             break;
         }
 
@@ -244,14 +1018,11 @@ static void wayland_handle_event(
             struct libinput_event_pointer *pe =
                 libinput_event_get_pointer_event(event);
             if (!pe) break;
-            const double dx = libinput_event_pointer_get_dx_unaccelerated(pe);
-            const double dy = libinput_event_pointer_get_dy_unaccelerated(pe);
-            const int32_t ix = wayland_round_to_i32(dx);
-            const int32_t iy = wayland_round_to_i32(dy);
-            if (ix != 0 || iy != 0) {
-                tactus_internal_submit(
-                    core, 0, TACTUS_EVENT_MOUSE_MOTION, 0, ix, iy);
-            }
+            const int32_t dx = wayland_round_to_i32(
+                libinput_event_pointer_get_dx_unaccelerated(pe));
+            const int32_t dy = wayland_round_to_i32(
+                libinput_event_pointer_get_dy_unaccelerated(pe));
+            wayland_emit_pointer_axes(core, dev, dx, dy);
             break;
         }
 
@@ -264,9 +1035,18 @@ static void wayland_handle_event(
             const int pressed =
                 libinput_event_pointer_get_button_state(pe) ==
                 LIBINPUT_BUTTON_STATE_PRESSED;
-            tactus_internal_submit(
-                core, 0, TACTUS_EVENT_MOUSE_BUTTON,
-                tactus_linux_button_to_key(button), pressed ? 1 : 0, 0);
+            uint32_t id = wayland_find_control_id(dev, EV_KEY, button);
+            if (id == 0) {
+                id = wayland_find_control_by_role(
+                    dev, tactus_linux_button_to_role(button));
+            }
+            if (id == 0) break;
+            const tactus_frame_entry entry = {
+                .control_id = id,
+                .value = pressed ? 1 : 0,
+                .flags = 0,
+            };
+            tactus_core_submit_frame(core, dev->token, 0, 0, &entry, 1);
             break;
         }
 
@@ -274,23 +1054,48 @@ static void wayland_handle_event(
             struct libinput_event_pointer *pe =
                 libinput_event_get_pointer_event(event);
             if (!pe) break;
-            const double vertical_v120 =
+            const int32_t vertical = -wayland_round_to_i32(
                 libinput_event_pointer_get_scroll_value_v120(
-                    pe, LIBINPUT_POINTER_AXIS_SCROLL_VERTICAL);
-            const double horizontal_v120 =
+                    pe, LIBINPUT_POINTER_AXIS_SCROLL_VERTICAL));
+            const int32_t horizontal = wayland_round_to_i32(
                 libinput_event_pointer_get_scroll_value_v120(
-                    pe, LIBINPUT_POINTER_AXIS_SCROLL_HORIZONTAL);
-            /* libinput reports positive vertical as down/away from user;
-             * Tactus reports positive vertical as up. Horizontal is right. */
-            const int32_t vertical = -wayland_round_to_i32(vertical_v120);
-            const int32_t horizontal =
-                wayland_round_to_i32(horizontal_v120);
-            if (vertical != 0 || horizontal != 0) {
-                tactus_internal_submit(
-                    core, 0, TACTUS_EVENT_WHEEL, 0, vertical, horizontal);
-            }
+                    pe, LIBINPUT_POINTER_AXIS_SCROLL_HORIZONTAL));
+            wayland_emit_wheel(core, dev, horizontal, vertical);
             break;
         }
+
+        case LIBINPUT_EVENT_POINTER_SCROLL_FINGER:
+        case LIBINPUT_EVENT_POINTER_SCROLL_CONTINUOUS: {
+            struct libinput_event_pointer *pe =
+                libinput_event_get_pointer_event(event);
+            if (!pe) break;
+            const int32_t vertical = -wayland_round_to_i32(
+                libinput_event_pointer_get_scroll_value(
+                    pe, LIBINPUT_POINTER_AXIS_SCROLL_VERTICAL));
+            const int32_t horizontal = wayland_round_to_i32(
+                libinput_event_pointer_get_scroll_value(
+                    pe, LIBINPUT_POINTER_AXIS_SCROLL_HORIZONTAL));
+            wayland_emit_continuous_scroll(
+                core, dev, horizontal, vertical);
+            break;
+        }
+
+        case LIBINPUT_EVENT_TABLET_TOOL_AXIS:
+        case LIBINPUT_EVENT_TABLET_TOOL_PROXIMITY:
+        case LIBINPUT_EVENT_TABLET_TOOL_TIP:
+        case LIBINPUT_EVENT_TABLET_TOOL_BUTTON:
+            wayland_handle_tablet_event(core, dev, event, type);
+            break;
+
+        case LIBINPUT_EVENT_TABLET_PAD_BUTTON:
+        case LIBINPUT_EVENT_TABLET_PAD_RING:
+        case LIBINPUT_EVENT_TABLET_PAD_STRIP:
+            wayland_handle_tablet_pad_event(core, dev, event, type);
+            break;
+
+        case LIBINPUT_EVENT_SWITCH_TOGGLE:
+            wayland_handle_switch_event(core, dev, event);
+            break;
 
         default:
             break;
@@ -337,9 +1142,6 @@ static int wayland_take_wake(wayland_state *st) {
 }
 
 static void wayland_destroy_state(wayland_state *st) {
-    if (st->xkb_state) xkb_state_unref(st->xkb_state);
-    if (st->xkb_keymap) xkb_keymap_unref(st->xkb_keymap);
-    if (st->xkb_context) xkb_context_unref(st->xkb_context);
     if (st->libinput) libinput_unref(st->libinput);
     if (st->udev) udev_unref(st->udev);
     if (st->wake_pipe[0] >= 0) close(st->wake_pipe[0]);
@@ -379,44 +1181,40 @@ static int wayland_start(tactus *core, char *err, size_t err_cap) {
         return -1;
     }
 
+    core->backend = st;
+
     /* assign_seat() succeeds even when every device fails to open (for
-     * example due to /dev/input permissions). Dispatch once and verify that
-     * libinput actually accepted at least one device before reporting ready. */
+     * example due to /dev/input permissions). Dispatch once and register the
+     * accepted devices before reporting ready. */
     if (libinput_dispatch(st->libinput) < 0) {
         snprintf(err, err_cap, "Wayland: libinput dispatch failed");
+        core->backend = NULL;
         wayland_destroy_state(st);
         return -1;
     }
-    int device_count = 0;
     struct libinput_event *initial_event;
     while ((initial_event = libinput_get_event(st->libinput)) != NULL) {
         if (libinput_event_get_type(initial_event) ==
             LIBINPUT_EVENT_DEVICE_ADDED) {
-            ++device_count;
+            wayland_register_device(
+                core, st, libinput_event_get_device(initial_event));
         }
         libinput_event_destroy(initial_event);
     }
-    if (device_count == 0) {
+    if (st->device_count == 0) {
         snprintf(
             err, err_cap,
-            "Wayland: no readable input devices on seat %s "
+            "Wayland: no readable pointer/keyboard devices on seat %s "
             "(check /dev/input permissions)",
             seat);
+        core->backend = NULL;
         wayland_destroy_state(st);
         return -1;
     }
 
-    st->xkb_context = xkb_context_new(XKB_CONTEXT_NO_FLAGS);
-    if (st->xkb_context) {
-        st->xkb_keymap = xkb_keymap_new_from_names(
-            st->xkb_context, NULL, XKB_KEYMAP_COMPILE_NO_FLAGS);
-        if (st->xkb_keymap) {
-            st->xkb_state = xkb_state_new(st->xkb_keymap);
-        }
-    }
-
     if (pipe(st->wake_pipe) != 0) {
         snprintf(err, err_cap, "Wayland: cannot create wake pipe");
+        core->backend = NULL;
         wayland_destroy_state(st);
         return -1;
     }
@@ -430,14 +1228,15 @@ static int wayland_start(tactus *core, char *err, size_t err_cap) {
             (void)fcntl(st->wake_pipe[i], F_SETFD, fdflags | FD_CLOEXEC);
         }
     }
-
-    core->backend = st;
     return 0;
 }
 
 static void wayland_stop(tactus *core) {
     wayland_state *st = (wayland_state *)core->backend;
     if (!st) return;
+    for (size_t i = 0; i < st->device_count; ++i) {
+        wayland_free_device(&st->devices[i]);
+    }
     wayland_destroy_state(st);
     core->backend = NULL;
 }
@@ -458,9 +1257,13 @@ static void wayland_flush(tactus *core) {
     if (libinput_dispatch(st->libinput) >= 0) {
         struct libinput_event *event;
         while ((event = libinput_get_event(st->libinput)) != NULL) {
-            /* Keep keyboard modifier/layout state current even though the
-             * stale raw events themselves are discarded. */
-            wayland_update_xkb_state(st, event);
+            const enum libinput_event_type type =
+                libinput_event_get_type(event);
+            if (type == LIBINPUT_EVENT_DEVICE_ADDED ||
+                type == LIBINPUT_EVENT_DEVICE_REMOVED ||
+                type == LIBINPUT_EVENT_SWITCH_TOGGLE) {
+                wayland_handle_event(core, st, event);
+            }
             libinput_event_destroy(event);
         }
     }
@@ -511,8 +1314,7 @@ static void wayland_wait(tactus *core) {
 
 const tactus_backend_ops tactus_wayland_ops = {
     .name = "wayland-libinput",
-    .flags = TACTUS_CAP_MOUSE | TACTUS_CAP_KEYBOARD |
-             TACTUS_CAP_WHEEL | TACTUS_CAP_RAW_MOTION,
+    .flags = TACTUS_CAP_HOTPLUG,
     .start = wayland_start,
     .stop = wayland_stop,
     .wake = wayland_wake,

@@ -1,9 +1,9 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 /*
  * Deterministic fake backend for tests. The test thread enqueues commands into
- * a mutex-protected queue; the input thread submits them through the normal
- * core path. Barriers wait until earlier events and capture transitions have
- * been handled.
+ * a mutex-protected dynamic queue; the input thread executes them through the
+ * normal core path. Synchronous commands and barriers wait until prior work
+ * and capture transitions have been handled.
  */
 #if !defined(_WIN32)
 #define _POSIX_C_SOURCE 200809L
@@ -24,13 +24,55 @@
 #include <time.h>
 #endif
 
-#define FAKE_QUEUE_CAPACITY (TACTUS_RING_CAPACITY * 2u)
-#define FAKE_QUEUE_MASK (FAKE_QUEUE_CAPACITY - 1u)
+typedef enum fake_cmd_kind {
+    FAKE_CMD_FRAME = 1,
+    FAKE_CMD_ADD = 2,
+    FAKE_CMD_REMOVE = 3,
+    FAKE_CMD_SET_RESYNC = 4,
+    FAKE_CMD_BARRIER = 5
+} fake_cmd_kind;
+
+typedef struct fake_result {
+    int status;
+    uint32_t device_id;
+} fake_result;
+
+typedef struct fake_add_payload {
+    tactus_device_desc desc;
+    tactus_control_desc *controls;
+} fake_add_payload;
 
 typedef struct fake_command {
-    tactus_event event;
-    int barrier;
+    struct fake_command *next;
+    fake_cmd_kind kind;
+    uint64_t seq;
+    fake_result *result;
+    union {
+        struct {
+            uint32_t device_id;
+            uint64_t timestamp_ns;
+            uint32_t frame;
+            tactus_frame_entry *entries;
+            size_t count;
+        } frame;
+        fake_add_payload add;
+        struct {
+            uint32_t device_id;
+        } remove;
+        struct {
+            uint32_t device_id;
+            tactus_frame_entry *entries;
+            size_t count;
+        } resync;
+    } as;
 } fake_command;
+
+typedef struct fake_known_device {
+    uint32_t id;
+    tactus_device_token *token;
+    tactus_frame_entry *resync;
+    size_t resync_count;
+} fake_known_device;
 
 typedef struct fake_state {
 #ifdef _WIN32
@@ -40,13 +82,15 @@ typedef struct fake_state {
     pthread_mutex_t lock;
     pthread_cond_t cond;
 #endif
-    fake_command queue[FAKE_QUEUE_CAPACITY];
-    size_t head;
-    size_t count;
+    fake_command *queue_head;
+    fake_command *queue_tail;
     int wake_pending;
-    uint64_t enqueued_barriers;
-    uint64_t processed_barriers;
+    uint64_t next_seq;
+    uint64_t processed_seq;
     tactus *core;
+    fake_known_device *devices;
+    size_t device_count;
+    size_t device_capacity;
 } fake_state;
 
 static void fake_lock(fake_state *st) {
@@ -93,22 +137,146 @@ static int fake_wait_cond_timeout(fake_state *st, uint32_t timeout_ms) {
         ts.tv_sec += 1;
         ts.tv_nsec -= 1000000000L;
     }
-    int rc = pthread_cond_timedwait(&st->cond, &st->lock, &ts);
+    const int rc = pthread_cond_timedwait(&st->cond, &st->lock, &ts);
     return rc == 0 ? 0 : -1;
 #endif
 }
 
-static int fake_enqueue(fake_state *st, const fake_command *cmd) {
-    fake_lock(st);
-    if (st->count >= FAKE_QUEUE_CAPACITY) {
-        fake_unlock(st);
-        return -1;
+static char *fake_dup(const char *text) {
+    if (!text) return NULL;
+    const size_t length = strlen(text) + 1;
+    char *copy = (char *)malloc(length);
+    if (copy) memcpy(copy, text, length);
+    return copy;
+}
+
+static void free_add_payload(fake_add_payload *add) {
+    if (!add) return;
+    if (add->controls) {
+        for (uint32_t i = 0; i < add->desc.control_count; ++i) {
+            free((void *)add->controls[i].name);
+            free((void *)add->controls[i].unit);
+        }
+        free(add->controls);
     }
-    size_t index = (st->head + st->count) & FAKE_QUEUE_MASK;
-    st->queue[index] = *cmd;
-    st->count++;
+    free((void *)add->desc.name);
+    add->controls = NULL;
+    add->desc.controls = NULL;
+    add->desc.name = NULL;
+    add->desc.control_count = 0;
+}
+
+static int copy_add_payload(
+    fake_add_payload *out, const tactus_device_desc *desc) {
+    memset(out, 0, sizeof(*out));
+    if (!desc) return -1;
+    if (desc->control_count > 0 && !desc->controls) return -1;
+
+    out->desc.class_flags = desc->class_flags;
+    out->desc.vendor_id = desc->vendor_id;
+    out->desc.product_id = desc->product_id;
+    out->desc.bus = desc->bus;
+    out->desc.control_count = desc->control_count;
+    out->desc.name = fake_dup(desc->name);
+    if (desc->name && !out->desc.name) goto fail;
+
+    if (desc->control_count > 0) {
+        out->controls = (tactus_control_desc *)calloc(
+            desc->control_count, sizeof(*out->controls));
+        if (!out->controls) goto fail;
+        out->desc.controls = out->controls;
+        for (uint32_t i = 0; i < desc->control_count; ++i) {
+            out->controls[i] = desc->controls[i];
+            out->controls[i].name = fake_dup(desc->controls[i].name);
+            out->controls[i].unit = fake_dup(desc->controls[i].unit);
+            if ((desc->controls[i].name && !out->controls[i].name) ||
+                (desc->controls[i].unit && !out->controls[i].unit)) {
+                goto fail;
+            }
+        }
+    }
+    return 0;
+
+fail:
+    free_add_payload(out);
+    return -1;
+}
+
+static void free_fake_command(fake_command *cmd) {
+    if (!cmd) return;
+    switch (cmd->kind) {
+        case FAKE_CMD_FRAME:
+            free(cmd->as.frame.entries);
+            break;
+        case FAKE_CMD_ADD:
+            free_add_payload(&cmd->as.add);
+            break;
+        case FAKE_CMD_SET_RESYNC:
+            free(cmd->as.resync.entries);
+            break;
+        default:
+            break;
+    }
+    free(cmd);
+}
+
+static void fake_queue_append(fake_state *st, fake_command *cmd) {
+    cmd->next = NULL;
+    if (st->queue_tail) {
+        st->queue_tail->next = cmd;
+    } else {
+        st->queue_head = cmd;
+    }
+    st->queue_tail = cmd;
+    cmd->seq = ++st->next_seq;
+}
+
+static int fake_enqueue(fake_state *st, fake_command *cmd, uint64_t *seq_out) {
+    fake_lock(st);
+    fake_queue_append(st, cmd);
+    if (seq_out) *seq_out = cmd->seq;
     fake_signal(st);
     fake_unlock(st);
+    return 0;
+}
+
+static fake_state *fake_state_for(tactus *input) {
+    if (!input || input->ops != &tactus_fake_ops || !input->backend) {
+        return NULL;
+    }
+    return (fake_state *)input->backend;
+}
+
+static fake_known_device *fake_find_device(fake_state *st, uint32_t id) {
+    for (size_t i = 0; i < st->device_count; ++i) {
+        if (st->devices[i].id == id) return &st->devices[i];
+    }
+    return NULL;
+}
+
+static void fake_remove_known_at(fake_state *st, size_t index) {
+    free(st->devices[index].resync);
+    for (size_t i = index + 1; i < st->device_count; ++i) {
+        st->devices[i - 1] = st->devices[i];
+    }
+    st->device_count--;
+}
+
+static int fake_known_add(
+    fake_state *st, uint32_t id, tactus_device_token *token) {
+    if (st->device_count == st->device_capacity) {
+        const size_t next =
+            st->device_capacity ? st->device_capacity * 2 : 8;
+        fake_known_device *grown = (fake_known_device *)realloc(
+            st->devices, next * sizeof(*grown));
+        if (!grown) return -1;
+        st->devices = grown;
+        st->device_capacity = next;
+    }
+    fake_known_device *known = &st->devices[st->device_count++];
+    memset(known, 0, sizeof(*known));
+    known->id = id;
+    known->token = token;
     return 0;
 }
 
@@ -133,6 +301,20 @@ static int fake_start(tactus *core, char *err, size_t err_cap) {
 static void fake_stop(tactus *core) {
     fake_state *st = (fake_state *)core->backend;
     if (!st) return;
+
+    fake_command *cmd = st->queue_head;
+    while (cmd) {
+        fake_command *next = cmd->next;
+        free_fake_command(cmd);
+        cmd = next;
+    }
+    st->queue_head = NULL;
+    st->queue_tail = NULL;
+    for (size_t i = 0; i < st->device_count; ++i) {
+        free(st->devices[i].resync);
+    }
+    free(st->devices);
+
 #ifdef _WIN32
     DeleteCriticalSection(&st->lock);
 #else
@@ -152,22 +334,103 @@ static void fake_wake(tactus *core) {
     fake_unlock(st);
 }
 
-/* Drop queued events on capture entry but keep barriers so a post-transition
- * barrier still completes after the flush. */
+/* Drop queued stale reports on capture entry. Topology/setup commands and
+ * barriers stay so callers can continue to synchronize. */
 static void fake_flush(tactus *core) {
     fake_state *st = (fake_state *)core->backend;
     if (!st) return;
     fake_lock(st);
-    size_t kept = 0;
-    for (size_t i = 0; i < st->count; ++i) {
-        size_t src = (st->head + i) & FAKE_QUEUE_MASK;
-        if (!st->queue[src].barrier) continue;
-        size_t dst = (st->head + kept) & FAKE_QUEUE_MASK;
-        if (dst != src) st->queue[dst] = st->queue[src];
-        kept++;
+    fake_command *prev = NULL;
+    fake_command *cmd = st->queue_head;
+    while (cmd) {
+        fake_command *next = cmd->next;
+        if (cmd->kind == FAKE_CMD_FRAME) {
+            if (prev) {
+                prev->next = next;
+            } else {
+                st->queue_head = next;
+            }
+            if (st->queue_tail == cmd) st->queue_tail = prev;
+            free_fake_command(cmd);
+            cmd = next;
+            continue;
+        }
+        prev = cmd;
+        cmd = next;
     }
-    st->count = kept;
     fake_unlock(st);
+}
+
+static void fake_process_command(
+    tactus *core, fake_state *st, fake_command *cmd) {
+    switch (cmd->kind) {
+        case FAKE_CMD_ADD: {
+            tactus_device_token *token = tactus_core_register_device(
+                core, &cmd->as.add.desc);
+            int status = -1;
+            uint32_t id = 0;
+            if (token) {
+                id = tactus_core_device_id(token);
+                if (fake_known_add(st, id, token) == 0) {
+                    status = 0;
+                } else {
+                    tactus_core_unregister_device(core, token);
+                    id = 0;
+                }
+            }
+            if (cmd->result) {
+                cmd->result->status = status;
+                cmd->result->device_id = id;
+            }
+            break;
+        }
+        case FAKE_CMD_REMOVE: {
+            int status = -1;
+            fake_known_device *known =
+                fake_find_device(st, cmd->as.remove.device_id);
+            if (known) {
+                const size_t index = (size_t)(known - st->devices);
+                tactus_device_token *token = known->token;
+                if (tactus_core_unregister_device(core, token) == 0) {
+                    fake_remove_known_at(st, index);
+                    status = 0;
+                }
+            }
+            if (cmd->result) cmd->result->status = status;
+            break;
+        }
+        case FAKE_CMD_FRAME: {
+            fake_known_device *known =
+                fake_find_device(st, cmd->as.frame.device_id);
+            if (known) {
+                tactus_core_submit_frame(
+                    core,
+                    known->token,
+                    cmd->as.frame.timestamp_ns,
+                    cmd->as.frame.frame,
+                    cmd->as.frame.entries,
+                    cmd->as.frame.count);
+            }
+            break;
+        }
+        case FAKE_CMD_SET_RESYNC: {
+            int status = -1;
+            fake_known_device *known =
+                fake_find_device(st, cmd->as.resync.device_id);
+            if (known) {
+                free(known->resync);
+                known->resync = cmd->as.resync.entries;
+                known->resync_count = cmd->as.resync.count;
+                cmd->as.resync.entries = NULL;
+                cmd->as.resync.count = 0;
+                status = 0;
+            }
+            if (cmd->result) cmd->result->status = status;
+            break;
+        }
+        case FAKE_CMD_BARRIER:
+            break;
+    }
 }
 
 static void fake_wait(tactus *core) {
@@ -176,8 +439,7 @@ static void fake_wait(tactus *core) {
 
     fake_lock(st);
     while (!atomic_load_explicit(&core->stop, memory_order_acquire) &&
-           !st->wake_pending &&
-           st->count == 0) {
+           !st->wake_pending && st->queue_head == NULL) {
         fake_wait_cond(st);
     }
 
@@ -193,86 +455,182 @@ static void fake_wait(tactus *core) {
 
     for (;;) {
         if (atomic_load_explicit(&core->stop, memory_order_acquire)) break;
-        /* A capture/focus change arrived while processing: return so the core
-         * loop syncs transitions before any remaining queued event/barrier. */
         if (st->wake_pending) break;
-        if (st->count == 0) break;
-
-        fake_command cmd = st->queue[st->head];
-        st->head = (st->head + 1u) & FAKE_QUEUE_MASK;
-        st->count--;
+        fake_command *cmd = st->queue_head;
+        if (!cmd) break;
+        st->queue_head = cmd->next;
+        if (!st->queue_head) st->queue_tail = NULL;
         fake_unlock(st);
 
-        if (cmd.barrier) {
-            fake_lock(st);
-            st->processed_barriers++;
-            fake_signal(st);
-        } else {
-            tactus_internal_submit(
+        fake_process_command(core, st, cmd);
+
+        fake_lock(st);
+        if (cmd->seq > st->processed_seq) st->processed_seq = cmd->seq;
+        fake_signal(st);
+        free_fake_command(cmd);
+    }
+    fake_unlock(st);
+}
+
+/* Runs on the input thread at capture entry. */
+static void fake_sync_state(tactus *core) {
+    fake_state *st = (fake_state *)core->backend;
+    if (!st) return;
+    for (size_t i = 0; i < st->device_count; ++i) {
+        fake_known_device *known = &st->devices[i];
+        if (known->token && known->resync && known->resync_count > 0) {
+            tactus_core_submit_frame(
                 core,
-                cmd.event.timestamp_ns,
-                cmd.event.type,
-                cmd.event.code,
-                cmd.event.value,
-                cmd.event.value_y);
-            fake_lock(st);
+                known->token,
+                0,
+                0,
+                known->resync,
+                known->resync_count);
         }
     }
-
-    fake_unlock(st);
 }
 
 const tactus_backend_ops tactus_fake_ops = {
     .name = "fake",
-    .flags = TACTUS_CAP_MOUSE | TACTUS_CAP_KEYBOARD | TACTUS_CAP_WHEEL | TACTUS_CAP_RAW_MOTION,
+    .flags = TACTUS_CAP_HOTPLUG | TACTUS_CAP_STATE_QUERY,
     .start = fake_start,
     .stop = fake_stop,
     .wake = fake_wake,
     .flush = fake_flush,
+    .sync_state = fake_sync_state,
     .wait = fake_wait,
 };
 
-static fake_state *fake_state_for(tactus *input) {
-    if (!input || input->ops != &tactus_fake_ops) return NULL;
-    return (fake_state *)input->backend;
+static int fake_wait_seq(
+    fake_state *st, uint64_t seq, uint32_t timeout_ms) {
+    fake_lock(st);
+    int failed = 0;
+    while (st->processed_seq < seq) {
+        if (timeout_ms == 0) {
+            fake_wait_cond(st);
+        } else if (fake_wait_cond_timeout(st, timeout_ms) != 0) {
+            failed = 1;
+            break;
+        }
+    }
+    fake_unlock(st);
+    return failed ? -1 : 0;
 }
 
-int tactus_fake_push(tactus *input, const tactus_event *event) {
-    if (!event) return -1;
-    if (event->type < TACTUS_EVENT_MOUSE_MOTION || event->type > TACTUS_EVENT_KEY) return -1;
+int tactus_fake_add_device(
+    tactus *input, const tactus_device_desc *desc, uint32_t *device_id) {
     fake_state *st = fake_state_for(input);
-    if (!st) return -1;
-    fake_command cmd;
-    cmd.event = *event;
-    cmd.barrier = 0;
-    return fake_enqueue(st, &cmd);
+    if (!st || !desc) return -1;
+
+    fake_command *cmd = (fake_command *)calloc(1, sizeof(*cmd));
+    if (!cmd) return -1;
+    cmd->kind = FAKE_CMD_ADD;
+    if (copy_add_payload(&cmd->as.add, desc) != 0) {
+        free(cmd);
+        return -1;
+    }
+    fake_result result = { .status = -1, .device_id = 0 };
+    cmd->result = &result;
+    uint64_t seq = 0;
+    fake_enqueue(st, cmd, &seq);
+    if (fake_wait_seq(st, seq, 0) != 0) return -1;
+    if (device_id) *device_id = result.device_id;
+    return result.status;
+}
+
+int tactus_fake_remove_device(tactus *input, uint32_t device_id) {
+    fake_state *st = fake_state_for(input);
+    if (!st || device_id == 0) return -1;
+
+    fake_command *cmd = (fake_command *)calloc(1, sizeof(*cmd));
+    if (!cmd) return -1;
+    cmd->kind = FAKE_CMD_REMOVE;
+    cmd->as.remove.device_id = device_id;
+    fake_result result = { .status = -1, .device_id = 0 };
+    cmd->result = &result;
+    uint64_t seq = 0;
+    fake_enqueue(st, cmd, &seq);
+    if (fake_wait_seq(st, seq, 0) != 0) return -1;
+    return result.status;
+}
+
+int tactus_fake_submit_frame(
+    tactus *input,
+    uint32_t device_id,
+    uint64_t timestamp_ns,
+    uint32_t frame,
+    const tactus_frame_entry *entries,
+    size_t count) {
+    fake_state *st = fake_state_for(input);
+    if (!st || device_id == 0) return -1;
+    if (count > 0 && !entries) return -1;
+
+    fake_command *cmd = (fake_command *)calloc(1, sizeof(*cmd));
+    if (!cmd) return -1;
+    cmd->kind = FAKE_CMD_FRAME;
+    cmd->as.frame.device_id = device_id;
+    cmd->as.frame.timestamp_ns = timestamp_ns;
+    cmd->as.frame.frame = frame;
+    cmd->as.frame.count = count;
+    if (count > 0) {
+        cmd->as.frame.entries = (tactus_frame_entry *)malloc(
+            count * sizeof(*cmd->as.frame.entries));
+        if (!cmd->as.frame.entries) {
+            free(cmd);
+            return -1;
+        }
+        memcpy(
+            cmd->as.frame.entries, entries,
+            count * sizeof(*cmd->as.frame.entries));
+    }
+    fake_enqueue(st, cmd, NULL);
+    return 0;
+}
+
+int tactus_fake_set_resync(
+    tactus *input,
+    uint32_t device_id,
+    const tactus_frame_entry *entries,
+    size_t count) {
+    fake_state *st = fake_state_for(input);
+    if (!st || device_id == 0) return -1;
+    if (count > 0 && !entries) return -1;
+
+    fake_command *cmd = (fake_command *)calloc(1, sizeof(*cmd));
+    if (!cmd) return -1;
+    cmd->kind = FAKE_CMD_SET_RESYNC;
+    cmd->as.resync.device_id = device_id;
+    cmd->as.resync.count = count;
+    if (count > 0) {
+        cmd->as.resync.entries = (tactus_frame_entry *)malloc(
+            count * sizeof(*cmd->as.resync.entries));
+        if (!cmd->as.resync.entries) {
+            free(cmd);
+            return -1;
+        }
+        memcpy(
+            cmd->as.resync.entries, entries,
+            count * sizeof(*cmd->as.resync.entries));
+        for (size_t i = 0; i < count; ++i) {
+            cmd->as.resync.entries[i].flags |= TACTUS_EVENT_FLAG_RESYNC;
+        }
+    }
+    fake_result result = { .status = -1, .device_id = 0 };
+    cmd->result = &result;
+    uint64_t seq = 0;
+    fake_enqueue(st, cmd, &seq);
+    if (fake_wait_seq(st, seq, 0) != 0) return -1;
+    return result.status;
 }
 
 int tactus_fake_barrier(tactus *input, uint32_t timeout_ms) {
     fake_state *st = fake_state_for(input);
     if (!st) return -1;
 
-    fake_lock(st);
-    if (st->count >= FAKE_QUEUE_CAPACITY) {
-        fake_unlock(st);
-        return -1;
-    }
-    uint64_t target = ++st->enqueued_barriers;
-    size_t index = (st->head + st->count) & FAKE_QUEUE_MASK;
-    memset(&st->queue[index], 0, sizeof(st->queue[index]));
-    st->queue[index].barrier = 1;
-    st->count++;
-    fake_signal(st);
-
-    int timed_out = 0;
-    while (st->processed_barriers < target) {
-        if (timeout_ms == 0) {
-            fake_wait_cond(st);
-        } else if (fake_wait_cond_timeout(st, timeout_ms) != 0) {
-            timed_out = 1;
-            break;
-        }
-    }
-    fake_unlock(st);
-    return timed_out ? -1 : 0;
+    fake_command *cmd = (fake_command *)calloc(1, sizeof(*cmd));
+    if (!cmd) return -1;
+    cmd->kind = FAKE_CMD_BARRIER;
+    uint64_t seq = 0;
+    fake_enqueue(st, cmd, &seq);
+    return fake_wait_seq(st, seq, timeout_ms);
 }

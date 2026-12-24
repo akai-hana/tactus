@@ -1,0 +1,150 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  linux-cmake:
+    name: Linux CMake (${{ matrix.build_type }}, ${{ matrix.linking }})
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - build_type: Debug
+            linking: static
+            shared: "OFF"
+          - build_type: Release
+            linking: static
+            shared: "OFF"
+          - build_type: Release
+            linking: shared
+            shared: "ON"
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Linux build and documentation dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            cmake ninja-build gcc pkg-config \
+            libx11-dev libxi-dev libinput-dev libudev-dev \
+            mandoc groff man-db python3
+      - name: Configure
+        run: |
+          cmake -S . -B build -G Ninja \
+            -DCMAKE_BUILD_TYPE=${{ matrix.build_type }} \
+            -DBUILD_SHARED_LIBS=${{ matrix.shared }} \
+            -DTACTUS_BUILD_TESTS=ON \
+            -DTACTUS_BUILD_FUZZ=ON \
+            -DTACTUS_BUILD_BENCH=ON
+      - name: Build
+        run: cmake --build build
+      - name: Test (including install/consumer/man smoke)
+        run: ctest --test-dir build --output-on-failure
+      - name: Explicit prefix install smoke
+        run: |
+          rm -rf "$RUNNER_TEMP/tactus-prefix"
+          tools/install_smoke.sh build "$RUNNER_TEMP/tactus-prefix" "$PWD"
+
+  linux-zig:
+    name: Linux Zig build/tests/install
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: mlugg/setup-zig@v2
+        with:
+          version: 0.17.1
+      - name: Install Linux dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            pkg-config libx11-dev libxi-dev libinput-dev libudev-dev
+      - name: Run Zig and C tests
+        run: zig build test
+      - name: Install Zig artifact and man pages
+        run: |
+          zig build install --prefix zig-install
+          test -f zig-install/lib/libtactus.a
+          test -f zig-install/include/tactus.h
+          test -f zig-install/share/man/man3/tactus.3
+          test -f zig-install/share/man/man3/tactus_load_devices.3
+          test -f zig-install/share/man/man3/tactus_event.3
+
+  sanitizers:
+    name: Linux ${{ matrix.sanitizer }}
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        sanitizer:
+          - asan-ubsan
+          - tsan
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            cmake ninja-build gcc pkg-config \
+            libx11-dev libxi-dev libinput-dev libudev-dev
+      - name: Configure sanitizer build
+        run: |
+          if [ "${{ matrix.sanitizer }}" = "asan-ubsan" ]; then
+            flags="-fsanitize=address,undefined -fno-omit-frame-pointer -g"
+          else
+            flags="-fsanitize=thread -fno-omit-frame-pointer -g"
+          fi
+          cmake -S . -B build -G Ninja \
+            -DCMAKE_BUILD_TYPE=Debug \
+            -DCMAKE_C_FLAGS="$flags" \
+            -DCMAKE_EXE_LINKER_FLAGS="$flags" \
+            -DTACTUS_BUILD_TESTS=ON \
+            -DTACTUS_BUILD_FUZZ=ON \
+            -DTACTUS_BUILD_BENCH=ON
+      - name: Build with warnings visible
+        run: cmake --build build
+      - name: Run core, mapping, stress, uinput, and harness tests
+        env:
+          ASAN_OPTIONS: detect_leaks=1:halt_on_error=1
+          UBSAN_OPTIONS: halt_on_error=1:print_stacktrace=1
+          TSAN_OPTIONS: halt_on_error=1
+        run: ctest --test-dir build --output-on-failure -E test_install_smoke
+
+  platform-compile:
+    name: ${{ matrix.os }} compile and core tests
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            cmake_args: -A x64
+          - os: macos-latest
+            cmake_args: ""
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configure static
+        run: cmake -S . -B build ${{ matrix.cmake_args }} -DCMAKE_BUILD_TYPE=Release -DTACTUS_BUILD_TESTS=ON -DTACTUS_BUILD_FUZZ=ON -DTACTUS_BUILD_BENCH=ON
+      - name: Build static
+        run: cmake --build build --config Release
+      - name: Run portable core and mapping tests
+        # test_install_smoke is Unix/man-page specific and runs on Linux jobs.
+        run: ctest --test-dir build -C Release --output-on-failure -E test_install_smoke
+
+  platform-shared-compile:
+    name: ${{ matrix.os }} shared-library compile
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configure shared
+        run: cmake -S . -B build-shared -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=ON -DTACTUS_BUILD_TESTS=OFF
+      - name: Build shared
+        run: cmake --build build-shared --config Release

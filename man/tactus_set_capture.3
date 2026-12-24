@@ -1,0 +1,107 @@
+.TH TACTUS_SET_CAPTURE 3 "2026-12-24" "Tactus 0.2.0" "Library Functions Manual"
+.SH NAME
+tactus_set_capture \- set focus/capture state and neutralize input
+.SH SYNOPSIS
+.nf
+.B #include <tactus.h>
+
+.BI "int tactus_set_capture(tactus *" input ", int " focused ", int " captured );
+.fi
+.SH DESCRIPTION
+.BR tactus_set_capture ()
+updates the logical focus and capture state of
+.IR input .
+Every non-zero
+.I focused
+or
+.I captured
+argument is treated as true; zero is false.  Capture is active only when both
+arguments are non-zero.  A cached event classifies state changes as follows:
+.TP
+inactive to active
+The input thread flushes stale pending backend input.  If the backend
+advertises
+.BR TACTUS_CAP_STATE_QUERY ,
+it then queries current control state; the resulting values are delivered as
+frames whose entries carry
+.BR TACTUS_EVENT_FLAG_SYNTHETIC | TACTUS_EVENT_FLAG_RESYNC .
+Backends without state-query support emit no synthetic resync frame.
+.TP
+active to inactive
+The input thread synthesizes neutral values for every currently valid,
+non-neutral button, hat, and absolute-axis control.  Button and hat neutral
+values are zero; an absolute axis uses its
+.I neutral_value
+metadata.  These events are marked
+.B TACTUS_EVENT_FLAG_SYNTHETIC
+and have frame zero.  They are emitted in control order before any later
+device removal event.  Switches retain their physical state, relative axes
+are never neutralized, and already-neutral controls produce no duplicate
+event.
+.TP
+when active
+Normal frame submission accepts live reports.  Events sense-checked against
+the current capture epoch are discarded if capture or focus changes
+concurrently.
+.TP
+when inactive
+Live control and axis events are discarded and do not update snapshot values.
+Device addition and removal topology events are still delivered.
+.PP
+Calling
+.BR tactus_set_capture ()
+with values whose active/inactive classification is unchanged does not
+duplicate resync or neutralization events.  Supplying exactly the current
+focus/capture state returns immediately as a no-op.  State changes wake the
+backend input thread, but the function does not block until the input thread
+has processed the transition and does not drain the event ring.
+.PP
+If
+.I input
+is
+.BR NULL ,
+the call changes nothing and returns
+.BR -1 .
+.SH RETURN VALUE
+Returns 0 on success, including for idempotent calls, or \-1 when
+.I input
+is
+.BR NULL .
+.SH ERRORS
+The only public error condition is a
+.B NULL
+.I input
+pointer, reported as \-1.  No errno value is set as part of the contract.
+Failure of the input thread to wake is not reported as a return error; backend
+startup failures are reflected in
+.BR tactus_capabilities_get (3)
+when the handle is created.
+.SH BEHAVIOR
+Transitions are processed by the input thread, which also performs the backend
+flush and optional state query.  Synthetic neutralization updates snapshot
+state as well as enqueuing critical events, and is subject to the same event
+ring reserve as other synthetic traffic.  If a device is removed while
+capture is active, its controls are neutralized in control order before
+.B TACTUS_EVENT_DEVICE_REMOVED
+is emitted.  Capturing or releasing focus does not grab, warp, or otherwise
+control the OS cursor or devices.
+.PP
+Use one controlling thread (typically the window or main thread) for state
+updates.  Calls that change state may be made while a separate consumer
+thread drains events and while any thread loads device snapshots.
+.SH THREADING
+This function is intended to be called from one thread at a time; concurrent
+calls from multiple threads must be serialized by the caller.  Internally,
+state publication and epoch tracking are synchronized against the backend
+input thread, so the input thread promptly observes the change without
+blocking the caller until processing completes.  Calling from the consumer
+thread is permitted, but calling from multiple threads without external
+synchronization is not safe and must not race with
+.BR tactus_destroy (3).
+.SH SEE ALSO
+.BR tactus (3),
+.BR tactus_create (3),
+.BR tactus_drain (3),
+.BR tactus_event (3),
+.BR tactus_load_devices (3),
+.BR tactus_now_ns (3)

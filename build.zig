@@ -22,7 +22,6 @@ fn addPlatformBackend(
             module.linkSystemLibrary("input", .{});
             // Ubuntu's `udev.pc` is empty; link libudev directly.
             module.linkSystemLibrary("udev", .{ .use_pkg_config = .no });
-            module.linkSystemLibrary("xkbcommon", .{});
             module.linkSystemLibrary("pthread", .{});
         },
         .windows => {
@@ -32,6 +31,7 @@ fn addPlatformBackend(
             });
             module.addCMacro("TACTUS_HAS_WIN32", "1");
             module.linkSystemLibrary("user32", .{});
+            module.linkSystemLibrary("hid", .{});
         },
         .macos => {
             module.addCSourceFiles(.{
@@ -41,7 +41,6 @@ fn addPlatformBackend(
             module.addCMacro("TACTUS_HAS_MACOS", "1");
             module.linkFramework("IOKit", .{});
             module.linkFramework("CoreFoundation", .{});
-            module.linkFramework("Carbon", .{});
         },
         else => {},
     }
@@ -89,6 +88,12 @@ pub fn build(b: *std.Build) void {
     });
     b.installArtifact(lib);
     lib.installHeader(b.path("include/tactus.h"), "tactus.h");
+    b.installDirectory(.{
+        .source_dir = b.path("man"),
+        .install_dir = .prefix,
+        .install_subdir = "share/man/man3",
+        .include_extensions = &.{".3"},
+    });
 
     // Zig binding tests.
     const zig_tests = b.addTest(.{
@@ -121,4 +126,38 @@ pub fn build(b: *std.Build) void {
     const test_step = b.step("test", "Run C and Zig tests");
     test_step.dependOn(&run_zig_tests.step);
     test_step.dependOn(&run_c_tests.step);
+
+    // Compile the generic Zig example as part of the test build so binding
+    // changes cannot silently break documented usage.
+    const example = b.addExecutable(.{
+        .name = "tactus-example",
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("examples/generic.zig"),
+            .target = target,
+            .optimize = optimize,
+        }),
+    });
+    example.root_module.addImport("tactus", mod);
+    const example_step = b.step("example", "Build the generic Zig example");
+    example_step.dependOn(&example.step);
+    test_step.dependOn(&example.step);
+
+    if (target.result.os.tag == .linux) {
+        const uinput_tests = b.addExecutable(.{
+            .name = "test_uinput",
+            .root_module = b.createModule(.{
+                .target = target,
+                .optimize = optimize,
+                .link_libc = true,
+            }),
+        });
+        uinput_tests.root_module.addIncludePath(b.path("include"));
+        uinput_tests.root_module.addCSourceFiles(.{
+            .files = &.{ "src/tactus.c", "src/tactus_fake.c", "tests/test_uinput.c" },
+            .flags = c_flags,
+        });
+        addPlatformBackend(target, uinput_tests.root_module);
+        const run_uinput_tests = b.addRunArtifact(uinput_tests);
+        test_step.dependOn(&run_uinput_tests.step);
+    }
 }

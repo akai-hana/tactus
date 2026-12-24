@@ -7,4 +7,4 @@ Name: tactus
 Description: Portable raw input acquisition for real-time applications
 Version: @PROJECT_VERSION@
 Libs: -L${libdir} -ltactus @TACTUS_PC_LIBS@
-Cflags: -I${includedir}
+Cflags: -I${includedir} @TACTUS_PC_CFLAGS@
