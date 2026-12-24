@@ -356,6 +356,10 @@ int tactus_fake_set_resync(
  * handled by the input thread. timeout_ms == 0 waits forever. Returns 0 on
  * success, -1 on timeout or invalid input. */
 int tactus_fake_barrier(tactus *input, uint32_t timeout_ms);
+/* Stop the input thread before it handles the next capture transition so a
+ * test can publish rapid leave/re-enter transitions deterministically. */
+void tactus_fake_pause(tactus *input);
+void tactus_fake_resume(tactus *input);
 
 /* Platform backend descriptors and mapping helpers (compiled on demand). */
 #ifdef TACTUS_HAS_X11

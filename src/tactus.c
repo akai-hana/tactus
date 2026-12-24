@@ -711,8 +711,11 @@ static void core_sync_capture(tactus *input) {
 
     /* Wait until the public capture state is published before acting on a
      * transition epoch. This keeps core_accepting_input() closed from the
-     * epoch increment until the matching state store is visible. */
-    if (release_epoch != input->seen_release_epoch && !active) {
+     * epoch increment until the matching state store is visible.  Process a
+     * release even if capture was re-entered before the input thread observed
+     * it, so held transient values are neutralized before the new entry
+     * resyncs them. */
+    if (release_epoch != input->seen_release_epoch) {
         input->seen_release_epoch = release_epoch;
         neutralize_all_devices(input);
         released = 1;

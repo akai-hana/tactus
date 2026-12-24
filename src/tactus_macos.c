@@ -99,6 +99,11 @@ typedef struct macos_control_map {
     int32_t last_value;
 } macos_control_map;
 
+typedef struct macos_element_slot {
+    IOHIDElementRef element;
+    size_t control_index;
+} macos_element_slot;
+
 typedef struct macos_hid_device {
     struct macos_state *owner;
     IOHIDDeviceRef native;
@@ -106,6 +111,8 @@ typedef struct macos_hid_device {
     macos_control_map *controls;
     size_t control_count;
     size_t control_capacity;
+    macos_element_slot *element_map;
+    size_t element_map_capacity;
 } macos_hid_device;
 
 typedef struct macos_state {
@@ -170,7 +177,6 @@ tactus_control_role tactus_macos_hid_usage_to_role(uint32_t usage) {
         case 0x2F: return TACTUS_ROLE_KEY_LEFT_BRACKET;
         case 0x30: return TACTUS_ROLE_KEY_RIGHT_BRACKET;
         case 0x31:
-        case 0x32:
         case 0x64: return TACTUS_ROLE_KEY_BACKSLASH;
         case 0x33: return TACTUS_ROLE_KEY_SEMICOLON;
         case 0x34: return TACTUS_ROLE_KEY_APOSTROPHE;
@@ -437,7 +443,69 @@ static void macos_free_hid_device(macos_hid_device *dev) {
         }
     }
     free(dev->controls);
+    free(dev->element_map);
     free(dev);
+}
+
+static size_t macos_element_hash(IOHIDElementRef element) {
+    uintptr_t bits = (uintptr_t)element;
+    bits ^= bits >> 33;
+    bits *= (uintptr_t)0xff51afd7ed558ccdULL;
+    bits ^= bits >> 33;
+    return (size_t)bits;
+}
+
+static int macos_build_element_map(macos_hid_device *dev) {
+    if (dev->control_count == 0) return 0;
+    if (dev->control_count > SIZE_MAX / 2u) return -1;
+    size_t capacity = 16;
+    while (capacity < dev->control_count * 2u) {
+        if (capacity > SIZE_MAX / 2u) return -1;
+        capacity *= 2u;
+    }
+    macos_element_slot *slots = (macos_element_slot *)calloc(
+        capacity, sizeof(*slots));
+    if (!slots) return -1;
+    for (size_t i = 0; i < dev->control_count; ++i) {
+        IOHIDElementRef element = dev->controls[i].element;
+        if (!element) continue;
+        size_t index = macos_element_hash(element) & (capacity - 1u);
+        while (slots[index].element) {
+            if (slots[index].element == element) break;
+            index = (index + 1u) & (capacity - 1u);
+        }
+        slots[index].element = element;
+        slots[index].control_index = i;
+    }
+    free(dev->element_map);
+    dev->element_map = slots;
+    dev->element_map_capacity = capacity;
+    return 0;
+}
+
+static macos_control_map *macos_find_control(
+    macos_hid_device *dev, IOHIDElementRef element) {
+    if (!dev || !element) return NULL;
+    if (dev->element_map && dev->element_map_capacity) {
+        const size_t mask = dev->element_map_capacity - 1u;
+        size_t index = macos_element_hash(element) & mask;
+        for (size_t probe = 0; probe < dev->element_map_capacity; ++probe) {
+            const macos_element_slot *slot = &dev->element_map[index];
+            if (!slot->element) return NULL;
+            if (slot->element == element) {
+                if (slot->control_index < dev->control_count) {
+                    return &dev->controls[slot->control_index];
+                }
+                return NULL;
+            }
+            index = (index + 1u) & mask;
+        }
+        return NULL;
+    }
+    for (size_t i = 0; i < dev->control_count; ++i) {
+        if (dev->controls[i].element == element) return &dev->controls[i];
+    }
+    return NULL;
 }
 
 static macos_hid_device *macos_find_device(
@@ -459,16 +527,25 @@ static int macos_add_control(
     const macos_control_map *map) {
     if (*count == *capacity) {
         const size_t next = *capacity ? *capacity * 2 : 32;
-        tactus_control_desc *grown =
-            (tactus_control_desc *)realloc(*descs, next * sizeof(*grown));
-        if (!grown) return -1;
-        *descs = grown;
-        macos_control_map *grown_map =
-            (macos_control_map *)realloc(
-                dev->controls, next * sizeof(*grown_map));
-        if (!grown_map) return -1;
-        dev->controls = grown_map;
+        tactus_control_desc *new_descs =
+            (tactus_control_desc *)malloc(next * sizeof(*new_descs));
+        macos_control_map *new_map =
+            (macos_control_map *)malloc(next * sizeof(*new_map));
+        if (!new_descs || !new_map) {
+            free(new_descs);
+            free(new_map);
+            return -1;
+        }
+        if (*count > 0) {
+            memcpy(new_descs, *descs, *count * sizeof(*new_descs));
+            memcpy(new_map, dev->controls, *count * sizeof(*new_map));
+        }
+        free(*descs);
+        free(dev->controls);
+        *descs = new_descs;
+        dev->controls = new_map;
         dev->control_capacity = next;
+        *capacity = next;
     }
     tactus_control_desc copy = *desc;
     copy.flags &= ~(uint32_t)TACTUS_CONTROL_FLAG_VALUE_VALID;
@@ -690,6 +767,11 @@ static macos_hid_device *macos_register_device_control_lists(
         macos_free_hid_device(dev);
         return NULL;
     }
+    if (macos_build_element_map(dev) != 0) {
+        free(descs);
+        macos_free_hid_device(dev);
+        return NULL;
+    }
 
     char product[128];
     macos_property_string(native, CFSTR("Product"), product, sizeof(product));
@@ -781,13 +863,7 @@ static void macos_input_value_callback(
     IOHIDElementRef element = IOHIDValueGetElement(value);
     if (!element) return;
 
-    macos_control_map *control = NULL;
-    for (size_t i = 0; i < dev->control_count; ++i) {
-        if (dev->controls[i].element == element) {
-            control = &dev->controls[i];
-            break;
-        }
-    }
+    macos_control_map *control = macos_find_control(dev, element);
     if (!control) return;
 
     int32_t normalized = 0;
@@ -801,9 +877,11 @@ static void macos_input_value_callback(
         if (control->has_last && control->last_value == normalized) {
             return;
         }
+        /* Discard stale queued values during capture-entry flush without
+         * recording them as the baseline, so the next live value is emitted. */
+        if (st->flushing) return;
         control->has_last = 1;
         control->last_value = normalized;
-        if (st->flushing) return;
     }
 
     if (!dev->token) return;

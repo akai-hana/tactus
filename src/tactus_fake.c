@@ -85,6 +85,7 @@ typedef struct fake_state {
     fake_command *queue_head;
     fake_command *queue_tail;
     int wake_pending;
+    int paused;
     uint64_t next_seq;
     uint64_t processed_seq;
     tactus *core;
@@ -438,6 +439,10 @@ static void fake_wait(tactus *core) {
     if (!st) return;
 
     fake_lock(st);
+    while (st->paused &&
+           !atomic_load_explicit(&core->stop, memory_order_acquire)) {
+        fake_wait_cond(st);
+    }
     while (!atomic_load_explicit(&core->stop, memory_order_acquire) &&
            !st->wake_pending && st->queue_head == NULL) {
         fake_wait_cond(st);
@@ -454,6 +459,10 @@ static void fake_wait(tactus *core) {
     }
 
     for (;;) {
+        while (st->paused &&
+               !atomic_load_explicit(&core->stop, memory_order_acquire)) {
+            fake_wait_cond(st);
+        }
         if (atomic_load_explicit(&core->stop, memory_order_acquire)) break;
         if (st->wake_pending) break;
         fake_command *cmd = st->queue_head;
@@ -633,4 +642,21 @@ int tactus_fake_barrier(tactus *input, uint32_t timeout_ms) {
     uint64_t seq = 0;
     fake_enqueue(st, cmd, &seq);
     return fake_wait_seq(st, seq, timeout_ms);
+}
+
+void tactus_fake_pause(tactus *input) {
+    fake_state *st = fake_state_for(input);
+    if (!st) return;
+    fake_lock(st);
+    st->paused = 1;
+    fake_unlock(st);
+}
+
+void tactus_fake_resume(tactus *input) {
+    fake_state *st = fake_state_for(input);
+    if (!st) return;
+    fake_lock(st);
+    st->paused = 0;
+    fake_signal(st);
+    fake_unlock(st);
 }

@@ -283,6 +283,7 @@ static tactus_control_role win32_vkey_to_role(unsigned vkey) {
         case VK_OEM_4: return TACTUS_ROLE_KEY_LEFT_BRACKET;
         case VK_OEM_6: return TACTUS_ROLE_KEY_RIGHT_BRACKET;
         case VK_OEM_5: return TACTUS_ROLE_KEY_BACKSLASH;
+        case VK_OEM_102: return TACTUS_ROLE_KEY_BACKSLASH;
         case VK_OEM_1: return TACTUS_ROLE_KEY_SEMICOLON;
         case VK_OEM_7: return TACTUS_ROLE_KEY_APOSTROPHE;
         case VK_OEM_3: return TACTUS_ROLE_KEY_GRAVE;
@@ -677,7 +678,6 @@ static int win32_hid_parse_button_caps(
             last = first;
         }
         for (uint32_t usage = first; usage <= last; ++usage) {
-            if (dev->control_count >= WIN32_MAX_HID_CONTROLS) break;
             if (usage == 0) {
                 continue;
             }
@@ -714,6 +714,10 @@ static int win32_hid_parse_button_caps(
             if (duplicate) {
                 continue;
             }
+            if (dev->control_count >= WIN32_MAX_HID_CONTROLS) {
+                result = -1;
+                break;
+            }
             int group_index = -1;
             for (size_t g = 0; g < dev->group_count; ++g) {
                 if (dev->groups[g].usage_page == cap->UsagePage &&
@@ -725,7 +729,8 @@ static int win32_hid_parse_button_caps(
             }
             if (group_index < 0) {
                 if (dev->group_count >= WIN32_MAX_HID_GROUPS) {
-                    continue;
+                    result = -1;
+                    break;
                 }
                 if (dev->group_count == dev->group_capacity) {
                     size_t next = dev->group_capacity
@@ -776,7 +781,7 @@ static int win32_hid_parse_button_caps(
 static int win32_hid_add_value_control(
     win32_hid_device *dev, uint32_t class_flags, const HIDP_VALUE_CAPS *cap,
     uint32_t usage) {
-    if (dev->control_count >= WIN32_MAX_HID_CONTROLS) return 0;
+    if (dev->control_count >= WIN32_MAX_HID_CONTROLS) return -1;
     const int64_t lmin64 = (int64_t)cap->LogicalMin;
     const int64_t lmax64 = (int64_t)cap->LogicalMax;
     if (lmax64 <= lmin64 || lmin64 < INT32_MIN || lmax64 > INT32_MAX) return 0;
@@ -939,9 +944,6 @@ static int win32_hid_parse_value_caps(
                     dev, class_flags, cap, usage);
                 if (added < 0) {
                     result = -1;
-                    break;
-                }
-                if (added == 0 && dev->control_count >= WIN32_MAX_HID_CONTROLS) {
                     break;
                 }
             }
@@ -1201,6 +1203,15 @@ static int win32_hid_frame_add(
 
 static void win32_hid_record_stateful(
     win32_hid_device *dev, win32_hid_control *control, int32_t value) {
+    /* win32_flush clears has_last. Suppress neutral absent controls on the
+     * first report after a flush instead of emitting a zero event for every
+     * button/axis that was not present in that report. Non-neutral values are
+     * still emitted immediately, and later changes to zero remain visible. */
+    if (!control->has_last && value == 0) {
+        control->has_last = 1;
+        control->last_value = 0;
+        return;
+    }
     if (control->has_last && control->last_value == value) return;
     if (!win32_hid_frame_add(dev, control->id, value)) return;
     control->has_last = 1;

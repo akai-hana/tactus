@@ -1553,6 +1553,77 @@ static int test_capture_and_resync(void) {
     return 0;
 }
 
+static int test_capture_rapid_reentry(void) {
+    tactus *t = new_fake();
+    CHECK(t != NULL);
+    tactus_event events[16];
+
+    const tactus_control_desc controls[] = {
+        {
+            .kind = TACTUS_CONTROL_KIND_BUTTON,
+            .role = TACTUS_ROLE_POINTER_BUTTON_LEFT,
+            .min_value = 0,
+            .max_value = 1,
+            .neutral_value = 0,
+            .name = "button",
+        },
+        {
+            .kind = TACTUS_CONTROL_KIND_ABSOLUTE_AXIS,
+            .flags = TACTUS_CONTROL_FLAG_BIPOLAR,
+            .role = TACTUS_ROLE_POINTER_X,
+            .min_value = -TACTUS_AXIS_FULL_SCALE,
+            .max_value = TACTUS_AXIS_FULL_SCALE,
+            .neutral_value = 0,
+            .name = "axis",
+        },
+    };
+    const tactus_device_desc desc = {
+        .class_flags = TACTUS_DEVICE_CLASS_POINTER,
+        .name = "Rapid Reentry",
+        .controls = controls,
+        .control_count = (uint32_t)ARRAY_LEN(controls),
+    };
+    uint32_t id = 0;
+    CHECK_EQ(tactus_fake_add_device(t, &desc, &id), 0);
+    CHECK_EQ(tactus_fake_barrier(t, 0), 0);
+    CHECK_EQ(tactus_drain(t, events, ARRAY_LEN(events)), 1);
+
+    CHECK_EQ(tactus_set_capture(t, 1, 1), 0);
+    CHECK_EQ(tactus_fake_barrier(t, 0), 0);
+    CHECK_EQ(tactus_drain(t, events, ARRAY_LEN(events)), 0);
+
+    const tactus_frame_entry live[] = {{1, 1, 0}, {2, 500, 0}};
+    CHECK_EQ(tactus_fake_submit_frame(t, id, 0, 0, live, 2), 0);
+    CHECK_EQ(tactus_fake_barrier(t, 0), 0);
+    CHECK_EQ(tactus_drain(t, events, ARRAY_LEN(events)), 2);
+    CHECK(snapshot_control_is(t, id, 1, 1, 1));
+    CHECK(snapshot_control_is(t, id, 2, 500, 1));
+
+    /* Publish leave and re-enter before the input thread observes either.
+     * Release neutralization must still run, even though capture is active
+     * again, before the entry path proceeds. */
+    tactus_test_clock_set(13000);
+    tactus_fake_pause(t);
+    CHECK_EQ(tactus_set_capture(t, 0, 1), 0);
+    CHECK_EQ(tactus_set_capture(t, 1, 1), 0);
+    tactus_fake_resume(t);
+    CHECK_EQ(tactus_fake_barrier(t, 0), 0);
+    CHECK_EQ(tactus_drain(t, events, ARRAY_LEN(events)), 2);
+    const uint32_t syn = TACTUS_EVENT_FLAG_SYNTHETIC;
+    CHECK(expect_event(&events[0], TACTUS_EVENT_CONTROL, syn, id, 1,
+                       TACTUS_ROLE_POINTER_BUTTON_LEFT, 0, 0));
+    CHECK(expect_event(&events[1], TACTUS_EVENT_AXIS, syn, id, 2,
+                       TACTUS_ROLE_POINTER_X, 0, 0));
+    CHECK_U64(events[0].timestamp_ns, 13000);
+    CHECK_U64(events[1].timestamp_ns, 13000);
+    CHECK(snapshot_control_is(t, id, 1, 0, 1));
+    CHECK(snapshot_control_is(t, id, 2, 0, 1));
+
+    tactus_destroy(t);
+    tactus_test_clock_clear();
+    return 0;
+}
+
 /* ------------------------------------------------------------------------- */
 /* End-to-end critical reserve under ordinary flood                         */
 /* ------------------------------------------------------------------------- */
@@ -2180,6 +2251,7 @@ static int test_win32_mapping(void) {
         {VK_OEM_4, 0x1A, 0, TACTUS_ROLE_KEY_LEFT_BRACKET},
         {VK_OEM_6, 0x1B, 0, TACTUS_ROLE_KEY_RIGHT_BRACKET},
         {VK_OEM_5, 0x2B, 0, TACTUS_ROLE_KEY_BACKSLASH},
+        {VK_OEM_102, 0x56, 0, TACTUS_ROLE_KEY_BACKSLASH},
         {VK_OEM_1, 0x27, 0, TACTUS_ROLE_KEY_SEMICOLON},
         {VK_OEM_7, 0x28, 0, TACTUS_ROLE_KEY_APOSTROPHE},
         {VK_OEM_3, 0x29, 0, TACTUS_ROLE_KEY_GRAVE},
@@ -2280,7 +2352,7 @@ static int test_macos_mapping(void) {
         {0x2F, TACTUS_ROLE_KEY_LEFT_BRACKET},
         {0x30, TACTUS_ROLE_KEY_RIGHT_BRACKET},
         {0x31, TACTUS_ROLE_KEY_BACKSLASH},
-        {0x32, TACTUS_ROLE_KEY_BACKSLASH},
+        {0x32, TACTUS_ROLE_NONE},
         {0x33, TACTUS_ROLE_KEY_SEMICOLON},
         {0x34, TACTUS_ROLE_KEY_APOSTROPHE},
         {0x35, TACTUS_ROLE_KEY_GRAVE}, {0x36, TACTUS_ROLE_KEY_COMMA},
@@ -2360,6 +2432,7 @@ int main(void) {
         {"removal_rules", test_removal_rules},
         {"normalization_and_frames", test_normalization_and_frames},
         {"capture_and_resync", test_capture_and_resync},
+        {"capture_rapid_reentry", test_capture_rapid_reentry},
         {"reserve_end_to_end", test_reserve_end_to_end},
         {"concurrent_snapshots", test_concurrent_snapshots},
 #ifdef TACTUS_HAS_EVDEV

@@ -4,24 +4,45 @@ const std = @import("std");
 const c_flags = &.{ "-std=c11", "-Wall", "-Wextra", "-Wpedantic" };
 const core_sources = &.{ "src/tactus.c", "src/tactus_fake.c" };
 
+const BackendOptions = struct {
+    x11: bool = true,
+    wayland: bool = true,
+    evdev: bool = true,
+};
+
 fn addPlatformBackend(
     target: std.Build.ResolvedTarget,
     module: *std.Build.Module,
+    options: BackendOptions,
 ) void {
     switch (target.result.os.tag) {
         .linux => {
-            module.addCSourceFiles(.{
-                .files = &.{ "src/tactus_x11.c", "src/tactus_evdev.c", "src/tactus_wayland.c" },
-                .flags = c_flags,
-            });
-            module.addCMacro("TACTUS_HAS_X11", "1");
-            module.addCMacro("TACTUS_HAS_EVDEV", "1");
-            module.addCMacro("TACTUS_HAS_WAYLAND", "1");
-            module.linkSystemLibrary("X11", .{});
-            module.linkSystemLibrary("Xi", .{});
-            module.linkSystemLibrary("input", .{});
-            // Ubuntu's `udev.pc` is empty; link libudev directly.
-            module.linkSystemLibrary("udev", .{ .use_pkg_config = .no });
+            if (options.x11) {
+                module.addCSourceFiles(.{
+                    .files = &.{"src/tactus_x11.c"},
+                    .flags = c_flags,
+                });
+                module.addCMacro("TACTUS_HAS_X11", "1");
+                module.linkSystemLibrary("X11", .{});
+                module.linkSystemLibrary("Xi", .{});
+            }
+            if (options.evdev) {
+                module.addCSourceFiles(.{
+                    .files = &.{"src/tactus_evdev.c"},
+                    .flags = c_flags,
+                });
+                module.addCMacro("TACTUS_HAS_EVDEV", "1");
+            }
+            if (options.wayland) {
+                module.addCSourceFiles(.{
+                    .files = &.{"src/tactus_wayland.c"},
+                    .flags = c_flags,
+                });
+                module.addCMacro("TACTUS_HAS_WAYLAND", "1");
+                module.linkSystemLibrary("input", .{});
+                // Ubuntu's `udev.pc` is empty; link libudev directly.
+                module.linkSystemLibrary("udev", .{ .use_pkg_config = .no });
+            }
             module.linkSystemLibrary("pthread", .{});
         },
         .windows => {
@@ -49,6 +70,23 @@ fn addPlatformBackend(
 pub fn build(b: *std.Build) void {
     const target = b.standardTargetOptions(.{});
     const optimize = b.standardOptimizeOption(.{});
+    const backend_options = BackendOptions{
+        .x11 = b.option(
+            bool,
+            "x11",
+            "Build the X11/XInput2 backend on Linux (default: true)",
+        ) orelse true,
+        .wayland = b.option(
+            bool,
+            "wayland",
+            "Build the libinput/udev Wayland backend on Linux (default: true)",
+        ) orelse true,
+        .evdev = b.option(
+            bool,
+            "evdev",
+            "Build the evdev backend on Linux (default: true)",
+        ) orelse true,
+    };
 
     // Zig 0.17 removed @cImport; translate the public header into a module.
     const translate_c = b.addTranslateC(.{
@@ -70,7 +108,7 @@ pub fn build(b: *std.Build) void {
     mod.addImport("tactus_c", c_mod);
     mod.addIncludePath(b.path("include"));
     mod.addCSourceFiles(.{ .files = core_sources, .flags = c_flags });
-    addPlatformBackend(target, mod);
+    addPlatformBackend(target, mod, backend_options);
 
     // Static C library for non-Zig consumers / installation.
     const lib_mod = b.createModule(.{
@@ -80,7 +118,7 @@ pub fn build(b: *std.Build) void {
     });
     lib_mod.addIncludePath(b.path("include"));
     lib_mod.addCSourceFiles(.{ .files = core_sources, .flags = c_flags });
-    addPlatformBackend(target, lib_mod);
+    addPlatformBackend(target, lib_mod, backend_options);
     const lib = b.addLibrary(.{
         .name = "tactus",
         .linkage = .static,
@@ -120,7 +158,7 @@ pub fn build(b: *std.Build) void {
         .files = &.{ "src/tactus.c", "src/tactus_fake.c", "tests/test_tactus.c" },
         .flags = c_flags,
     });
-    addPlatformBackend(target, c_tests.root_module);
+    addPlatformBackend(target, c_tests.root_module, backend_options);
     const run_c_tests = b.addRunArtifact(c_tests);
 
     const test_step = b.step("test", "Run C and Zig tests");
@@ -156,7 +194,7 @@ pub fn build(b: *std.Build) void {
             .files = &.{ "src/tactus.c", "src/tactus_fake.c", "tests/test_uinput.c" },
             .flags = c_flags,
         });
-        addPlatformBackend(target, uinput_tests.root_module);
+        addPlatformBackend(target, uinput_tests.root_module, backend_options);
         const run_uinput_tests = b.addRunArtifact(uinput_tests);
         test_step.dependOn(&run_uinput_tests.step);
     }

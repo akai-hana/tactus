@@ -31,8 +31,6 @@
 #define O_CLOEXEC 0
 #endif
 
-#define WAYLAND_MAX_DEVICES 64u
-
 /* Native identifiers for libinput controls that have no single evdev code. */
 enum {
     WAYLAND_NATIVE_SCROLL_CONTINUOUS = 0x1001,
@@ -84,8 +82,9 @@ typedef struct wayland_device {
 typedef struct wayland_state {
     struct libinput *libinput;
     struct udev *udev;
-    wayland_device devices[WAYLAND_MAX_DEVICES];
+    wayland_device *devices;
     size_t device_count;
+    size_t device_capacity;
     int wake_pipe[2];
     _Atomic int wake_pending;
 } wayland_state;
@@ -128,15 +127,25 @@ static int wayland_add_control(
     const tactus_control_desc *src) {
     if (*count == *capacity) {
         const size_t next = *capacity ? *capacity * 2 : 32;
-        tactus_control_desc *grown_desc = (tactus_control_desc *)realloc(
-            *descs, next * sizeof(*grown_desc));
-        if (!grown_desc) return -1;
-        *descs = grown_desc;
-        wayland_control_map *grown_map = (wayland_control_map *)realloc(
-            dev->controls, next * sizeof(*grown_map));
-        if (!grown_map) return -1;
-        dev->controls = grown_map;
+        tactus_control_desc *new_desc =
+            (tactus_control_desc *)malloc(next * sizeof(*new_desc));
+        wayland_control_map *new_map =
+            (wayland_control_map *)malloc(next * sizeof(*new_map));
+        if (!new_desc || !new_map) {
+            free(new_desc);
+            free(new_map);
+            return -1;
+        }
+        if (*count > 0) {
+            memcpy(new_desc, *descs, *count * sizeof(*new_desc));
+            memcpy(new_map, dev->controls, *count * sizeof(*new_map));
+        }
+        free(*descs);
+        free(dev->controls);
+        *descs = new_desc;
+        dev->controls = new_map;
         dev->control_capacity = next;
+        *capacity = next;
     }
     (*descs)[*count] = *src;
     (*descs)[*count].flags &= ~(uint32_t)TACTUS_CONTROL_FLAG_VALUE_VALID;
@@ -178,7 +187,6 @@ static wayland_device *wayland_find_device(
 static int wayland_register_device(
     tactus *core, wayland_state *st, struct libinput_device *native) {
     if (wayland_find_device(st, native)) return 0;
-    if (st->device_count >= WAYLAND_MAX_DEVICES) return -1;
 
     const int has_keyboard = libinput_device_has_capability(
         native, LIBINPUT_DEVICE_CAP_KEYBOARD);
@@ -193,6 +201,17 @@ static int wayland_register_device(
     if (!has_keyboard && !has_pointer && !has_switch &&
         !has_tablet_tool && !has_tablet_pad) {
         return -1;
+    }
+    if (st->device_count == st->device_capacity) {
+        if (st->device_capacity > SIZE_MAX / 2u) return -1;
+        const size_t next =
+            st->device_capacity ? st->device_capacity * 2u : 8u;
+        if (next > SIZE_MAX / sizeof(wayland_device)) return -1;
+        wayland_device *grown = (wayland_device *)realloc(
+            st->devices, next * sizeof(*grown));
+        if (!grown) return -1;
+        st->devices = grown;
+        st->device_capacity = next;
     }
 
     wayland_device dev;
@@ -667,6 +686,16 @@ static void wayland_unregister_device(
     memset(&st->devices[st->device_count], 0, sizeof(st->devices[0]));
 }
 
+static void wayland_free_devices(wayland_state *st) {
+    for (size_t i = 0; i < st->device_count; ++i) {
+        wayland_free_device(&st->devices[i]);
+    }
+    free(st->devices);
+    st->devices = NULL;
+    st->device_count = 0;
+    st->device_capacity = 0;
+}
+
 static int32_t wayland_clamp_i32(int64_t value) {
     if (value > INT32_MAX) return INT32_MAX;
     if (value < INT32_MIN) return INT32_MIN;
@@ -699,23 +728,22 @@ static void wayland_append_entry(
     ++*count;
 }
 
-static int wayland_emit_pointer_axes(
+static void wayland_emit_pointer_axes(
     tactus *core, wayland_device *dev, int32_t x, int32_t y) {
     tactus_frame_entry entries[2];
     size_t count = 0;
-    wayland_append_entry(entries, &count, 2, dev->x_id, x);
-    wayland_append_entry(entries, &count, 2, dev->y_id, y);
-    if (count == 0) return 0;
+    if (x != 0) wayland_append_entry(entries, &count, 2, dev->x_id, x);
+    if (y != 0) wayland_append_entry(entries, &count, 2, dev->y_id, y);
+    if (count == 0) return;
     tactus_core_submit_frame(core, dev->token, 0, 0, entries, count);
-    return 0;
 }
 
 static int wayland_emit_wheel(
     tactus *core, wayland_device *dev, int32_t x, int32_t y) {
     tactus_frame_entry entries[2];
     size_t count = 0;
-    wayland_append_entry(entries, &count, 2, dev->wheel_x_id, x);
-    wayland_append_entry(entries, &count, 2, dev->wheel_y_id, y);
+    if (x != 0) wayland_append_entry(entries, &count, 2, dev->wheel_x_id, x);
+    if (y != 0) wayland_append_entry(entries, &count, 2, dev->wheel_y_id, y);
     if (count == 0) return 0;
     tactus_core_submit_frame(core, dev->token, 0, 0, entries, count);
     return 0;
@@ -729,8 +757,8 @@ static int wayland_emit_continuous_scroll(
         dev, WAYLAND_NATIVE_SCROLL_CONTINUOUS, WAYLAND_SCROLL_CONT_Y);
     tactus_frame_entry entries[2];
     size_t count = 0;
-    wayland_append_entry(entries, &count, 2, x_id, x);
-    wayland_append_entry(entries, &count, 2, y_id, y);
+    if (x != 0) wayland_append_entry(entries, &count, 2, x_id, x);
+    if (y != 0) wayland_append_entry(entries, &count, 2, y_id, y);
     if (count == 0) return 0;
     tactus_core_submit_frame(core, dev->token, 0, 0, entries, count);
     return 0;
@@ -1142,6 +1170,8 @@ static int wayland_take_wake(wayland_state *st) {
 }
 
 static void wayland_destroy_state(wayland_state *st) {
+    if (!st) return;
+    wayland_free_devices(st);
     if (st->libinput) libinput_unref(st->libinput);
     if (st->udev) udev_unref(st->udev);
     if (st->wake_pipe[0] >= 0) close(st->wake_pipe[0]);
@@ -1194,11 +1224,7 @@ static int wayland_start(tactus *core, char *err, size_t err_cap) {
     }
     struct libinput_event *initial_event;
     while ((initial_event = libinput_get_event(st->libinput)) != NULL) {
-        if (libinput_event_get_type(initial_event) ==
-            LIBINPUT_EVENT_DEVICE_ADDED) {
-            wayland_register_device(
-                core, st, libinput_event_get_device(initial_event));
-        }
+        wayland_handle_event(core, st, initial_event);
         libinput_event_destroy(initial_event);
     }
     if (st->device_count == 0) {
@@ -1234,9 +1260,6 @@ static int wayland_start(tactus *core, char *err, size_t err_cap) {
 static void wayland_stop(tactus *core) {
     wayland_state *st = (wayland_state *)core->backend;
     if (!st) return;
-    for (size_t i = 0; i < st->device_count; ++i) {
-        wayland_free_device(&st->devices[i]);
-    }
     wayland_destroy_state(st);
     core->backend = NULL;
 }
@@ -1296,14 +1319,15 @@ static void wayland_wait(tactus *core) {
         if (fds[0].revents & POLLIN) {
             if (libinput_dispatch(st->libinput) < 0) return;
             struct libinput_event *event;
+            int discard = 0;
             while ((event = libinput_get_event(st->libinput)) != NULL) {
-                if (tactus_internal_stopping(core) ||
-                    atomic_load_explicit(
-                        &st->wake_pending, memory_order_acquire)) {
-                    libinput_event_destroy(event);
-                    break;
+                if (!discard &&
+                    (tactus_internal_stopping(core) ||
+                     atomic_load_explicit(
+                         &st->wake_pending, memory_order_acquire))) {
+                    discard = 1;
                 }
-                wayland_handle_event(core, st, event);
+                if (!discard) wayland_handle_event(core, st, event);
                 libinput_event_destroy(event);
             }
             return;

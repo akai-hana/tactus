@@ -669,14 +669,23 @@ static int evdev_add_control(
             next > SIZE_MAX / sizeof(**descs)) {
             return -1;
         }
-        tactus_control_desc *grown_desc = (tactus_control_desc *)realloc(
-            *descs, next * sizeof(*grown_desc));
-        if (!grown_desc) return -1;
-        *descs = grown_desc;
-        evdev_control_map *grown_map = (evdev_control_map *)realloc(
-            dev->controls, next * sizeof(*grown_map));
-        if (!grown_map) return -1;
-        dev->controls = grown_map;
+        tactus_control_desc *new_desc = (tactus_control_desc *)malloc(
+            next * sizeof(*new_desc));
+        evdev_control_map *new_map = (evdev_control_map *)malloc(
+            next * sizeof(*new_map));
+        if (!new_desc || !new_map) {
+            free(new_desc);
+            free(new_map);
+            return -1;
+        }
+        if (*count > 0) {
+            memcpy(new_desc, *descs, *count * sizeof(*new_desc));
+            memcpy(new_map, dev->controls, *count * sizeof(*new_map));
+        }
+        free(*descs);
+        free(dev->controls);
+        *descs = new_desc;
+        dev->controls = new_map;
         dev->control_capacity = next;
         *capacity = next;
     }
@@ -1378,14 +1387,24 @@ static int evdev_reserve_poll(evdev_state *st, size_t needed) {
         next > SIZE_MAX / sizeof(*st->poll_indices)) {
         return -1;
     }
-    struct pollfd *grown_poll = (struct pollfd *)realloc(
-        st->pollfds, next * sizeof(*grown_poll));
-    if (!grown_poll) return -1;
-    st->pollfds = grown_poll;
-    size_t *grown_indices = (size_t *)realloc(
-        st->poll_indices, next * sizeof(*grown_indices));
-    if (!grown_indices) return -1;
-    st->poll_indices = grown_indices;
+    struct pollfd *new_poll = (struct pollfd *)malloc(
+        next * sizeof(*new_poll));
+    size_t *new_indices = (size_t *)malloc(next * sizeof(*new_indices));
+    if (!new_poll || !new_indices) {
+        free(new_poll);
+        free(new_indices);
+        return -1;
+    }
+    if (st->poll_capacity > 0) {
+        memcpy(new_poll, st->pollfds,
+               st->poll_capacity * sizeof(*new_poll));
+        memcpy(new_indices, st->poll_indices,
+               st->poll_capacity * sizeof(*new_indices));
+    }
+    free(st->pollfds);
+    free(st->poll_indices);
+    st->pollfds = new_poll;
+    st->poll_indices = new_indices;
     st->poll_capacity = next;
     return 0;
 }

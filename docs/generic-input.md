@@ -188,8 +188,11 @@ same usages as aliases where available.
 | `0xE0..0xE7` | Left/right Control, Shift, Alt, GUI/Super in HID order (`E0` LCtrl, `E1` LShift, `E2` LAlt, `E3` LGUI, `E4` RCtrl, `E5` RShift, `E6` RAlt, `E7` RGUI) |
 
 Linux also maps `KEY_KPCOMMA` to `KEY_KP_DECIMAL` (HID usage alias `0x85`).
-Mapping-table entries without a trustworthy standard role return
-`TACTUS_ROLE_NONE` rather than guessing.
+Windows standard raw keyboards additionally map `VK_OEM_102` (scan code `0x56`)
+to `BACKSLASH`; macOS and Windows HID keyboard collections treat both
+usages `0x31` and `0x64` as the physical `BACKSLASH` role, while `0x32`
+(non-US `#`) has no role.  Mapping-table entries without a trustworthy
+standard role return `TACTUS_ROLE_NONE` rather than guessing.
 
 ### Per-backend keyboard identity
 
@@ -198,11 +201,11 @@ Mapping-table entries without a trustworthy standard role return
 | evdev | Linux `KEY_*` codes from `EV_KEY` | `src/tactus_linux_map.h`: direct physical Linux code to role; media codes to media roles | `native_type` is the EV_KEY key kind; `native_code` is the Linux code; keyboard/media pages expose HID usage aliases where known (`0x07` keyboard, `0x0C` media) |
 | Wayland | libinput/Linux key codes | Same physical Linux code table | `native_type = EV_KEY`; `native_code` is the Linux code; `usage_page = 0x07` on keyboard controls; `usage` is not populated on keyboard keys |
 | X11 | XI2 key class keycode | Linux code `keycode - 8` through the same physical table | `native_type = 1` (X11 keycode); `native_code` is the X11 keycode; `usage_page = 0x07`; `usage` is not populated |
-| Win32 | Raw Input `RAWKEYBOARD` VKey + MakeCode + `RI_KEY_E0` | Physical mapping; scan codes distinguish keypad from navigation when Num Lock is off, and E0 distinguishes extended modifiers/keypad Enter | Standard aggregate `native_type = 2` (keyboard), `native_code` is the HID keyboard usage, `usage_page = 0x07`, `usage` is that HID usage; raw HID keyboard controls use `native_type = 3` |
+| Win32 | Raw Input `RAWKEYBOARD` VKey + MakeCode + `RI_KEY_E0` | Physical mapping; scan codes distinguish keypad from navigation when Num Lock is off, E0 distinguishes extended modifiers/keypad Enter, and `VK_OEM_102` (scan code `0x56`) maps to `BACKSLASH` | Standard aggregate `native_type = 2` (keyboard), `native_code` is the canonical HID keyboard usage (`0x31` for BACKSLASH), `usage_page = 0x07`, `usage` is that HID usage; raw HID keyboard controls use `native_type = 3` and preserve both `0x31`/`0x64` usages as controls sharing the BACKSLASH role |
 | macOS | IOHIDManager keyboard-page elements | USB HID keyboard usage table | `native_type = 1` (HID); `native_code = (usage_page << 16) \| usage`; `usage_page = 0x07`, `usage` is the HID usage |
 
 Windows physical mapping also folds media VKeys (`VK_MEDIA_*`,
-`VK_VOLUME_*`) to the media roles above.  Linux/Wayland/X11 map the
+`VK_VOLUME_*`) and `VK_OEM_102` to the roles above.  Linux/Wayland/X11 map the
 corresponding `KEY_PLAYPAUSE`, `KEY_PLAY`, `KEY_PLAYCD`, `KEY_STOP`,
 `KEY_STOPCD`, `KEY_NEXTSONG`, `KEY_PREVIOUSSONG`, `KEY_VOLUMEUP`,
 `KEY_VOLUMEDOWN`, and `KEY_MUTE` codes.  On all platforms, a key without a
@@ -226,7 +229,7 @@ backend exposes it.
 | Backend | Pointer motion | Pointer buttons | Wheel/scroll | Absolute axes | Hats | Switches |
 |---|---|---|---|---|---|---|
 | evdev | `REL_X`/`REL_Y` pointer roles, raw counts | `BTN_LEFT/RIGHT/MIDDLE/SIDE/BACK/EXTRA/FORWARD` mapped to the 5 pointer roles; other buttons generic | `REL_WHEEL`/`REL_HWHEEL` and `REL_WHEEL_HI_RES`/`REL_HWHEEL_HI_RES` in v120 units; `REL_DIAL` and other axes stay named relative axes | Non-`ABS_MT_*` axes queried with `EVIOCGABS`, normalized; Generic Desktop aliases X/Y/Z/RX/RY/RZ/throttle/rudder/wheel | `ABS_HAT0X..3Y` pairs combined into `HAT` controls (`0..8`) | `SW_LID` -> `SWITCH_LID`, `SW_TABLET_MODE` -> `SWITCH_TABLET_MODE`, others generic/persistent |
-| Wayland | Unaccelerated libinput `dx/dy`, rounded to integer counts | 5 pointer buttons (`BTN_LEFT/RIGHT/MIDDLE/SIDE/EXTRA` roles) | Wheel v120 events -> `WHEEL_X/Y` in 120-unit steps; finger/continuous scroll axes -> separate continuous-scroll controls in continuous relative units, never invented detents | Tablet tool axes only (X/Y, pressure, distance, tilt); no ordinary mouse absolute axes | None | Lid/tablet-mode switches; keypad-slide switch exposed without a semantic role |
+| Wayland | Unaccelerated libinput `dx/dy`, rounded to integer counts | 5 pointer buttons (`BTN_LEFT/RIGHT/MIDDLE/SIDE/EXTRA` roles) | Wheel v120 events -> `WHEEL_X/Y` in 120-unit steps; finger/continuous scroll axes -> separate continuous-scroll controls in continuous relative units, never invented detents; only nonzero axis deltas are emitted | Tablet tool axes only (X/Y, pressure, distance, tilt); no ordinary mouse absolute axes | None | Lid/tablet-mode switches; keypad-slide switch exposed without a semantic role |
 | X11 | XI2 raw motion; relative valuators become pointer-style relative axes; pointer class selects pointer X/Y roles | Buttons 1/2/3/8/9 map to the 5 roles; other buttons without a role stay generic.  Buttons 4–7 are wheel buttons, not button controls | Scroll-class valuators scale `120 / increment` into `WHEEL_X/Y`; if no scroll class exists, buttons 4–7 produce ±120 wheel deltas on press (4/5 vertical, 6/7 horizontal) | Absolute valuators (`max > min`) normalized linearly into `0..FULL_SCALE`, or `±FULL_SCALE` when bipolar; no HID usage alias | None | None |
 | Win32 | Raw mouse relative `lLastX/lLastY`; reports with `MOUSE_MOVE_ABSOLUTE` ignore motion | 5 standard mouse button flags mapped to pointer button roles | Raw `RI_MOUSE_WHEEL`/`RI_MOUSE_HWHEEL` signed deltas passed through in raw units; may be smaller than 120 | Parsed HID Generic Desktop axes use `IsAbsolute`; absolute caps normalize if not overridden; standard aggregate mouse ignores absolute motion | Parsed HID Generic Desktop Hat Switch normalized to `0..8` | None as a dedicated switch class; HID button/consumer caps may still appear as generic buttons |
 | macOS | Relative pointer HID X/Y elements | HID button uses 1..5 map to left/right/middle/back/forward | HID Wheel and consumer AC Pan use `×120` scaling into wheel roles; relative axis deltas otherwise preserved | Non-relative input elements normalize; bipolar target uses `±FULL_SCALE`; digitizer axes normalize but currently have no semantic role | HID hat elements map `0..7` raw to `1..8` with neutral `0` | None |
@@ -251,18 +254,26 @@ groups button arrays by `(page, link collection, report ID)`, decodes reports
 with `HidP_GetUsages`/`HidP_GetUsageValue`, and suppresses duplicate
 stateful values.  Hard limits bound malformed/oversized descriptors: at most
 4096 button/value caps, 1024 controls, 256 button groups, and 4096 usage
-values per device; devices or descriptors failing preparation are skipped
-rather than crashing.  A HID report with `HIDP_STATUS_NULL` resets a stateful
-control to zero and is ignored for relative controls.  Absolute caps are
-normalized and relative caps preserve deltas.
+values per device; descriptors exceeding those limits are rejected cleanly
+rather than partially registered, and descriptors failing preparation are
+skipped rather than crashing.  A HID report with `HIDP_STATUS_NULL` resets a
+stateful control to zero and is ignored for relative controls.  Absolute caps
+are normalized and relative caps preserve deltas.  After capture flush, the
+first HID report records neutral zero baselines without emitting zero events
+for absent buttons/axes; non-neutral values present in that report still
+emit, and later transitions back to zero are preserved.
 
 macOS uses `IOHIDManager` with a matching list of Generic Desktop
 pointer/mouse/keyboard/keypad/joystick/gamepad/multi-axis/system-control and
 Consumer Control/Digitizer usages.  It enumerates input elements on each
-device, seeds initial values for non-relative controls, emits value-callback
+device, builds a per-device element hash table for constant-time callback
+lookup, seeds initial values for non-relative controls, emits value-callback
 changes, suppresses unchanged stateful duplicates, and handles device
-matching/removal for hotplug.  HID usages that have no trusted role remain
-available through metadata/native codes.
+matching/removal for hotplug.  Capture-entry flush discards queued callbacks
+without updating the stateful baseline, so the next live value still emits.
+HID usages that have no trusted role remain available through metadata/native
+codes; non-US `#` (`0x32`) has no role, while `0x31` and `0x64` map to
+`BACKSLASH`.
 
 ## Capabilities, hotplug, and state queries
 
@@ -291,8 +302,13 @@ chosen one fails to initialize.
   state with `SYNTHETIC | RESYNC`.  Leaving capture emits `SYNTHETIC` neutral
   events for valid non-neutral buttons, hats, and absolute axes in
   device/control order.  Switches and relative axes are never neutralized.
+  If capture is released and re-entered before the input thread handles the
+  transition, release neutralization is still emitted before the new entry's
+  flush and resync.
 - **Device removal:** if capture is active, neutralization precedes removal
   from snapshots and `DEVICE_REMOVED`; otherwise only removal is emitted.
+  `tactus_destroy` joins the input thread and frees remaining registry
+  entries without emitting `DEVICE_REMOVED` events.
 - **Snapshots:** `tactus_load_devices` returns an owned deep copy (free with
   `tactus_unload_devices`); snapshot control values update when accepted input
   enters the core, before events are drained.  `tactus_find_device` and
@@ -314,8 +330,9 @@ chosen one fails to initialize.
   `tactus_set_capture` from one controlling thread (serialize concurrent calls
   yourself); `tactus_drain` from one consumer thread; `tactus_load_devices`
   and snapshot access/free from any thread; capabilities, dropped count, and
-  `tactus_now_ns` from any thread.  Destroying a handle does not invalidate
-  already-loaded snapshots; stop the consumer first.
+  `tactus_now_ns` from any thread.  Destroying a handle joins the input
+  thread, frees remaining registry entries without publishing removal events,
+  and does not invalidate already-loaded snapshots; stop the consumer first.
 - **NULL handling:** `tactus_create` returns `NULL` for allocation failure or
   an invalid/uncompiled explicit backend; `tactus_set_capture` returns `-1`
   for `NULL` and `0` otherwise; `tactus_drain` returns `0` for `NULL`/zero

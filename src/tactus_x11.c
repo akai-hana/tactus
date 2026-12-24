@@ -158,12 +158,21 @@ static int x11_add_control(
     if (*count == *capacity) {
         const size_t next = *capacity ? *capacity * 2 : 32;
         tactus_control_desc *new_descs =
-            (tactus_control_desc *)realloc(*descs, next * sizeof(*new_descs));
-        if (!new_descs) return -1;
-        *descs = new_descs;
+            (tactus_control_desc *)malloc(next * sizeof(*new_descs));
         x11_control_map *new_maps =
-            (x11_control_map *)realloc(*maps, next * sizeof(*new_maps));
-        if (!new_maps) return -1;
+            (x11_control_map *)malloc(next * sizeof(*new_maps));
+        if (!new_descs || !new_maps) {
+            free(new_descs);
+            free(new_maps);
+            return -1;
+        }
+        if (*count > 0) {
+            memcpy(new_descs, *descs, *count * sizeof(*new_descs));
+            memcpy(new_maps, *maps, *count * sizeof(*new_maps));
+        }
+        free(*descs);
+        free(*maps);
+        *descs = new_descs;
         *maps = new_maps;
         *capacity = next;
     }
@@ -550,6 +559,7 @@ static int x11_rescan(tactus *core, x11_state *st, int rebuild_all) {
     int count = 0;
     XIDeviceInfo *infos = XIQueryDevice(st->dpy, XIAllDevices, &count);
     if (!infos) return -1;
+    int result = 0;
 
     if (rebuild_all) {
         while (st->device_count > 0) {
@@ -570,7 +580,7 @@ static int x11_rescan(tactus *core, x11_state *st, int rebuild_all) {
                 continue;
             }
         }
-        (void)x11_register_info(core, st, info);
+        if (x11_register_info(core, st, info) != 0) result = -1;
     }
 
     if (!rebuild_all) {
@@ -582,7 +592,15 @@ static int x11_rescan(tactus *core, x11_state *st, int rebuild_all) {
     }
 
     XIFreeDeviceInfo(infos);
-    return 0;
+    return result;
+}
+
+static void x11_free_state(x11_state *st) {
+    if (!st) return;
+    if (st->dpy) XCloseDisplay(st->dpy);
+    if (st->wake_pipe[0] >= 0) close(st->wake_pipe[0]);
+    if (st->wake_pipe[1] >= 0) close(st->wake_pipe[1]);
+    free(st);
 }
 
 static int x11_start(tactus *core, char *err, size_t err_cap) {
@@ -653,15 +671,21 @@ static int x11_start(tactus *core, char *err, size_t err_cap) {
         .mask_len = (int)sizeof(mask_bits),
         .mask = mask_bits,
     };
-    XISelectEvents(dpy, DefaultRootWindow(dpy), &event_mask, 1);
+    if (XISelectEvents(dpy, DefaultRootWindow(dpy), &event_mask, 1) !=
+        Success) {
+        snprintf(err, err_cap, "X11: cannot select XI2 raw events");
+        x11_free_state(st);
+        return -1;
+    }
     XSync(dpy, False);
 
     if (x11_rescan(core, st, 1) != 0) {
         snprintf(err, err_cap, "X11: device enumeration failed");
-        XCloseDisplay(st->dpy);
-        close(st->wake_pipe[0]);
-        close(st->wake_pipe[1]);
-        free(st);
+        while (st->device_count > 0) {
+            x11_remove_device_at(core, st, st->device_count - 1, 1);
+        }
+        free(st->devices);
+        x11_free_state(st);
         return -1;
     }
 
@@ -676,10 +700,8 @@ static void x11_stop(tactus *core) {
         free(st->devices[i].controls);
     }
     free(st->devices);
-    if (st->dpy) XCloseDisplay(st->dpy);
-    if (st->wake_pipe[0] >= 0) close(st->wake_pipe[0]);
-    if (st->wake_pipe[1] >= 0) close(st->wake_pipe[1]);
-    free(st);
+    st->devices = NULL;
+    x11_free_state(st);
     core->backend = NULL;
 }
 
@@ -762,27 +784,11 @@ static int32_t x11_normalize_absolute(
 }
 
 static x11_device *x11_event_device(
-    x11_state *st, const XIRawEvent *raw, uint32_t control_type) {
+    x11_state *st, const XIRawEvent *raw) {
     x11_device *dev = NULL;
     if (raw->sourceid > 0) dev = x11_find_device(st, raw->sourceid);
-    if (!dev) dev = x11_find_device(st, raw->deviceid);
-    if (dev) return dev;
-    for (size_t i = 0; i < st->device_count; ++i) {
-        if (x11_find_control(
-                &st->devices[i], control_type, 0) ||
-            x11_find_control(
-                &st->devices[i], control_type, 1)) {
-            return &st->devices[i];
-        }
-    }
-    for (size_t i = 0; i < st->device_count; ++i) {
-        for (size_t j = 0; j < st->devices[i].control_count; ++j) {
-            if (st->devices[i].controls[j].native_type == control_type) {
-                return &st->devices[i];
-            }
-        }
-    }
-    return NULL;
+    if (!dev && raw->deviceid > 0) dev = x11_find_device(st, raw->deviceid);
+    return dev;
 }
 
 static void handle_xevent(tactus *core, x11_state *st, XEvent *event) {
@@ -805,11 +811,19 @@ static void handle_xevent(tactus *core, x11_state *st, XEvent *event) {
     switch (evtype) {
         case XI_RawMotion: {
             const XIRawEvent *raw = (const XIRawEvent *)event->xcookie.data;
-            x11_device *dev = x11_event_device(
-                st, raw, X11_NATIVE_VALUATOR);
+            x11_device *dev = x11_event_device(st, raw);
             if (!dev) break;
             const XIValuatorState *valuators = &raw->valuators;
-            tactus_frame_entry entries[64];
+            size_t capacity = 0;
+            if (valuators->mask && valuators->mask_len > 0) {
+                if ((size_t)valuators->mask_len > SIZE_MAX / 8u) break;
+                capacity = (size_t)valuators->mask_len * 8u;
+            }
+            tactus_frame_entry *entries = capacity
+                ? (tactus_frame_entry *)calloc(
+                      capacity, sizeof(*entries))
+                : NULL;
+            if (capacity > 0 && !entries) break;
             size_t count = 0;
             int value_index = 0;
 
@@ -835,8 +849,7 @@ static void handle_xevent(tactus *core, x11_state *st, XEvent *event) {
                                 normalized = x11_normalize_absolute(
                                     value, control);
                                 x11_append_entry(
-                                    entries, &count,
-                                    sizeof(entries) / sizeof(entries[0]),
+                                    entries, &count, capacity,
                                     control->id, normalized);
                             } else if (control->kind ==
                                        TACTUS_CONTROL_KIND_RELATIVE_AXIS) {
@@ -844,8 +857,7 @@ static void handle_xevent(tactus *core, x11_state *st, XEvent *event) {
                                     value * control->scale);
                                 if (normalized != 0) {
                                     x11_append_entry(
-                                        entries, &count,
-                                        sizeof(entries) / sizeof(entries[0]),
+                                        entries, &count, capacity,
                                         control->id, normalized);
                                 }
                             }
@@ -858,13 +870,14 @@ static void handle_xevent(tactus *core, x11_state *st, XEvent *event) {
                 tactus_core_submit_frame(
                     core, dev->token, 0, 0, entries, count);
             }
+            free(entries);
             break;
         }
 
         case XI_RawButtonPress:
         case XI_RawButtonRelease: {
             const XIRawEvent *raw = (const XIRawEvent *)event->xcookie.data;
-            x11_device *dev = x11_event_device(st, raw, X11_NATIVE_BUTTON);
+            x11_device *dev = x11_event_device(st, raw);
             if (!dev) break;
             const int press = evtype == XI_RawButtonPress;
             const unsigned detail = (unsigned)raw->detail;
@@ -915,7 +928,7 @@ static void handle_xevent(tactus *core, x11_state *st, XEvent *event) {
         case XI_RawKeyPress:
         case XI_RawKeyRelease: {
             const XIRawEvent *raw = (const XIRawEvent *)event->xcookie.data;
-            x11_device *dev = x11_event_device(st, raw, X11_NATIVE_KEYCODE);
+            x11_device *dev = x11_event_device(st, raw);
             if (!dev) break;
             const int press = evtype == XI_RawKeyPress;
             const unsigned keycode =

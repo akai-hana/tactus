@@ -1,6 +1,6 @@
 .{
     .name = .tactus,
-    .version = "0.1.0",
+    .version = "0.2.0",
     .minimum_zig_version = "0.17.1",
     .fingerprint = 0x640c85ddc62a6ee1,
     .paths = .{
@@ -9,6 +9,10 @@
         "bindings",
         "include",
         "src",
+        "man",
+        "examples",
+        "docs",
+        "tools",
         "tests",
         "CMakeLists.txt",
         "LICENSE",
