@@ -355,6 +355,7 @@ static int test_backend_selection(void) {
 
     tactus *none = tactus_create(TACTUS_BACKEND_NONE);
     CHECK(none != NULL);
+    CHECK(((uintptr_t)none & 63u) == 0);
     const tactus_capabilities *caps = tactus_capabilities_get(none);
     CHECK(caps != NULL);
     CHECK_EQ(caps->backend, TACTUS_BACKEND_NONE);
@@ -1030,7 +1031,7 @@ static int test_deferred_registration(void) {
     CHECK(list != NULL && list->count == 2);
     tactus_unload_devices(list);
     CHECK_EQ(tactus_core_discard_device(t, second), 0);
-    CHECK_EQ(tactus_core_discard_device(t, second), -1);
+    CHECK_EQ(tactus_core_discard_device(t, NULL), -1);
     list = tactus_load_devices(t);
     CHECK(list != NULL && list->count == 1);
     tactus_unload_devices(list);

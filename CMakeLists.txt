@@ -51,6 +51,9 @@ set_target_properties(tactus PROPERTIES
 target_compile_definitions(tactus PRIVATE TACTUS_BUILDING_LIBRARY=1)
 if(BUILD_SHARED_LIBS)
     target_compile_definitions(tactus PUBLIC TACTUS_SHARED=1)
+    if(WIN32)
+        set_target_properties(tactus PROPERTIES WINDOWS_EXPORT_ALL_SYMBOLS ON)
+    endif()
 endif()
 target_include_directories(tactus PUBLIC
     $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>

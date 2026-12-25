@@ -15,6 +15,7 @@
 #include <string.h>
 
 #ifdef _WIN32
+#include <malloc.h>
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #elif defined(__APPLE__)
@@ -961,6 +962,26 @@ static const tactus_backend_ops *find_auto_backend(tactus_backend *resolved) {
 /* Public API                                                                */
 /* ------------------------------------------------------------------------- */
 
+/* tactus_ring carries 64-byte alignment requirements for cache-line-separated
+ * producer/consumer state, so the containing allocation must be over-aligned. */
+static tactus *core_allocate(void) {
+    void *memory = NULL;
+#ifdef _WIN32
+    memory = _aligned_malloc(sizeof(tactus), 64);
+#else
+    if (posix_memalign(&memory, 64, sizeof(tactus)) != 0) return NULL;
+#endif
+    return (tactus *)memory;
+}
+
+static void core_deallocate(tactus *input) {
+#ifdef _WIN32
+    _aligned_free(input);
+#else
+    free(input);
+#endif
+}
+
 tactus *tactus_create(tactus_backend requested) {
     const tactus_backend_ops *ops = NULL;
     tactus_backend resolved = TACTUS_BACKEND_NONE;
@@ -973,7 +994,7 @@ tactus *tactus_create(tactus_backend requested) {
         if (!supported) return NULL;
     }
 
-    tactus *input = (tactus *)malloc(sizeof(*input));
+    tactus *input = core_allocate();
     if (!input) return NULL;
     memset(input, 0, sizeof(*input));
 
@@ -991,7 +1012,7 @@ tactus *tactus_create(tactus_backend requested) {
 
     input->device_lock = calloc(1, sizeof(tactus_core_lock));
     if (!input->device_lock) {
-        free(input);
+        core_deallocate(input);
         return NULL;
     }
     core_lock_init(input->device_lock);
@@ -1086,7 +1107,7 @@ void tactus_destroy(tactus *input) {
         free(input->device_lock);
     }
     free(input->devices);
-    free(input);
+    core_deallocate(input);
 }
 
 const tactus_capabilities *tactus_capabilities_get(const tactus *input) {
