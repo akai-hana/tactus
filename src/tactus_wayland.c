@@ -181,8 +181,13 @@ static wayland_device *wayland_find_device(
 #define SW_TABLET_MODE 0x01
 #endif
 #ifndef SW_KEYPAD_SLIDE
-#define SW_KEYPAD_SLIDE 0x08
+#define SW_KEYPAD_SLIDE 0x0a
 #endif
+
+/* libinput 1.31 added LIBINPUT_SWITCH_KEYPAD_SLIDE after LID (1) and
+ * TABLET_MODE (2). Spell out its enum value so headers back to libinput 1.19
+ * still compile. */
+#define WAYLAND_LIBINPUT_SWITCH_KEYPAD_SLIDE 3u
 
 static int wayland_register_device(
     tactus *core, wayland_state *st, struct libinput_device *native) {
@@ -655,7 +660,11 @@ static int wayland_register_device(
         .class_flags = class_flags,
         .vendor_id = (uint32_t)libinput_device_get_id_vendor(native),
         .product_id = (uint32_t)libinput_device_get_id_product(native),
+#ifdef TACTUS_LIBINPUT_HAS_BUSTYPE
         .bus = (uint32_t)libinput_device_get_id_bustype(native),
+#else
+        .bus = 0,
+#endif
         .name = name,
         .controls = descs,
         .control_count = (uint32_t)count,
@@ -977,7 +986,7 @@ static uint32_t wayland_switch_code(unsigned sw) {
     switch (sw) {
         case LIBINPUT_SWITCH_LID: return SW_LID;
         case LIBINPUT_SWITCH_TABLET_MODE: return SW_TABLET_MODE;
-        case LIBINPUT_SWITCH_KEYPAD_SLIDE: return SW_KEYPAD_SLIDE;
+        case WAYLAND_LIBINPUT_SWITCH_KEYPAD_SLIDE: return SW_KEYPAD_SLIDE;
         default: return 0;
     }
 }

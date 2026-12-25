@@ -282,10 +282,10 @@ codes; non-US `#` (`0x32`) has no role, while `0x31` and `0x64` map to
 | Backend | `flags` | Hotplug behavior | State query / resync | Main limitations |
 |---|---|---|---|---|
 | evdev | `HOTPLUG \| STATE_QUERY` | inotify device discovery and removal | Capture-entry `EVIOCGKEY/GSW/GABS` state; `SYN_DROPPED` resync | Needs `/dev/input` permission; no device grab; kernel nodes/virtual devices included; `ABS_MT_*` and touch/tool pseudo-buttons skipped; no output |
-| Wayland | `HOTPLUG` | libinput device added/removed | None; no synthetic capture-entry resync | libinput 1.19+ and libudev; needs `/dev/input` permission; no Wayland global raw protocol; no gamepads/joysticks/touch/gestures |
+| Wayland | `HOTPLUG` | libinput device added/removed | None; no synthetic capture-entry resync | libinput 1.19+ and libudev; bus metadata only when built against libinput 1.26+; needs `/dev/input` permission; no Wayland global raw protocol; no gamepads/joysticks/touch/gestures |
 | X11 | `HOTPLUG` | XI2 hierarchy/device-change rescans; dynamic slave/floating enumeration | None | XInput2 2.1 required; raw events are server/focus dependent; no state query; touch/gestures not modeled; scroll is derived from valuators/buttons; runtime rescan failures skip failed devices |
 | Win32 | `HOTPLUG` | `WM_INPUT_DEVICE_CHANGE` triggers HID rescan; paths reconcile reissued handles | None | One Raw Input class registration per window/process conflicts with other consumers; standard mouse ignores absolute reports; raw wheel may be sub-detent; no XInput/WinRT/touch/vendor protocols |
-| macOS | `HOTPLUG` | IOHIDManager device matching/removal callbacks | None | Input Monitoring permission required on 10.15+; no touch/gestures; no AppKit/GameController-only devices; no state query |
+| macOS | `HOTPLUG` | IOHIDManager device matching/removal callbacks | None | Input Monitoring permission required on 10.15+ (older macOS runs without that check); no touch/gestures; no AppKit/GameController-only devices; no state query |
 | fake | `HOTPLUG \| STATE_QUERY` | Deterministic test commands | Explicit resync command | Test-only; never selected by `AUTO` |
 
 Backend selection is fixed per handle.  `TACTUS_BACKEND_AUTO` chooses the

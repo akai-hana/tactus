@@ -25,7 +25,7 @@
 #include <IOKit/hid/IOHIDValue.h>
 #include <mach/mach_time.h>
 #if defined(__MAC_OS_X_VERSION_MAX_ALLOWED) && __MAC_OS_X_VERSION_MAX_ALLOWED >= 101500
-#include <IOKit/hid/IOHIDLib.h>
+#include <IOKit/hidsystem/IOHIDLib.h>
 #define TACTUS_MACOS_ACCESS_API 1
 #endif
 
@@ -945,16 +945,19 @@ static void macos_free_all_devices(macos_state *st) {
 
 static int macos_start(tactus *core, char *err, size_t err_cap) {
 #if defined(TACTUS_MACOS_ACCESS_API)
-    IOHIDAccessType access = IOHIDCheckAccess(kIOHIDRequestTypeListenEvent);
-    if (access == kIOHIDAccessTypeUnknown) {
-        (void)IOHIDRequestAccess(kIOHIDRequestTypeListenEvent);
-        access = IOHIDCheckAccess(kIOHIDRequestTypeListenEvent);
-    }
-    if (access != kIOHIDAccessTypeGranted) {
-        snprintf(
-            err, err_cap,
-            "macOS: Input Monitoring permission is required for raw input");
-        return -1;
+    if (__builtin_available(macOS 10.15, *)) {
+        IOHIDAccessType access =
+            IOHIDCheckAccess(kIOHIDRequestTypeListenEvent);
+        if (access == kIOHIDAccessTypeUnknown) {
+            (void)IOHIDRequestAccess(kIOHIDRequestTypeListenEvent);
+            access = IOHIDCheckAccess(kIOHIDRequestTypeListenEvent);
+        }
+        if (access != kIOHIDAccessTypeGranted) {
+            snprintf(
+                err, err_cap,
+                "macOS: Input Monitoring permission is required for raw input");
+            return -1;
+        }
     }
 #endif
 

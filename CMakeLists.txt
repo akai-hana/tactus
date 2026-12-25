@@ -57,6 +57,9 @@ target_include_directories(tactus PUBLIC
     $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>
 )
 if(MSVC)
+    target_compile_options(tactus PUBLIC
+        $<$<COMPILE_LANGUAGE:C>:/std:c11>
+        $<$<COMPILE_LANGUAGE:C>:/experimental:c11atomics>)
     target_compile_options(tactus PRIVATE /W4)
 else()
     target_compile_options(tactus PRIVATE -Wall -Wextra -Wpedantic)
@@ -108,6 +111,10 @@ elseif(UNIX)
             if(LIBINPUT_FOUND AND LIBUDEV_FOUND)
                 target_sources(tactus PRIVATE src/tactus_wayland.c)
                 target_compile_definitions(tactus PRIVATE TACTUS_HAS_WAYLAND=1)
+                if(LIBINPUT_VERSION VERSION_GREATER_EQUAL 1.26)
+                    target_compile_definitions(tactus PRIVATE
+                        TACTUS_LIBINPUT_HAS_BUSTYPE=1)
+                endif()
                 target_link_libraries(tactus PUBLIC
                     PkgConfig::LIBINPUT
                     PkgConfig::LIBUDEV
