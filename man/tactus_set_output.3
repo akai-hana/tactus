@@ -1,0 +1,29 @@
+.TH TACTUS_SET_OUTPUT 3 "2026-12-25" "Tactus 0.3.0" "Library Functions Manual"
+.SH NAME
+tactus_set_output \- queue an LED/scalar device output change
+.SH SYNOPSIS
+.nf
+.B #include <tactus.h>
+
+int tactus_set_output(
+    tactus *input, uint32_t device_id, uint32_t output_id, int32_t value);
+.fi
+.SH DESCRIPTION
+Validates that
+.I device_id
+and
+.I output_id
+refer to a declared LED output, clamps
+.I value
+to its range, and queues the write to the backend input thread.  Returns 0
+when accepted for asynchronous best-effort delivery, -1 when the backend or
+output is unsupported/invalid or allocation fails.  Delivery happens on the
+input thread; wait for subsequent input or destroy before assuming hardware
+completion.  Rumble uses
+.BR tactus_rumble (3);
+reports use
+.BR tactus_send_output_report (3).
+.SH SEE ALSO
+.BR tactus_output_info (3),
+.BR tactus_rumble (3),
+.BR tactus_send_output_report (3)

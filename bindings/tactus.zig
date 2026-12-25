@@ -12,6 +12,16 @@ pub const Handle = c.tactus;
 pub const Backend = c.tactus_backend;
 pub const EventType = c.tactus_event_type;
 pub const Event = c.tactus_event;
+pub const EventData = c.tactus_event_data;
+pub const ContactPhase = c.tactus_contact_phase;
+pub const ContactTool = c.tactus_contact_tool;
+pub const ContactEvent = c.tactus_contact_event;
+pub const GestureKind = c.tactus_gesture_kind;
+pub const GesturePhase = c.tactus_gesture_phase;
+pub const GestureEvent = c.tactus_gesture_event;
+pub const OutputKind = c.tactus_output_kind;
+pub const OutputInfo = c.tactus_output_info;
+pub const GamepadLayout = c.tactus_gamepad_layout;
 pub const Capabilities = c.tactus_capabilities;
 pub const DeviceClass = c.tactus_device_class;
 pub const ControlKind = c.tactus_control_kind;
@@ -33,12 +43,19 @@ pub const event_device_added: EventType = c.TACTUS_EVENT_DEVICE_ADDED;
 pub const event_device_removed: EventType = c.TACTUS_EVENT_DEVICE_REMOVED;
 pub const event_control: EventType = c.TACTUS_EVENT_CONTROL;
 pub const event_axis: EventType = c.TACTUS_EVENT_AXIS;
+pub const event_contact: EventType = c.TACTUS_EVENT_CONTACT;
+pub const event_gesture: EventType = c.TACTUS_EVENT_GESTURE;
+pub const event_text: EventType = c.TACTUS_EVENT_TEXT;
 
 pub const event_flag_synthetic = c.TACTUS_EVENT_FLAG_SYNTHETIC;
 pub const event_flag_resync = c.TACTUS_EVENT_FLAG_RESYNC;
 
 pub const cap_hotplug = c.TACTUS_CAP_HOTPLUG;
 pub const cap_state_query = c.TACTUS_CAP_STATE_QUERY;
+pub const cap_contacts = c.TACTUS_CAP_CONTACTS;
+pub const cap_gestures = c.TACTUS_CAP_GESTURES;
+pub const cap_text = c.TACTUS_CAP_TEXT;
+pub const cap_output = c.TACTUS_CAP_OUTPUT;
 
 pub const version_major: u32 = c.TACTUS_VERSION_MAJOR;
 pub const version_minor: u32 = c.TACTUS_VERSION_MINOR;
@@ -230,6 +247,41 @@ pub const role_media_mute: ControlRole = c.TACTUS_ROLE_MEDIA_MUTE;
 pub const role_switch_lid: ControlRole = c.TACTUS_ROLE_SWITCH_LID;
 pub const role_switch_tablet_mode: ControlRole = c.TACTUS_ROLE_SWITCH_TABLET_MODE;
 
+pub const contact_phase_begin: ContactPhase = c.TACTUS_CONTACT_PHASE_BEGIN;
+pub const contact_phase_update: ContactPhase = c.TACTUS_CONTACT_PHASE_UPDATE;
+pub const contact_phase_end: ContactPhase = c.TACTUS_CONTACT_PHASE_END;
+pub const contact_phase_cancel: ContactPhase = c.TACTUS_CONTACT_PHASE_CANCEL;
+
+pub const contact_tool_unknown: ContactTool = c.TACTUS_CONTACT_TOOL_UNKNOWN;
+pub const contact_tool_finger: ContactTool = c.TACTUS_CONTACT_TOOL_FINGER;
+pub const contact_tool_pen: ContactTool = c.TACTUS_CONTACT_TOOL_PEN;
+pub const contact_tool_eraser: ContactTool = c.TACTUS_CONTACT_TOOL_ERASER;
+pub const contact_tool_palm: ContactTool = c.TACTUS_CONTACT_TOOL_PALM;
+
+pub const gesture_none: GestureKind = c.TACTUS_GESTURE_NONE;
+pub const gesture_tap: GestureKind = c.TACTUS_GESTURE_TAP;
+pub const gesture_double_tap: GestureKind = c.TACTUS_GESTURE_DOUBLE_TAP;
+pub const gesture_hold: GestureKind = c.TACTUS_GESTURE_HOLD;
+pub const gesture_swipe: GestureKind = c.TACTUS_GESTURE_SWIPE;
+pub const gesture_pinch: GestureKind = c.TACTUS_GESTURE_PINCH;
+pub const gesture_rotate: GestureKind = c.TACTUS_GESTURE_ROTATE;
+
+pub const gesture_phase_begin: GesturePhase = c.TACTUS_GESTURE_PHASE_BEGIN;
+pub const gesture_phase_update: GesturePhase = c.TACTUS_GESTURE_PHASE_UPDATE;
+pub const gesture_phase_end: GesturePhase = c.TACTUS_GESTURE_PHASE_END;
+pub const gesture_phase_cancel: GesturePhase = c.TACTUS_GESTURE_PHASE_CANCEL;
+
+pub const output_kind_none: OutputKind = c.TACTUS_OUTPUT_KIND_NONE;
+pub const output_kind_rumble: OutputKind = c.TACTUS_OUTPUT_KIND_RUMBLE;
+pub const output_kind_led: OutputKind = c.TACTUS_OUTPUT_KIND_LED;
+pub const output_kind_feature_report: OutputKind = c.TACTUS_OUTPUT_KIND_FEATURE_REPORT;
+pub const output_kind_output_report: OutputKind = c.TACTUS_OUTPUT_KIND_OUTPUT_REPORT;
+
+pub const gamepad_layout_generic: GamepadLayout = c.TACTUS_GAMEPAD_LAYOUT_GENERIC;
+pub const gamepad_layout_xbox: GamepadLayout = c.TACTUS_GAMEPAD_LAYOUT_XBOX;
+pub const gamepad_layout_playstation: GamepadLayout = c.TACTUS_GAMEPAD_LAYOUT_PLAYSTATION;
+pub const gamepad_layout_nintendo: GamepadLayout = c.TACTUS_GAMEPAD_LAYOUT_NINTENDO;
+
 pub fn eventIsDeviceAdded(event: *const Event) bool {
     return c.tactus_event_is_device_added(event) != 0;
 }
@@ -252,6 +304,18 @@ pub fn eventIsSynthetic(event: *const Event) bool {
 
 pub fn eventIsResync(event: *const Event) bool {
     return c.tactus_event_is_resync(event) != 0;
+}
+
+pub fn eventIsContact(event: *const Event) bool {
+    return c.tactus_event_is_contact(event) != 0;
+}
+
+pub fn eventIsGesture(event: *const Event) bool {
+    return c.tactus_event_is_gesture(event) != 0;
+}
+
+pub fn eventIsText(event: *const Event) bool {
+    return c.tactus_event_is_text(event) != 0;
 }
 
 /// Create and start an input handle. Returns null for invalid/unsupported
@@ -308,6 +372,28 @@ pub fn findControl(device: *const DeviceInfo, control_id: u32) ?*const ControlIn
 
 pub fn findControlByRole(device: *const DeviceInfo, role: ControlRole) ?*const ControlInfo {
     return c.tactus_find_control_by_role(device, role);
+}
+
+/// Platform-specific face/button label for a physical gamepad role.
+pub fn gamepadButtonLabel(role: ControlRole, layout: GamepadLayout) ?[]const u8 {
+    const label = c.tactus_gamepad_button_label(role, layout) orelse return null;
+    return std.mem.span(label);
+}
+
+/// Asynchronous LED value change. Returns false if unsupported/rejected.
+pub fn setOutput(input: *Handle, device_id: u32, output_id: u32, value: i32) bool {
+    return c.tactus_set_output(input, device_id, output_id, value) == 0;
+}
+
+/// Asynchronous best-effort rumble request.
+pub fn rumble(input: *Handle, device_id: u32, low: i32, high: i32, duration_ms: u32) bool {
+    return c.tactus_rumble(input, device_id, low, high, duration_ms) == 0;
+}
+
+/// Send an output or feature report matching the declared size.
+pub fn sendOutputReport(input: *Handle, device_id: u32, output_id: u32, data: []const u8) bool {
+    if (data.len == 0) return false;
+    return c.tactus_send_output_report(input, device_id, output_id, @ptrCast(data.ptr), data.len) == 0;
 }
 
 /// Null-terminated device/control diagnostic strings from C metadata.

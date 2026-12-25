@@ -1,4 +1,4 @@
-.TH TACTUS_CREATE 3 "2026-12-24" "Tactus 0.2.0" "Library Functions Manual"
+.TH TACTUS_CREATE 3 "2026-12-24" "Tactus 0.3.0" "Library Functions Manual"
 .SH NAME
 tactus_create,
 tactus_destroy,
@@ -38,7 +38,8 @@ platform.  It is never selected as a concrete backend and never chooses the
 fake backend.
 .TP
 .B TACTUS_BACKEND_X11_XI2
-Value 2.  Linux/X11 XInput2 2.1 pointer and physical keyboard backend.
+Value 2.  Linux/X11 XInput2 2.1/2.2 raw input backend with touch contacts and
+active-layout text.
 .TP
 .B TACTUS_BACKEND_EVDEV
 Value 3.  Linux
@@ -49,13 +50,15 @@ backend.
 Value 4.  Windows Raw Input backend.
 .TP
 .B TACTUS_BACKEND_MACOS_HID
-Value 5.  macOS IOHIDManager backend.
+Value 5.  macOS IOHIDManager backend with digitizer contacts, active-layout
+text, HID outputs, and dynamic GameController gamepads.
 .TP
 .B TACTUS_BACKEND_FAKE
 Value 6.  Deterministic test backend; must be requested explicitly.
 .TP
 .B TACTUS_BACKEND_WAYLAND
-Value 7.  Linux/Wayland libinput backend.
+Value 7.  Linux/Wayland libinput backend with touch contacts, gestures, and
+evdev-node outputs.
 .PP
 An explicit backend that is not compiled into the library, or an unrecognized
 enum value, makes
@@ -122,7 +125,24 @@ means device addition and removal events can occur after creation;
 (value
 .BR "1u << 1" )
 means the backend can query current control state on capture entry and emit
-resync frames.  The field is zero when a backend has no capabilities.
+resync frames.
+.B TACTUS_CAP_CONTACTS
+(value
+.BR "1u << 2" )
+means normalized contact events are supported.
+.B TACTUS_CAP_GESTURES
+(value
+.BR "1u << 3" )
+means gesture events are supported.
+.B TACTUS_CAP_TEXT
+(value
+.BR "1u << 4" )
+means active-layout Unicode text events are supported.
+.B TACTUS_CAP_OUTPUT
+(value
+.BR "1u << 5" )
+means asynchronous device output requests are supported.  The field is zero
+when a backend has no capabilities.
 .TP
 .I backend_name
 A stable human-readable backend name owned by the library, valid for the

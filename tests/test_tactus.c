@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 /*
- * Tactus 0.2.0 core, fake backend, registry, ring, capture, and mapping tests.
+ * Tactus 0.3.0 core, fake backend, registry, ring, capture, and mapping tests.
  * The test executable compiles the internal contract and the platform backends
  * included by the build system.
  */
@@ -88,9 +88,9 @@ static tactus *new_fake(void) {
 
 static int test_constants_and_helpers(void) {
     CHECK_EQ(TACTUS_VERSION_MAJOR, 0);
-    CHECK_EQ(TACTUS_VERSION_MINOR, 2);
+    CHECK_EQ(TACTUS_VERSION_MINOR, 3);
     CHECK_EQ(TACTUS_VERSION_PATCH, 0);
-    CHECK(strcmp(TACTUS_VERSION_STRING, "0.2.0") == 0);
+    CHECK(strcmp(TACTUS_VERSION_STRING, "0.3.0") == 0);
 
     CHECK_EQ(TACTUS_BACKEND_NONE, 0);
     CHECK_EQ(TACTUS_BACKEND_AUTO, 1);
@@ -104,8 +104,44 @@ static int test_constants_and_helpers(void) {
     CHECK_EQ(TACTUS_EVENT_DEVICE_REMOVED, 2);
     CHECK_EQ(TACTUS_EVENT_CONTROL, 3);
     CHECK_EQ(TACTUS_EVENT_AXIS, 4);
+    CHECK_EQ(TACTUS_EVENT_CONTACT, 5);
+    CHECK_EQ(TACTUS_EVENT_GESTURE, 6);
+    CHECK_EQ(TACTUS_EVENT_TEXT, 7);
     CHECK_EQ(TACTUS_CAP_HOTPLUG, 1u << 0);
     CHECK_EQ(TACTUS_CAP_STATE_QUERY, 1u << 1);
+    CHECK_EQ(TACTUS_CAP_CONTACTS, 1u << 2);
+    CHECK_EQ(TACTUS_CAP_GESTURES, 1u << 3);
+    CHECK_EQ(TACTUS_CAP_TEXT, 1u << 4);
+    CHECK_EQ(TACTUS_CAP_OUTPUT, 1u << 5);
+    CHECK_EQ(TACTUS_CONTACT_PHASE_BEGIN, 1);
+    CHECK_EQ(TACTUS_CONTACT_PHASE_UPDATE, 2);
+    CHECK_EQ(TACTUS_CONTACT_PHASE_END, 3);
+    CHECK_EQ(TACTUS_CONTACT_PHASE_CANCEL, 4);
+    CHECK_EQ(TACTUS_CONTACT_TOOL_UNKNOWN, 0);
+    CHECK_EQ(TACTUS_CONTACT_TOOL_FINGER, 1);
+    CHECK_EQ(TACTUS_CONTACT_TOOL_PEN, 2);
+    CHECK_EQ(TACTUS_CONTACT_TOOL_ERASER, 3);
+    CHECK_EQ(TACTUS_CONTACT_TOOL_PALM, 4);
+    CHECK_EQ(TACTUS_GESTURE_NONE, 0);
+    CHECK_EQ(TACTUS_GESTURE_TAP, 1);
+    CHECK_EQ(TACTUS_GESTURE_DOUBLE_TAP, 2);
+    CHECK_EQ(TACTUS_GESTURE_HOLD, 3);
+    CHECK_EQ(TACTUS_GESTURE_SWIPE, 4);
+    CHECK_EQ(TACTUS_GESTURE_PINCH, 5);
+    CHECK_EQ(TACTUS_GESTURE_ROTATE, 6);
+    CHECK_EQ(TACTUS_GESTURE_PHASE_BEGIN, 1);
+    CHECK_EQ(TACTUS_GESTURE_PHASE_UPDATE, 2);
+    CHECK_EQ(TACTUS_GESTURE_PHASE_END, 3);
+    CHECK_EQ(TACTUS_GESTURE_PHASE_CANCEL, 4);
+    CHECK_EQ(TACTUS_OUTPUT_KIND_NONE, 0);
+    CHECK_EQ(TACTUS_OUTPUT_KIND_RUMBLE, 1);
+    CHECK_EQ(TACTUS_OUTPUT_KIND_LED, 2);
+    CHECK_EQ(TACTUS_OUTPUT_KIND_FEATURE_REPORT, 3);
+    CHECK_EQ(TACTUS_OUTPUT_KIND_OUTPUT_REPORT, 4);
+    CHECK_EQ(TACTUS_GAMEPAD_LAYOUT_GENERIC, 0);
+    CHECK_EQ(TACTUS_GAMEPAD_LAYOUT_XBOX, 1);
+    CHECK_EQ(TACTUS_GAMEPAD_LAYOUT_PLAYSTATION, 2);
+    CHECK_EQ(TACTUS_GAMEPAD_LAYOUT_NINTENDO, 3);
     CHECK_EQ(TACTUS_EVENT_FLAG_SYNTHETIC, 1u << 0);
     CHECK_EQ(TACTUS_EVENT_FLAG_RESYNC, 1u << 1);
     CHECK_EQ(TACTUS_DEVICE_CLASS_KEYBOARD, 1u << 0);
@@ -143,6 +179,9 @@ static int test_constants_and_helpers(void) {
     CHECK(!tactus_event_is_axis(NULL));
     CHECK(!tactus_event_is_synthetic(NULL));
     CHECK(!tactus_event_is_resync(NULL));
+    CHECK(!tactus_event_is_contact(NULL));
+    CHECK(!tactus_event_is_gesture(NULL));
+    CHECK(!tactus_event_is_text(NULL));
 
     e.type = TACTUS_EVENT_DEVICE_ADDED;
     CHECK(tactus_event_is_device_added(&e));
@@ -154,6 +193,15 @@ static int test_constants_and_helpers(void) {
     CHECK(!tactus_event_is_axis(&e));
     e.type = TACTUS_EVENT_AXIS;
     CHECK(tactus_event_is_axis(&e));
+    CHECK(!tactus_event_is_contact(&e));
+    e.type = TACTUS_EVENT_CONTACT;
+    CHECK(tactus_event_is_contact(&e));
+    CHECK(!tactus_event_is_gesture(&e));
+    e.type = TACTUS_EVENT_GESTURE;
+    CHECK(tactus_event_is_gesture(&e));
+    CHECK(!tactus_event_is_text(&e));
+    e.type = TACTUS_EVENT_TEXT;
+    CHECK(tactus_event_is_text(&e));
     e.flags = TACTUS_EVENT_FLAG_SYNTHETIC;
     CHECK(tactus_event_is_synthetic(&e));
     CHECK(!tactus_event_is_resync(&e));
@@ -379,7 +427,9 @@ static int test_backend_selection(void) {
     caps = tactus_capabilities_get(fake);
     CHECK(caps != NULL);
     CHECK_EQ(caps->backend, TACTUS_BACKEND_FAKE);
-    CHECK_EQ(caps->flags, TACTUS_CAP_HOTPLUG | TACTUS_CAP_STATE_QUERY);
+    CHECK_EQ(caps->flags, TACTUS_CAP_HOTPLUG | TACTUS_CAP_STATE_QUERY |
+        TACTUS_CAP_CONTACTS | TACTUS_CAP_GESTURES | TACTUS_CAP_TEXT |
+        TACTUS_CAP_OUTPUT);
     CHECK(caps->backend_name != NULL);
     CHECK(strcmp(caps->backend_name, "fake") == 0);
     CHECK(caps->unavailable_reason == NULL);
@@ -2061,6 +2111,230 @@ static int check_linux_table(
 }
 #endif /* Linux key tables */
 
+
+static int test_contacts_gestures_text_outputs(void) {
+    tactus *t = new_fake();
+    CHECK(t != NULL);
+    CHECK_EQ(tactus_set_capture(t, 1, 1), 0);
+    CHECK_EQ(tactus_fake_barrier(t, 0), 0);
+
+    const tactus_output_desc outputs[] = {
+        {
+            .kind = TACTUS_OUTPUT_KIND_LED,
+            .usage_page = 0x08,
+            .usage = 2,
+            .native_type = 1,
+            .native_code = 1,
+            .min_value = 0,
+            .max_value = 1,
+            .name = "Caps LED",
+        },
+        {
+            .kind = TACTUS_OUTPUT_KIND_RUMBLE,
+            .native_type = 2,
+            .native_code = 2,
+            .min_value = 0,
+            .max_value = 65535,
+            .name = "Rumble",
+        },
+        {
+            .kind = TACTUS_OUTPUT_KIND_FEATURE_REPORT,
+            .native_type = 3,
+            .native_code = 3,
+            .report_size = 4,
+            .name = "Feature",
+        },
+        {
+            .kind = TACTUS_OUTPUT_KIND_OUTPUT_REPORT,
+            .native_type = 4,
+            .native_code = 4,
+            .report_size = 8,
+            .name = "Report",
+        },
+    };
+    const tactus_device_desc desc = {
+        .class_flags = TACTUS_DEVICE_CLASS_TABLET,
+        .vendor_id = 0x1234,
+        .product_id = 0x5678,
+        .bus = 3,
+        .name = "Contact Device",
+        .max_contacts = 2,
+        .outputs = outputs,
+        .output_count = (uint32_t)ARRAY_LEN(outputs),
+    };
+    uint32_t id = 0;
+    CHECK_EQ(tactus_fake_add_device(t, &desc, &id), 0);
+    CHECK_EQ(id, 1);
+    CHECK_EQ(tactus_fake_barrier(t, 0), 0);
+    tactus_event events[32];
+    CHECK_EQ(tactus_drain(t, events, ARRAY_LEN(events)), 1);
+    CHECK(expect_event(&events[0], TACTUS_EVENT_DEVICE_ADDED, 0, 1, 0,
+                       TACTUS_ROLE_NONE, 0, 0));
+
+    tactus_device_list *list = tactus_load_devices(t);
+    CHECK(list && list->count == 1);
+    const tactus_device_info *dev = tactus_find_device(list, id);
+    CHECK(dev != NULL);
+    CHECK_EQ(dev->max_contacts, 2);
+    CHECK_EQ(dev->output_count, 4);
+    CHECK(dev->outputs != NULL);
+    CHECK_EQ(dev->outputs[0].kind, TACTUS_OUTPUT_KIND_LED);
+    CHECK(dev->outputs[0].name &&
+          strcmp(dev->outputs[0].name, "Caps LED") == 0);
+    CHECK_EQ(dev->outputs[2].report_size, 4);
+    CHECK_EQ(dev->outputs[3].kind, TACTUS_OUTPUT_KIND_OUTPUT_REPORT);
+    tactus_unload_devices(list);
+
+    const tactus_contact_event begin = {
+        .contact_id = 7,
+        .phase = TACTUS_CONTACT_PHASE_BEGIN,
+        .tool = TACTUS_CONTACT_TOOL_PEN,
+        .x = TACTUS_AXIS_FULL_SCALE / 2,
+        .y = TACTUS_AXIS_FULL_SCALE + 1,
+        .pressure = -5,
+        .tilt_x = TACTUS_AXIS_FULL_SCALE + 1,
+        .tilt_y = -TACTUS_AXIS_FULL_SCALE - 1,
+    };
+    tactus_test_clock_set(9000);
+    CHECK_EQ(tactus_fake_submit_contact(t, id, 1234, &begin), 0);
+    CHECK_EQ(tactus_fake_barrier(t, 0), 0);
+    CHECK_EQ(tactus_drain(t, events, ARRAY_LEN(events)), 1);
+    CHECK(events[0].type == TACTUS_EVENT_CONTACT);
+    CHECK_EQ(events[0].flags, 0);
+    CHECK_EQ(events[0].device_id, 1);
+    CHECK_EQ(events[0].frame, 1);
+    CHECK_U64(events[0].timestamp_ns, 1234);
+    CHECK(tactus_event_is_contact(&events[0]));
+    CHECK_EQ(events[0].data.contact.contact_id, 7);
+    CHECK_EQ(events[0].data.contact.phase, TACTUS_CONTACT_PHASE_BEGIN);
+    CHECK_EQ(events[0].data.contact.tool, TACTUS_CONTACT_TOOL_PEN);
+    CHECK_EQ(events[0].data.contact.x, TACTUS_AXIS_FULL_SCALE / 2);
+    CHECK_EQ(events[0].data.contact.y, TACTUS_AXIS_FULL_SCALE);
+    CHECK_EQ(events[0].data.contact.pressure, 0);
+    CHECK_EQ(events[0].data.contact.tilt_x, TACTUS_AXIS_FULL_SCALE);
+    CHECK_EQ(events[0].data.contact.tilt_y, -TACTUS_AXIS_FULL_SCALE);
+
+    /* Unknown contacts cannot update; END closes, UPDATE is then ignored. */
+    tactus_contact_event unknown = begin;
+    unknown.contact_id = 99;
+    unknown.phase = TACTUS_CONTACT_PHASE_UPDATE;
+    CHECK_EQ(tactus_fake_submit_contact(t, id, 0, &unknown), 0);
+    tactus_contact_event end = begin;
+    end.phase = TACTUS_CONTACT_PHASE_END;
+    CHECK_EQ(tactus_fake_submit_contact(t, id, 0, &end), 0);
+    end.phase = TACTUS_CONTACT_PHASE_UPDATE;
+    CHECK_EQ(tactus_fake_submit_contact(t, id, 0, &end), 0);
+    CHECK_EQ(tactus_fake_barrier(t, 0), 0);
+    CHECK_EQ(tactus_drain(t, events, ARRAY_LEN(events)), 1);
+    CHECK_EQ(events[0].data.contact.phase, TACTUS_CONTACT_PHASE_END);
+    CHECK_EQ(events[0].frame, 2);
+
+    const tactus_gesture_event gesture = {
+        .kind = TACTUS_GESTURE_PINCH,
+        .phase = TACTUS_GESTURE_PHASE_UPDATE,
+        .fingers = 2,
+        .x = 100,
+        .y = 200,
+        .delta_x = -30,
+        .delta_y = 40,
+        .scale = TACTUS_AXIS_FULL_SCALE,
+        .rotation = 45000,
+    };
+    CHECK_EQ(tactus_fake_submit_gesture(t, id, 2222, &gesture), 0);
+    CHECK_EQ(tactus_fake_submit_text(t, id, 3333, 0x1F600u), 0);
+    CHECK_EQ(tactus_fake_submit_text(t, id, 4444, 0xD800u), 0);
+    CHECK_EQ(tactus_fake_barrier(t, 0), 0);
+    CHECK_EQ(tactus_drain(t, events, ARRAY_LEN(events)), 2);
+    CHECK(events[0].type == TACTUS_EVENT_GESTURE);
+    CHECK_EQ(events[0].value, TACTUS_GESTURE_PINCH);
+    CHECK_EQ(events[0].data.gesture.fingers, 2);
+    CHECK_EQ(events[0].data.gesture.rotation, 45000);
+    CHECK(tactus_event_is_gesture(&events[0]));
+    CHECK_U64(events[0].timestamp_ns, 2222);
+    CHECK(events[1].type == TACTUS_EVENT_TEXT);
+    CHECK_EQ(events[1].value, 0);
+    CHECK_EQ(events[1].data.codepoint, 0x1F600u);
+    CHECK(tactus_event_is_text(&events[1]));
+    CHECK_U64(events[1].timestamp_ns, 3333);
+
+    /* Outputs run on the input thread and are best-effort. */
+    CHECK_EQ(tactus_set_output(t, id, 1, 5), 0);
+    CHECK_EQ(tactus_fake_barrier(t, 0), 0);
+    CHECK_EQ(tactus_fake_output_count(t), 1);
+    {
+        uint32_t od = 0, oo = 0, dur = 0;
+        int32_t val = 0, high = 0;
+        size_t rsize = 0;
+        CHECK_EQ(tactus_fake_last_output(
+                     t, &od, &oo, &val, &high, &dur, &rsize), 0);
+        CHECK_EQ(od, id);
+        CHECK_EQ(oo, 1);
+        CHECK_EQ(val, 1);
+        CHECK_EQ(dur, 0);
+        CHECK_EQ(rsize, 0);
+    }
+    CHECK_EQ(tactus_rumble(t, id, -5, 70000, 250), 0);
+    CHECK_EQ(tactus_fake_barrier(t, 0), 0);
+    {
+        uint32_t od = 0, oo = 0, dur = 0;
+        int32_t val = 0, high = 0;
+        size_t rsize = 0;
+        CHECK_EQ(tactus_fake_last_output(
+                     t, &od, &oo, &val, &high, &dur, &rsize), 0);
+        CHECK_EQ(od, id);
+        CHECK_EQ(val, 0);
+        CHECK_EQ(high, 65535);
+        CHECK_EQ(dur, 250);
+    }
+    const uint8_t report[8] = {1, 2, 3, 4, 5, 6, 7, 8};
+    CHECK_EQ(tactus_send_output_report(t, id, 4, report, sizeof(report)), 0);
+    CHECK_EQ(tactus_send_output_report(t, id, 4, report, 3), -1);
+    CHECK_EQ(tactus_send_output_report(t, id, 1, report, 1), -1);
+    CHECK_EQ(tactus_fake_barrier(t, 0), 0);
+    CHECK_EQ(tactus_fake_output_count(t), 3);
+    {
+        size_t rsize = 0;
+        CHECK_EQ(tactus_fake_last_output(
+                     t, NULL, NULL, NULL, NULL, NULL, &rsize), 0);
+        CHECK_EQ(rsize, 8);
+    }
+
+    /* Capture loss turns active contacts into synthetic cancels. */
+    tactus_contact_event second = begin;
+    second.contact_id = 8;
+    second.phase = TACTUS_CONTACT_PHASE_BEGIN;
+    CHECK_EQ(tactus_fake_submit_contact(t, id, 0, &second), 0);
+    CHECK_EQ(tactus_fake_barrier(t, 0), 0);
+    CHECK_EQ(tactus_drain(t, events, ARRAY_LEN(events)), 1);
+    CHECK_EQ(tactus_set_capture(t, 0, 0), 0);
+    CHECK_EQ(tactus_fake_barrier(t, 0), 0);
+    CHECK_EQ(tactus_drain(t, events, ARRAY_LEN(events)), 1);
+    CHECK(events[0].type == TACTUS_EVENT_CONTACT);
+    CHECK(events[0].flags == TACTUS_EVENT_FLAG_SYNTHETIC);
+    CHECK_EQ(events[0].data.contact.contact_id, 8);
+    CHECK_EQ(events[0].data.contact.phase, TACTUS_CONTACT_PHASE_CANCEL);
+
+    CHECK(tactus_gamepad_button_label(
+              TACTUS_ROLE_GAMEPAD_SOUTH, TACTUS_GAMEPAD_LAYOUT_XBOX) &&
+          strcmp(tactus_gamepad_button_label(
+              TACTUS_ROLE_GAMEPAD_SOUTH, TACTUS_GAMEPAD_LAYOUT_XBOX),
+              "A") == 0);
+    CHECK(strcmp(tactus_gamepad_button_label(
+              TACTUS_ROLE_GAMEPAD_EAST, TACTUS_GAMEPAD_LAYOUT_PLAYSTATION),
+              "Circle") == 0);
+    CHECK(strcmp(tactus_gamepad_button_label(
+              TACTUS_ROLE_GAMEPAD_SOUTH, TACTUS_GAMEPAD_LAYOUT_NINTENDO),
+              "B") == 0);
+    CHECK(strcmp(tactus_gamepad_button_label(
+              TACTUS_ROLE_GAMEPAD_DPAD_UP, TACTUS_GAMEPAD_LAYOUT_GENERIC),
+              "D-Pad Up") == 0);
+    CHECK(tactus_gamepad_button_label(
+              TACTUS_ROLE_KEY_A, TACTUS_GAMEPAD_LAYOUT_XBOX) == NULL);
+
+    tactus_destroy(t);
+    return 0;
+}
+
 #ifdef TACTUS_HAS_EVDEV
 static int test_evdev_mapping(void) {
     if (check_linux_table(
@@ -2491,6 +2765,7 @@ int main(void) {
         {"normalization_and_frames", test_normalization_and_frames},
         {"capture_and_resync", test_capture_and_resync},
         {"capture_rapid_reentry", test_capture_rapid_reentry},
+        {"contacts_gestures_text_outputs", test_contacts_gestures_text_outputs},
         {"reserve_end_to_end", test_reserve_end_to_end},
         {"concurrent_snapshots", test_concurrent_snapshots},
 #ifdef TACTUS_HAS_EVDEV

@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-project(tactus VERSION 0.2.0 LANGUAGES C)
+project(tactus VERSION 0.3.0 LANGUAGES C)
 
 include(GNUInstallDirs)
 include(CMakePackageConfigHelpers)
@@ -83,8 +83,13 @@ elseif(APPLE)
     target_link_libraries(tactus PUBLIC
         "-framework IOKit"
         "-framework CoreFoundation"
+        "-framework Carbon"
+        "-framework CoreServices"
+        "-framework Foundation"
+        "-framework GameController"
+        "-lobjc"
     )
-    set(TACTUS_PC_LIBS "-framework IOKit -framework CoreFoundation")
+    set(TACTUS_PC_LIBS "-framework IOKit -framework CoreFoundation -framework Carbon -framework CoreServices -framework Foundation -framework GameController -lobjc")
 elseif(UNIX)
     find_package(Threads REQUIRED)
     target_link_libraries(tactus PUBLIC Threads::Threads)

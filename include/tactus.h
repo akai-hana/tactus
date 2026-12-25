@@ -23,8 +23,16 @@
  *     when unilateral. Bipolar axes have no deadzone applied by Tactus.
  *   - Relative axes: raw integer delta in the unit described by metadata
  *     (for example pointer counts or wheel units with 120 per detent).
+ *   - Contacts: normalized coordinates/pressure in [0, TACTUS_AXIS_FULL_SCALE]
+ *     and tilt in [-TACTUS_AXIS_FULL_SCALE, TACTUS_AXIS_FULL_SCALE].
+ *   - Gestures: normalized positions/deltas use TACTUS_AXIS_FULL_SCALE as
+ *     1.0; pinch scale uses FULL_SCALE for 1.0; rotation is millidegrees.
+ *   - Text: one Unicode scalar value per event; dead-key composition is
+ *     performed by the platform and IME/full composition stays with the
+ *     focused application.
  *
- * Roles describe physical controls, never active-layout translated symbols.
+ * Physical control roles describe physical controls, never active-layout
+ * symbols.  Optional translated text is delivered as TACTUS_EVENT_TEXT.
  */
 #ifndef TACTUS_H
 #define TACTUS_H
@@ -50,9 +58,9 @@
 #endif
 
 #define TACTUS_VERSION_MAJOR 0
-#define TACTUS_VERSION_MINOR 2
+#define TACTUS_VERSION_MINOR 3
 #define TACTUS_VERSION_PATCH 0
-#define TACTUS_VERSION_STRING "0.2.0"
+#define TACTUS_VERSION_STRING "0.3.0"
 
 #ifdef __cplusplus
 extern "C" {
@@ -75,7 +83,10 @@ typedef enum tactus_event_type {
     TACTUS_EVENT_DEVICE_ADDED = 1,
     TACTUS_EVENT_DEVICE_REMOVED = 2,
     TACTUS_EVENT_CONTROL = 3,
-    TACTUS_EVENT_AXIS = 4
+    TACTUS_EVENT_AXIS = 4,
+    TACTUS_EVENT_CONTACT = 5,
+    TACTUS_EVENT_GESTURE = 6,
+    TACTUS_EVENT_TEXT = 7
 } tactus_event_type;
 
 #define TACTUS_EVENT_FLAG_SYNTHETIC (1u << 0)
@@ -90,6 +101,10 @@ typedef struct tactus_capabilities {
 
 #define TACTUS_CAP_HOTPLUG     (1u << 0)
 #define TACTUS_CAP_STATE_QUERY (1u << 1)
+#define TACTUS_CAP_CONTACTS    (1u << 2)
+#define TACTUS_CAP_GESTURES    (1u << 3)
+#define TACTUS_CAP_TEXT        (1u << 4)
+#define TACTUS_CAP_OUTPUT      (1u << 5)
 
 typedef enum tactus_device_class {
     TACTUS_DEVICE_CLASS_NONE = 0,
@@ -288,6 +303,67 @@ typedef enum tactus_control_role {
     TACTUS_ROLE_SWITCH_TABLET_MODE
 } tactus_control_role;
 
+typedef enum tactus_contact_phase {
+    TACTUS_CONTACT_PHASE_BEGIN = 1,
+    TACTUS_CONTACT_PHASE_UPDATE = 2,
+    TACTUS_CONTACT_PHASE_END = 3,
+    TACTUS_CONTACT_PHASE_CANCEL = 4
+} tactus_contact_phase;
+
+typedef enum tactus_contact_tool {
+    TACTUS_CONTACT_TOOL_UNKNOWN = 0,
+    TACTUS_CONTACT_TOOL_FINGER = 1,
+    TACTUS_CONTACT_TOOL_PEN = 2,
+    TACTUS_CONTACT_TOOL_ERASER = 3,
+    TACTUS_CONTACT_TOOL_PALM = 4
+} tactus_contact_tool;
+
+typedef enum tactus_gesture_kind {
+    TACTUS_GESTURE_NONE = 0,
+    TACTUS_GESTURE_TAP = 1,
+    TACTUS_GESTURE_DOUBLE_TAP = 2,
+    TACTUS_GESTURE_HOLD = 3,
+    TACTUS_GESTURE_SWIPE = 4,
+    TACTUS_GESTURE_PINCH = 5,
+    TACTUS_GESTURE_ROTATE = 6
+} tactus_gesture_kind;
+
+typedef enum tactus_gesture_phase {
+    TACTUS_GESTURE_PHASE_BEGIN = 1,
+    TACTUS_GESTURE_PHASE_UPDATE = 2,
+    TACTUS_GESTURE_PHASE_END = 3,
+    TACTUS_GESTURE_PHASE_CANCEL = 4
+} tactus_gesture_phase;
+
+typedef struct tactus_contact_event {
+    uint32_t contact_id;
+    tactus_contact_phase phase;
+    tactus_contact_tool tool;
+    int32_t x;
+    int32_t y;
+    int32_t pressure;
+    int32_t tilt_x;
+    int32_t tilt_y;
+} tactus_contact_event;
+
+typedef struct tactus_gesture_event {
+    tactus_gesture_kind kind;
+    tactus_gesture_phase phase;
+    uint32_t fingers;
+    int32_t x;
+    int32_t y;
+    int32_t delta_x;
+    int32_t delta_y;
+    int32_t scale;
+    int32_t rotation;
+} tactus_gesture_event;
+
+typedef union tactus_event_data {
+    tactus_contact_event contact;
+    tactus_gesture_event gesture;
+    uint32_t codepoint;
+} tactus_event_data;
+
 typedef struct tactus_event {
     uint64_t timestamp_ns;
     uint32_t type;
@@ -297,6 +373,7 @@ typedef struct tactus_event {
     tactus_control_role role;
     int32_t value;
     uint32_t frame;
+    tactus_event_data data;
 } tactus_event;
 
 typedef struct tactus_control_info {
@@ -316,6 +393,28 @@ typedef struct tactus_control_info {
     const char *unit;
 } tactus_control_info;
 
+typedef enum tactus_output_kind {
+    TACTUS_OUTPUT_KIND_NONE = 0,
+    TACTUS_OUTPUT_KIND_RUMBLE = 1,
+    TACTUS_OUTPUT_KIND_LED = 2,
+    TACTUS_OUTPUT_KIND_FEATURE_REPORT = 3,
+    TACTUS_OUTPUT_KIND_OUTPUT_REPORT = 4
+} tactus_output_kind;
+
+typedef struct tactus_output_info {
+    uint32_t id;
+    tactus_output_kind kind;
+    uint32_t flags;
+    uint32_t usage_page;
+    uint32_t usage;
+    uint32_t native_type;
+    uint32_t native_code;
+    int32_t min_value;
+    int32_t max_value;
+    uint32_t report_size;
+    const char *name;
+} tactus_output_info;
+
 typedef struct tactus_device_info {
     uint32_t id;
     uint32_t class_flags;
@@ -323,8 +422,11 @@ typedef struct tactus_device_info {
     uint32_t product_id;
     uint32_t bus;
     uint32_t control_count;
+    uint32_t max_contacts;
+    uint32_t output_count;
     const char *name;
     const tactus_control_info *controls;
+    const tactus_output_info *outputs;
 } tactus_device_info;
 
 typedef struct tactus_device_list {
@@ -357,6 +459,25 @@ static inline int tactus_event_is_resync(const tactus_event *event) {
     return event != NULL && (event->flags & TACTUS_EVENT_FLAG_RESYNC) != 0;
 }
 
+static inline int tactus_event_is_contact(const tactus_event *event) {
+    return event != NULL && event->type == TACTUS_EVENT_CONTACT;
+}
+
+static inline int tactus_event_is_gesture(const tactus_event *event) {
+    return event != NULL && event->type == TACTUS_EVENT_GESTURE;
+}
+
+static inline int tactus_event_is_text(const tactus_event *event) {
+    return event != NULL && event->type == TACTUS_EVENT_TEXT;
+}
+
+typedef enum tactus_gamepad_layout {
+    TACTUS_GAMEPAD_LAYOUT_GENERIC = 0,
+    TACTUS_GAMEPAD_LAYOUT_XBOX = 1,
+    TACTUS_GAMEPAD_LAYOUT_PLAYSTATION = 2,
+    TACTUS_GAMEPAD_LAYOUT_NINTENDO = 3
+} tactus_gamepad_layout;
+
 TACTUS_API tactus *tactus_create(tactus_backend requested);
 TACTUS_API void tactus_destroy(tactus *input);
 TACTUS_API const tactus_capabilities *tactus_capabilities_get(const tactus *input);
@@ -372,6 +493,16 @@ TACTUS_API const tactus_control_info *tactus_find_control(
     const tactus_device_info *device, uint32_t control_id);
 TACTUS_API const tactus_control_info *tactus_find_control_by_role(
     const tactus_device_info *device, tactus_control_role role);
+TACTUS_API const char *tactus_gamepad_button_label(
+    tactus_control_role role, tactus_gamepad_layout layout);
+TACTUS_API int tactus_set_output(
+    tactus *input, uint32_t device_id, uint32_t output_id, int32_t value);
+TACTUS_API int tactus_rumble(
+    tactus *input, uint32_t device_id,
+    int32_t low, int32_t high, uint32_t duration_ms);
+TACTUS_API int tactus_send_output_report(
+    tactus *input, uint32_t device_id, uint32_t output_id,
+    const void *data, size_t size);
 
 #ifdef __cplusplus
 }

@@ -1,4 +1,4 @@
-.TH TACTUS 3 "2026-12-24" "Tactus 0.2.0" "Library Functions Manual"
+.TH TACTUS 3 "2026-12-24" "Tactus 0.3.0" "Library Functions Manual"
 .SH NAME
 tactus \- portable raw input devices, generic controls, and capture semantics
 .SH SYNOPSIS
@@ -13,10 +13,15 @@ device and control metadata, focus/capture gating, synthetic neutralization,
 and a deterministic test backend.  Interpreting input, binding actions, and
 applying deadzones or game semantics are the application's job.
 .PP
-Tactus does not expose an OS-specific event stream and does not translate
-keyboard input through an active layout.  Mouse, keyboard, gamepad, joystick,
-wheel, tablet, media, and switch controls use one generic model according to
-the selected backend's coverage.
+Tactus does not expose an OS-specific event stream.  Mouse, keyboard, gamepad,
+joystick, wheel, tablet, media, and switch controls use one generic model
+according to the selected backend's coverage.  Control roles keep physical key
+identity layout independent, while backends with
+.B TACTUS_CAP_TEXT
+also deliver active-layout Unicode text (including dead-key composition) as
+.B TACTUS_EVENT_TEXT
+events when enabled by that backend; full input-method composition remains the
+application's responsibility.
 .SS Version
 The public header defines:
 .TP
@@ -24,14 +29,14 @@ The public header defines:
 0
 .TP
 .B TACTUS_VERSION_MINOR
-2
+3
 .TP
 .B TACTUS_VERSION_PATCH
 0
 .TP
 .B TACTUS_VERSION_STRING
 The string
-.BR "0.2.0" .
+.BR "0.3.0" .
 .TP
 .B TACTUS_API
 Symbol visibility/export decoration applied to public prototypes by the
@@ -57,6 +62,10 @@ The public surface consists of:
 .BR tactus_find_device (3),
 .BR tactus_find_control (3),
 .BR tactus_find_control_by_role (3),
+.BR tactus_set_output (3),
+.BR tactus_rumble (3),
+.BR tactus_send_output_report (3),
+.BR tactus_gamepad_button_label (3),
 and the event helpers documented in
 .BR tactus_event (3).
 .SS Devices, controls, and events
@@ -191,18 +200,25 @@ It is never reported as the active backend and never selects the fake backend.
 .B TACTUS_BACKEND_X11_XI2
 Linux/X11 XInput2 2.1 raw input for dynamically enumerated slave pointer,
 slave keyboard, and floating slave devices (2).
-Requires an X display with XInput2 2.1; no elevated privileges are required.
+Requires an X display with XInput2 2.1 (touch contacts need XI2 2.2); no
+elevated privileges are required.
 Capabilities are
-.BR TACTUS_CAP_HOTPLUG
-(no state-query capability).  Raw pointer motion and buttons, physical
-keyboard keys, relative and scroll-class valuators, and absolute valuators are
-mapped to generic controls; absolute valuators are normalized.  Scroll-class
-valuators are scaled to 120 units per detent, and buttons 4\(en7 produce wheel
-deltas when a device has no scroll class (or as pointer wheel buttons).
-XI2 hierarchy and device-change events trigger rescans for hotplug and removal.
-Raw delivery is server- and driver-dependent, and touch contacts and gestures
-are not modeled.  Keyboard roles are physical and are not translated through
-XKB layout.
+.BR "TACTUS_CAP_HOTPLUG | TACTUS_CAP_CONTACTS | TACTUS_CAP_TEXT"
+(no state-query or output capability).  Raw pointer motion and buttons,
+physical keyboard keys, relative and scroll-class valuators, and absolute
+valuators are mapped to generic controls; absolute valuators are normalized.
+Scroll-class valuators are scaled to 120 units per detent, and buttons 4\(en7
+produce wheel deltas when a device has no scroll class (or as pointer wheel
+buttons).  XI2 2.2 touch events produce normalized
+.B TACTUS_EVENT_CONTACT
+events using the core contact phases (including synthetic cancellation on
+capture loss or removal).  Keyboard controls retain physical roles while
+active-layout Unicode text, including dead-key handling, is delivered through
+XIM/XLookupString as
+.B TACTUS_EVENT_TEXT
+events.  XI2 hierarchy and device-change events trigger rescans for hotplug and
+removal.  Raw delivery is server- and driver-dependent; gestures are not
+modeled.
 .TP
 .B TACTUS_BACKEND_EVDEV
 Linux evdev backend reading
@@ -210,53 +226,77 @@ Linux evdev backend reading
 directly (3).  Covers keyboards, media keys, pointer buttons and relative
 axes, gamepad/joystick buttons and axes, hats, switches, and generic controls.
 Capabilities are
-.B TACTUS_CAP_HOTPLUG | TACTUS_CAP_STATE_QUERY .
+.B "TACTUS_CAP_HOTPLUG | TACTUS_CAP_STATE_QUERY | TACTUS_CAP_CONTACTS | TACTUS_CAP_OUTPUT"
+.
 It uses inotify for hotplug and does not grab devices, so other applications
 still receive input.  Read permission is required (typically root, the
 .I input
-group, or a logind/uaccess ACL).  Multi-touch aggregate axes and touch/tool
-pseudo-buttons are not exposed in this version.  Device objects follow kernel
-device nodes rather than a guaranteed physical grouping; virtual devices may
-appear.  Physical keyboard identity is layout independent.
+group, or a logind/uaccess ACL).  Protocol-B multi-touch devices produce
+normalized
+.B TACTUS_EVENT_CONTACT
+events with tool type and pressure/tilt where exposed; writable LED outputs and
+force-feedback rumble are advertised as device outputs.  Gestures and
+active-layout text are not provided.  Device objects follow kernel device nodes
+rather than a guaranteed physical grouping; virtual devices may appear.
+Physical keyboard identity is layout independent.
 .TP
 .B TACTUS_BACKEND_WIN32
-Windows Raw Input via a message-only window (4).
+Windows Raw Input via a message-only window (4), with an optional dynamically
+loaded XInput adapter.
 Standard raw mouse and keyboard reports form two aggregate devices, and
 readable Raw Input HID top-level collections (Generic Desktop joystick,
-gamepad, keypad, multi-axis, and system control; Consumer Control; generic or
-pen Digitizer) are parsed through the Windows HID parser and exposed per
-collection path.  Capabilities are
-.B TACTUS_CAP_HOTPLUG
-(no state-query capability).  Device-change notifications trigger rescans;
-unreadable or unparseable HID collections and capabilities beyond fixed
-parser limits are skipped.  Only one window per process can receive raw input
-from a given device class, so Tactus conflicts with other Raw Input
+gamepad, keypad, multi-axis, and system control; Consumer Control; Digitizer
+generic, pen, touch screen, and touch pad) are parsed through the Windows HID
+parser and exposed per collection path.  Capabilities are
+.B "TACTUS_CAP_HOTPLUG | TACTUS_CAP_CONTACTS | TACTUS_CAP_TEXT | TACTUS_CAP_OUTPUT"
+(no state-query or gesture capability).  Device-change notifications trigger
+rescans; unreadable or unparseable HID collections and capabilities beyond
+fixed parser limits are skipped.  Only one window per process can receive raw
+input from a given device class, so Tactus conflicts with other Raw Input
 registrations in the same process.  Standard absolute mouse reports are
 ignored and raw wheel deltas are passed through (possibly sub-detent);
-stateful HID values are emitted on change only.  XInput-only controllers,
-WinRT, touch contact tracking, gestures, and vendor protocols are not covered,
-and physical keys are not layout translated.
+stateful HID values are emitted on change only.  Digitizer finger/stylus
+collections produce normalized
+.B TACTUS_EVENT_CONTACT
+events, physical keyboard roles are complemented by active-layout
+.B TACTUS_EVENT_TEXT
+events with dead-key state through the active Windows keyboard layout, and
+writable HID LED/output/feature reports are exposed as device outputs.
+Controllers available through XInput or WinRT Windows.Gaming.Input are
+exposed as gamepad devices with buttons, sticks, triggers, and
+duration-limited rumble; native gestures and vendor protocols are not
+covered.
 .TP
 .B TACTUS_BACKEND_MACOS_HID
 macOS IOHIDManager backend (5) matching Generic Desktop pointer, mouse,
 keyboard, keypad, joystick, gamepad, multi-axis, and system-control devices,
-Consumer Control devices, and generic or pen Digitizer devices.  Per-device HID
-elements become generic buttons, hats, and relative or normalized absolute
-axes, with initial non-relative values and match/removal hotplug callbacks.
-Capabilities are
-.B TACTUS_CAP_HOTPLUG
-(no state-query capability).  Requires Input Monitoring permission in System
-Settings; without permission initialization fails and the handle reports
+Consumer Control devices, and digitizer generic, pen, touch-screen, and
+touch-pad collections.  Per-device HID elements become generic buttons, hats,
+and relative or normalized absolute axes, with initial non-relative values and
+match/removal hotplug callbacks.  Capabilities are
+.B "TACTUS_CAP_HOTPLUG | TACTUS_CAP_CONTACTS | TACTUS_CAP_TEXT | TACTUS_CAP_OUTPUT"
+(no state-query, gesture, or rumble capability).  Requires Input Monitoring
+permission in System Settings; without permission initialization fails and
+the handle reports
 .B TACTUS_BACKEND_NONE
 with an explanatory
 .IR unavailable_reason .
-Trackpad touch contacts, gestures, and devices exposed only through
-higher-level AppKit or GameController frameworks are not included, and keys
-use physical HID usages without layout translation.
+Digitizer finger/stylus collections produce normalized
+.B TACTUS_EVENT_CONTACT
+events.  Keyboard controls keep physical HID usages while active-layout Unicode
+text, including dead-key state, is delivered through Carbon TIS/UCKeyTranslate
+as
+.B TACTUS_EVENT_TEXT
+events.  Writable HID LED elements and output/feature report elements are
+exposed as device outputs.  A dynamic Objective-C runtime GameController
+adapter exposes GCController gamepads as ordinary gamepad devices with buttons,
+sticks, and triggers (no haptics/rumble); AppKit-only devices and native
+gestures are not covered.
 .TP
 .B TACTUS_BACKEND_FAKE
 Deterministic in-process backend for tests (6).  Capabilities are
-.B TACTUS_CAP_HOTPLUG | TACTUS_CAP_STATE_QUERY .
+.B "TACTUS_CAP_HOTPLUG | TACTUS_CAP_STATE_QUERY | TACTUS_CAP_CONTACTS | TACTUS_CAP_GESTURES | TACTUS_CAP_TEXT | TACTUS_CAP_OUTPUT"
+.
 It is never selected by
 .B TACTUS_BACKEND_AUTO
 and must be requested explicitly.
@@ -267,14 +307,17 @@ protocol (7).  Covers relative unaccelerated pointer motion and buttons, wheel
 v120 and continuous/finger scroll axes (continuous relative units, without
 invented detents), physical keyboard controls, lid and tablet-mode switches,
 tablet-tool axes/proximity/tip/buttons/tool types, tablet-pad
-buttons/rings/strips, and device add/remove.  Capabilities are
-.B TACTUS_CAP_HOTPLUG
-(no state-query capability).  Wayland has no global raw device protocol, so
-this backend reads the Linux input stack and requires permission to open
+buttons/rings/strips, touch contacts, touchpad swipe/pinch/hold gestures with
+core gesture phases, and device add/remove.  Capabilities are
+.B "TACTUS_CAP_HOTPLUG | TACTUS_CAP_CONTACTS | TACTUS_CAP_GESTURES | TACTUS_CAP_OUTPUT"
+(no state-query capability).  Writable LED and force-feedback nodes associated
+with the libinput device are exposed as device outputs and driven through the
+corresponding evdev node.  Wayland has no global raw device protocol, so this
+backend reads the Linux input stack and requires permission to open
 .IR /dev/input/event*
 devices, plus a libinput build with the required support (libinput 1.19 or
-newer).  Gamepads, joysticks, touch contacts, touchpad gestures, and generic
-gesture events are not mapped.  Physical key roles are layout independent.
+newer).  Gamepads, joysticks, and active-layout text are not mapped.  Physical
+key roles are layout independent.
 .PP
 An explicitly requested backend that is invalid or not compiled into the
 library makes
@@ -289,13 +332,18 @@ and a non-NULL
 .IR unavailable_reason .
 .SS Raw transport and physical keyboard identity
 Events are raw transport: Tactus does not apply deadzones, axis acceleration,
-key bindings, action names, text composition, or game semantics.  Semantic
-roles describe physical controls and never active-layout translated symbols.
-Keyboard role names follow physical key identity (for example the key at the
-US-QWERTY A position is
+key bindings, action names, or game semantics.  Semantic roles describe
+physical controls and never active-layout translated symbols.  Keyboard role
+names follow physical key identity (for example the key at the US-QWERTY A
+position is
 .B TACTUS_ROLE_KEY_A
-regardless of the active layout); text and IME interpretation belong to the
-application.  Keys or buttons without a trustworthy standard role use
+regardless of the active layout).  Backends that advertise
+.B TACTUS_CAP_TEXT
+separately emit active-layout Unicode scalars as
+.B TACTUS_EVENT_TEXT
+events, with dead keys handled by that backend's native translator; full IME
+composition belongs to the application.  Keys or buttons without a
+trustworthy standard role use
 .BR TACTUS_ROLE_NONE
 and must be matched by
 .IR control_id ,

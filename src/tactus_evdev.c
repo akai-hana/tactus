@@ -7,9 +7,11 @@
  * descriptors, inotify, and a wake pipe. Every advertised control class is
  * exposed through generic device/control descriptors: keyboard/media keys,
  * pointer buttons and relative axes, gamepad/joystick buttons and absolute
- * axes, hats, switches, and generic vendor controls. Multi-touch aggregate
- * axes are intentionally skipped until a contact model exists. Keyboard
- * identity is physical/HID based with no active-layout translation.
+ * axes, hats, switches, generic vendor controls, protocol-B multi-touch
+ * contacts, keyboard LED outputs, and force-feedback rumble. Multi-touch
+ * aggregate axes are consumed into normalized contact events instead of
+ * being exposed as ordinary controls. Keyboard identity is physical/HID
+ * based with no active-layout translation (TACTUS_CAP_TEXT is not offered).
  */
 #if !defined(_WIN32)
 #define _GNU_SOURCE
@@ -52,6 +54,21 @@
 #define EVDEV_REL_BITS ((REL_MAX / 8u) + 2u)
 #define EVDEV_ABS_BITS ((ABS_MAX / 8u) + 2u)
 #define EVDEV_SW_BITS ((SW_MAX / 8u) + 2u)
+#define EVDEV_LED_BITS ((LED_MAX / 8u) + 2u)
+#define EVDEV_FF_BITS ((FF_MAX / 8u) + 2u)
+
+#ifndef MT_TOOL_FINGER
+#define MT_TOOL_FINGER 0
+#endif
+#ifndef MT_TOOL_PEN
+#define MT_TOOL_PEN 1
+#endif
+#ifndef MT_TOOL_PALM
+#define MT_TOOL_PALM 2
+#endif
+#ifndef FF_RUMBLE
+#define FF_RUMBLE 0x50
+#endif
 
 typedef struct evdev_control_map {
     uint32_t id;
@@ -71,8 +88,32 @@ typedef struct evdev_control_map {
     int64_t relative_total;
 } evdev_control_map;
 
+typedef struct evdev_output_map {
+    uint32_t id;
+    tactus_output_kind kind;
+    uint32_t native_type;
+    uint32_t native_code;
+    int32_t min_value;
+    int32_t max_value;
+    uint32_t report_size;
+} evdev_output_map;
+
+typedef struct evdev_mt_slot {
+    int active;
+    int ending;
+    int pending_phase;
+    int32_t tracking_id;
+    int32_t x_raw;
+    int32_t y_raw;
+    int32_t pressure_raw;
+    int32_t tilt_x_raw;
+    int32_t tilt_y_raw;
+    int32_t tool_code;
+} evdev_mt_slot;
+
 typedef struct evdev_device {
     int fd;
+    int writable;
     char path[EVDEV_PATH_CAPACITY];
     dev_t node_dev;
     ino_t node_ino;
@@ -94,6 +135,30 @@ typedef struct evdev_device {
     int32_t hat_raw_y[EVDEV_MAX_HATS];
     int hat_dirty[EVDEV_MAX_HATS];
     int hat_frame_index[EVDEV_MAX_HATS];
+
+    /* Protocol-B multi-touch contact state. */
+    int has_mt;
+    uint32_t max_contacts;
+    uint32_t mt_current_slot;
+    int mt_has_tracking;
+    int mt_has_x;
+    int mt_has_y;
+    int mt_has_pressure;
+    int mt_has_tilt_x;
+    int mt_has_tilt_y;
+    struct input_absinfo mt_x_info;
+    struct input_absinfo mt_y_info;
+    struct input_absinfo mt_pressure_info;
+    struct input_absinfo mt_tilt_x_info;
+    struct input_absinfo mt_tilt_y_info;
+    evdev_mt_slot mt_slots[TACTUS_MAX_CONTACTS];
+
+    /* Output descriptors and native code mapping. */
+    evdev_output_map *outputs;
+    size_t output_count;
+    size_t output_capacity;
+    int ff_uploaded;
+    int16_t ff_effect_id;
 
     /* Pending entries for the current SYN_REPORT frame. */
     tactus_frame_entry *pending;
@@ -291,6 +356,7 @@ static void evdev_free_device(evdev_device *dev) {
     if (!dev) return;
     if (dev->fd >= 0) close(dev->fd);
     free(dev->controls);
+    free(dev->outputs);
     free(dev->pending);
     memset(dev, 0, sizeof(*dev));
     dev->fd = -1;
@@ -564,6 +630,188 @@ static void evdev_handle_hat_event(
     evdev_queue_hat(dev, hat);
 }
 
+static int32_t evdev_mt_normalize(
+    int32_t raw, const struct input_absinfo *info, int bipolar) {
+    if (!info || info->maximum <= info->minimum) return 0;
+    int32_t value = 0;
+    const int32_t lo = bipolar ? -TACTUS_AXIS_FULL_SCALE : 0;
+    if (!tactus_normalize_axis(
+            raw, info->minimum, info->maximum,
+            lo, TACTUS_AXIS_FULL_SCALE, &value)) {
+        return 0;
+    }
+    return value;
+}
+
+static tactus_contact_tool evdev_mt_tool(int32_t tool_code) {
+    switch (tool_code) {
+        case MT_TOOL_FINGER: return TACTUS_CONTACT_TOOL_FINGER;
+        case MT_TOOL_PEN: return TACTUS_CONTACT_TOOL_PEN;
+        case MT_TOOL_PALM: return TACTUS_CONTACT_TOOL_PALM;
+        default: return TACTUS_CONTACT_TOOL_FINGER;
+    }
+}
+
+static tactus_contact_event evdev_mt_make_contact(
+    const evdev_device *dev, const evdev_mt_slot *slot,
+    tactus_contact_phase phase) {
+    tactus_contact_event contact;
+    memset(&contact, 0, sizeof(contact));
+    contact.contact_id = slot->tracking_id >= 0
+        ? (uint32_t)slot->tracking_id
+        : (uint32_t)(slot - dev->mt_slots) + 1u;
+    contact.phase = phase;
+    contact.tool = evdev_mt_tool(slot->tool_code);
+    if (dev->mt_has_x) {
+        contact.x = evdev_mt_normalize(slot->x_raw, &dev->mt_x_info, 0);
+    }
+    if (dev->mt_has_y) {
+        contact.y = evdev_mt_normalize(slot->y_raw, &dev->mt_y_info, 0);
+    }
+    contact.pressure = dev->mt_has_pressure
+        ? evdev_mt_normalize(slot->pressure_raw, &dev->mt_pressure_info, 0)
+        : TACTUS_AXIS_FULL_SCALE;
+    if (dev->mt_has_tilt_x) {
+        contact.tilt_x = evdev_mt_normalize(
+            slot->tilt_x_raw, &dev->mt_tilt_x_info, 1);
+    }
+    if (dev->mt_has_tilt_y) {
+        contact.tilt_y = evdev_mt_normalize(
+            slot->tilt_y_raw, &dev->mt_tilt_y_info, 1);
+    }
+    return contact;
+}
+
+static void evdev_mt_flush_contacts(tactus *core, evdev_device *dev) {
+    if (!dev->has_mt || !dev->token) return;
+    for (uint32_t i = 0; i < dev->max_contacts; ++i) {
+        evdev_mt_slot *slot = &dev->mt_slots[i];
+        if (slot->pending_phase == 0) continue;
+        const tactus_contact_event contact =
+            evdev_mt_make_contact(dev, slot, (tactus_contact_phase)slot->pending_phase);
+        tactus_core_submit_contact(core, dev->token, 0, 0, &contact);
+        slot->pending_phase = 0;
+        if (contact.phase == TACTUS_CONTACT_PHASE_END ||
+            contact.phase == TACTUS_CONTACT_PHASE_CANCEL) {
+            slot->active = 0;
+            slot->ending = 0;
+            slot->tracking_id = -1;
+        }
+    }
+}
+
+static void evdev_mt_update_slot(
+    evdev_device *dev, evdev_mt_slot *slot, tactus_contact_phase phase) {
+    (void)dev;
+    if (slot->pending_phase == 0) {
+        slot->pending_phase = phase;
+    } else if (slot->pending_phase != TACTUS_CONTACT_PHASE_BEGIN &&
+               slot->pending_phase != TACTUS_CONTACT_PHASE_END) {
+        slot->pending_phase = phase;
+    }
+}
+
+static void evdev_mt_reset_slot(evdev_mt_slot *slot) {
+    slot->x_raw = 0;
+    slot->y_raw = 0;
+    slot->pressure_raw = 0;
+    slot->tilt_x_raw = 0;
+    slot->tilt_y_raw = 0;
+    slot->tool_code = MT_TOOL_FINGER;
+}
+
+static void evdev_mt_event(
+    evdev_device *dev, unsigned code, int32_t value) {
+    if (!dev->has_mt) return;
+    if (code == ABS_MT_SLOT) {
+        if (value >= 0 && (uint32_t)value < dev->max_contacts) {
+            dev->mt_current_slot = (uint32_t)value;
+        }
+        return;
+    }
+    const uint32_t index = dev->mt_current_slot;
+    if (index >= dev->max_contacts) return;
+    evdev_mt_slot *slot = &dev->mt_slots[index];
+    switch (code) {
+        case ABS_MT_TRACKING_ID:
+            if (value >= 0) {
+                if (slot->active && slot->tracking_id == value) {
+                    evdev_mt_update_slot(
+                        dev, slot, TACTUS_CONTACT_PHASE_UPDATE);
+                } else if (slot->active) {
+                    /* Replace an orphaned tracking id cleanly. */
+                    slot->pending_phase = TACTUS_CONTACT_PHASE_END;
+                    slot->ending = 1;
+                } else {
+                    evdev_mt_reset_slot(slot);
+                    slot->active = 1;
+                    slot->ending = 0;
+                    slot->tracking_id = value;
+                    slot->pending_phase = TACTUS_CONTACT_PHASE_BEGIN;
+                }
+            } else if (slot->active) {
+                slot->pending_phase = TACTUS_CONTACT_PHASE_END;
+                slot->ending = 1;
+            }
+            break;
+        case ABS_MT_POSITION_X:
+            slot->x_raw = value;
+            if (slot->active) evdev_mt_update_slot(
+                dev, slot, TACTUS_CONTACT_PHASE_UPDATE);
+            break;
+        case ABS_MT_POSITION_Y:
+            slot->y_raw = value;
+            if (slot->active) evdev_mt_update_slot(
+                dev, slot, TACTUS_CONTACT_PHASE_UPDATE);
+            break;
+        case ABS_MT_PRESSURE:
+            slot->pressure_raw = value;
+            if (slot->active) evdev_mt_update_slot(
+                dev, slot, TACTUS_CONTACT_PHASE_UPDATE);
+            break;
+        case ABS_MT_TOOL_TYPE:
+            slot->tool_code = value;
+            if (slot->active) evdev_mt_update_slot(
+                dev, slot, TACTUS_CONTACT_PHASE_UPDATE);
+            break;
+        case ABS_TILT_X:
+            slot->tilt_x_raw = value;
+            if (slot->active) evdev_mt_update_slot(
+                dev, slot, TACTUS_CONTACT_PHASE_UPDATE);
+            break;
+        case ABS_TILT_Y:
+            slot->tilt_y_raw = value;
+            if (slot->active) evdev_mt_update_slot(
+                dev, slot, TACTUS_CONTACT_PHASE_UPDATE);
+            break;
+        default:
+            break;
+    }
+}
+
+static int evdev_add_output(
+    evdev_device *dev, const tactus_output_desc *desc,
+    uint32_t native_type, uint32_t native_code) {
+    if (dev->output_count == dev->output_capacity) {
+        size_t next = dev->output_capacity ? dev->output_capacity * 2u : 8u;
+        evdev_output_map *grown = (evdev_output_map *)realloc(
+            dev->outputs, next * sizeof(*grown));
+        if (!grown) return -1;
+        dev->outputs = grown;
+        dev->output_capacity = next;
+    }
+    evdev_output_map *map = &dev->outputs[dev->output_count];
+    map->id = (uint32_t)dev->output_count + 1u;
+    map->kind = desc->kind;
+    map->native_type = native_type;
+    map->native_code = native_code;
+    map->min_value = desc->min_value;
+    map->max_value = desc->max_value;
+    map->report_size = desc->report_size;
+    dev->output_count++;
+    return 0;
+}
+
 static void evdev_handle_event(
     tactus *core, evdev_device *dev, const struct input_event *event) {
     if (dev->discard_until_syn) {
@@ -579,8 +827,23 @@ static void evdev_handle_event(
             if (event->code == SYN_DROPPED) {
                 dev->discard_until_syn = 1;
                 evdev_clear_frame(dev);
+                if (dev->has_mt && dev->token) {
+                    for (uint32_t i = 0; i < dev->max_contacts; ++i) {
+                        evdev_mt_slot *slot = &dev->mt_slots[i];
+                        if (!slot->active) continue;
+                        tactus_contact_event contact = evdev_mt_make_contact(
+                            dev, slot, TACTUS_CONTACT_PHASE_CANCEL);
+                        tactus_core_submit_contact(
+                            core, dev->token, 0, 0, &contact);
+                        slot->active = 0;
+                        slot->ending = 0;
+                        slot->pending_phase = 0;
+                        slot->tracking_id = -1;
+                    }
+                }
                 evdev_submit_sync(core, dev, TACTUS_EVENT_FLAG_RESYNC);
             } else if (event->code == SYN_REPORT) {
+                evdev_mt_flush_contacts(core, dev);
                 evdev_submit_frame(core, dev);
             }
             break;
@@ -635,6 +898,12 @@ static void evdev_handle_event(
 
         case EV_ABS: {
             const uint32_t code = (uint32_t)event->code;
+            if (dev->has_mt &&
+                (evdev_is_mt_abs(code) || code == ABS_TILT_X ||
+                 code == ABS_TILT_Y)) {
+                evdev_mt_event(dev, code, event->value);
+                break;
+            }
             unsigned hat = 0;
             int is_y = 0;
             if (evdev_hat_code(code, &hat, &is_y)) {
@@ -788,6 +1057,77 @@ static int evdev_register_device(tactus *core, evdev_device *dev) {
     int has_media = 0;
     int has_abs = 0;
     int has_switches = 0;
+
+    {
+        const int has_mt_x =
+            evdev_bit_set(abs_bits, sizeof(abs_bits), ABS_MT_POSITION_X);
+        const int has_mt_y =
+            evdev_bit_set(abs_bits, sizeof(abs_bits), ABS_MT_POSITION_Y);
+        const int has_mt_slot =
+            evdev_bit_set(abs_bits, sizeof(abs_bits), ABS_MT_SLOT);
+        dev->mt_has_tracking = evdev_bit_set(
+            abs_bits, sizeof(abs_bits), ABS_MT_TRACKING_ID);
+        if (has_mt_x || has_mt_y || has_mt_slot ||
+            dev->mt_has_tracking) {
+            dev->has_mt = 1;
+            dev->mt_has_x = has_mt_x;
+            dev->mt_has_y = has_mt_y;
+            if (has_mt_x) {
+                memset(&dev->mt_x_info, 0, sizeof(dev->mt_x_info));
+                (void)ioctl(dev->fd, EVIOCGABS(ABS_MT_POSITION_X),
+                            &dev->mt_x_info);
+            }
+            if (has_mt_y) {
+                memset(&dev->mt_y_info, 0, sizeof(dev->mt_y_info));
+                (void)ioctl(dev->fd, EVIOCGABS(ABS_MT_POSITION_Y),
+                            &dev->mt_y_info);
+            }
+            dev->mt_has_pressure = evdev_bit_set(
+                abs_bits, sizeof(abs_bits), ABS_MT_PRESSURE);
+            if (dev->mt_has_pressure) {
+                memset(&dev->mt_pressure_info, 0,
+                       sizeof(dev->mt_pressure_info));
+                (void)ioctl(dev->fd, EVIOCGABS(ABS_MT_PRESSURE),
+                            &dev->mt_pressure_info);
+            }
+            dev->mt_has_tilt_x =
+                evdev_bit_set(abs_bits, sizeof(abs_bits), ABS_TILT_X);
+            dev->mt_has_tilt_y =
+                evdev_bit_set(abs_bits, sizeof(abs_bits), ABS_TILT_Y);
+            if (dev->mt_has_tilt_x) {
+                memset(&dev->mt_tilt_x_info, 0,
+                       sizeof(dev->mt_tilt_x_info));
+                (void)ioctl(dev->fd, EVIOCGABS(ABS_TILT_X),
+                            &dev->mt_tilt_x_info);
+            }
+            if (dev->mt_has_tilt_y) {
+                memset(&dev->mt_tilt_y_info, 0,
+                       sizeof(dev->mt_tilt_y_info));
+                (void)ioctl(dev->fd, EVIOCGABS(ABS_TILT_Y),
+                            &dev->mt_tilt_y_info);
+            }
+            uint32_t contacts = 0;
+            if (has_mt_slot) {
+                struct input_absinfo slot_info;
+                memset(&slot_info, 0, sizeof(slot_info));
+                if (ioctl(dev->fd, EVIOCGABS(ABS_MT_SLOT), &slot_info) >= 0
+                    && slot_info.maximum >= slot_info.minimum) {
+                    contacts = (uint32_t)(slot_info.maximum -
+                        slot_info.minimum) + 1u;
+                }
+            }
+            if (contacts == 0) contacts = 10u;
+            if (contacts > TACTUS_MAX_CONTACTS) {
+                contacts = TACTUS_MAX_CONTACTS;
+            }
+            dev->max_contacts = contacts;
+            for (uint32_t i = 0; i < TACTUS_MAX_CONTACTS; ++i) {
+                dev->mt_slots[i].tracking_id = -1;
+                evdev_mt_reset_slot(&dev->mt_slots[i]);
+            }
+            has_tablet = 1;
+        }
+    }
 
     for (unsigned code = 0; code <= KEY_MAX; ++code) {
         if (!evdev_bit_set(key_bits, sizeof(key_bits), code)) continue;
@@ -1044,6 +1384,9 @@ static int evdev_register_device(tactus *core, evdev_device *dev) {
     for (unsigned code = 0; code <= ABS_MAX; ++code) {
         if (!evdev_bit_set(abs_bits, sizeof(abs_bits), code)) continue;
         if (evdev_is_mt_abs(code)) continue;
+        if (dev->has_mt && (code == ABS_TILT_X || code == ABS_TILT_Y)) {
+            continue;
+        }
         if (code >= ABS_HAT0X && code <= ABS_HAT3Y) continue;
 
         struct input_absinfo info;
@@ -1181,6 +1524,94 @@ static int evdev_register_device(tactus *core, evdev_device *dev) {
     memset(&ids, 0, sizeof(ids));
     (void)ioctl(dev->fd, EVIOCGID, &ids);
 
+    tactus_output_desc out_descs[24];
+    char out_names[24][40];
+    size_t out_count = 0;
+    memset(out_descs, 0, sizeof(out_descs));
+    dev->output_count = 0;
+    dev->ff_uploaded = 0;
+    dev->ff_effect_id = -1;
+
+    uint8_t led_bits[EVDEV_LED_BITS];
+    memset(led_bits, 0, sizeof(led_bits));
+    if (ioctl(dev->fd, EVIOCGBIT(EV_LED, sizeof(led_bits)), led_bits) >= 0) {
+        for (unsigned code = 0; code <= LED_MAX && out_count < 24; ++code) {
+            if (!evdev_bit_set(led_bits, sizeof(led_bits), code)) continue;
+            const char *led_name = "LED";
+            switch (code) {
+                case LED_NUML: led_name = "Num Lock LED"; break;
+                case LED_CAPSL: led_name = "Caps Lock LED"; break;
+                case LED_SCROLLL: led_name = "Scroll Lock LED"; break;
+#ifdef LED_COMPOSE
+                case LED_COMPOSE: led_name = "Compose LED"; break;
+#endif
+#ifdef LED_KANA
+                case LED_KANA: led_name = "Kana LED"; break;
+#endif
+#ifdef LED_SLEEP
+                case LED_SLEEP: led_name = "Sleep LED"; break;
+#endif
+#ifdef LED_SUSPEND
+                case LED_SUSPEND: led_name = "Suspend LED"; break;
+#endif
+#ifdef LED_MUTE
+                case LED_MUTE: led_name = "Mute LED"; break;
+#endif
+#ifdef LED_MISC
+                case LED_MISC: led_name = "Misc LED"; break;
+#endif
+#ifdef LED_MAIL
+                case LED_MAIL: led_name = "Mail LED"; break;
+#endif
+#ifdef LED_CHARGING
+                case LED_CHARGING: led_name = "Charging LED"; break;
+#endif
+                default: break;
+            }
+            snprintf(out_names[out_count], sizeof(out_names[out_count]),
+                     "%s", led_name);
+            out_descs[out_count] = (tactus_output_desc){
+                .kind = TACTUS_OUTPUT_KIND_LED,
+                .usage_page = 0x08,
+                .usage = code + 1u,
+                .native_type = EV_LED,
+                .native_code = code,
+                .min_value = 0,
+                .max_value = 1,
+                .name = out_names[out_count],
+            };
+            if (evdev_add_output(dev, &out_descs[out_count],
+                                 EV_LED, code) != 0) {
+                goto fail;
+            }
+            out_count++;
+        }
+    }
+
+    uint8_t ff_bits[EVDEV_FF_BITS];
+    memset(ff_bits, 0, sizeof(ff_bits));
+    if (out_count < 24 &&
+        ioctl(dev->fd, EVIOCGBIT(EV_FF, sizeof(ff_bits)), ff_bits) >= 0 &&
+        evdev_bit_set(ff_bits, sizeof(ff_bits), FF_RUMBLE)) {
+        snprintf(out_names[out_count], sizeof(out_names[out_count]),
+                 "Rumble");
+        out_descs[out_count] = (tactus_output_desc){
+            .kind = TACTUS_OUTPUT_KIND_RUMBLE,
+            .usage_page = 0x09,
+            .usage = 0,
+            .native_type = EV_FF,
+            .native_code = FF_RUMBLE,
+            .min_value = 0,
+            .max_value = 65535,
+            .name = out_names[out_count],
+        };
+        if (evdev_add_output(dev, &out_descs[out_count],
+                             EV_FF, FF_RUMBLE) != 0) {
+            goto fail;
+        }
+        out_count++;
+    }
+
     const tactus_device_desc desc = {
         .class_flags = class_flags,
         .vendor_id = (uint32_t)ids.vendor,
@@ -1189,6 +1620,9 @@ static int evdev_register_device(tactus *core, evdev_device *dev) {
         .name = name,
         .controls = descs,
         .control_count = (uint32_t)count,
+        .max_contacts = dev->has_mt ? dev->max_contacts : 0,
+        .outputs = out_count ? out_descs : NULL,
+        .output_count = (uint32_t)out_count,
     };
     dev->token = tactus_core_register_device(core, &desc);
     evdev_free_descs(descs, count);
@@ -1197,6 +1631,10 @@ static int evdev_register_device(tactus *core, evdev_device *dev) {
         dev->controls = NULL;
         dev->control_count = 0;
         dev->control_capacity = 0;
+        free(dev->outputs);
+        dev->outputs = NULL;
+        dev->output_count = 0;
+        dev->output_capacity = 0;
         return -1;
     }
     evdev_clear_frame(dev);
@@ -1208,11 +1646,20 @@ fail:
     dev->controls = NULL;
     dev->control_count = 0;
     dev->control_capacity = 0;
+    free(dev->outputs);
+    dev->outputs = NULL;
+    dev->output_count = 0;
+    dev->output_capacity = 0;
     return -1;
 }
 
 static int evdev_open_device(tactus *core, const char *path, evdev_device *out) {
-    int fd = open(path, O_RDONLY | O_NONBLOCK | O_CLOEXEC);
+    int writable = 1;
+    int fd = open(path, O_RDWR | O_NONBLOCK | O_CLOEXEC);
+    if (fd < 0) {
+        writable = 0;
+        fd = open(path, O_RDONLY | O_NONBLOCK | O_CLOEXEC);
+    }
     if (fd < 0) return -1;
 
     struct stat node;
@@ -1223,6 +1670,7 @@ static int evdev_open_device(tactus *core, const char *path, evdev_device *out) 
 
     memset(out, 0, sizeof(*out));
     out->fd = fd;
+    out->writable = writable;
     out->node_dev = node.st_dev;
     out->node_ino = node.st_ino;
     out->node_rdev = node.st_rdev;
@@ -1624,13 +2072,105 @@ static void evdev_wait(tactus *core) {
     }
 }
 
+static evdev_device *evdev_find_by_device_id(
+    evdev_state *st, uint32_t device_id) {
+    if (!st || device_id == 0) return NULL;
+    for (size_t i = 0; i < st->device_count; ++i) {
+        evdev_device *dev = &st->devices[i];
+        if (dev->token && tactus_core_device_id(dev->token) == device_id) return dev;
+    }
+    return NULL;
+}
+
+static int evdev_write_event(evdev_device *dev, uint16_t type,
+                             uint16_t code, int32_t value) {
+    if (!dev || dev->fd < 0 || !dev->writable) return -1;
+    struct input_event ev;
+    memset(&ev, 0, sizeof(ev));
+    ev.type = type;
+    ev.code = code;
+    ev.value = value;
+    const struct input_event sync = {
+        .type = EV_SYN, .code = SYN_REPORT, .value = 0,
+    };
+    ssize_t written;
+    do {
+        written = write(dev->fd, &ev, sizeof(ev));
+    } while (written < 0 && errno == EINTR);
+    if (written != (ssize_t)sizeof(ev)) return -1;
+    do {
+        written = write(dev->fd, &sync, sizeof(sync));
+    } while (written < 0 && errno == EINTR);
+    return written == (ssize_t)sizeof(sync) ? 0 : -1;
+}
+
+static int evdev_output_scalar(
+    tactus *core, uint32_t device_id, uint32_t output_id, int32_t value) {
+    evdev_state *st = core ? (evdev_state *)core->backend : NULL;
+    evdev_device *dev = evdev_find_by_device_id(st, device_id);
+    if (!dev || output_id == 0 || output_id > dev->output_count) return -1;
+    const evdev_output_map *output = &dev->outputs[output_id - 1u];
+    if (output->kind != TACTUS_OUTPUT_KIND_LED ||
+        output->native_type != EV_LED) {
+        return -1;
+    }
+    return evdev_write_event(
+        dev, EV_LED, (uint16_t)output->native_code, value != 0 ? 1 : 0);
+}
+
+static int evdev_rumble(
+    tactus *core, uint32_t device_id,
+    int32_t low, int32_t high, uint32_t duration_ms) {
+    evdev_state *st = core ? (evdev_state *)core->backend : NULL;
+    evdev_device *dev = evdev_find_by_device_id(st, device_id);
+    if (!dev || dev->fd < 0 || !dev->writable) return -1;
+    int have_rumble = 0;
+    for (size_t i = 0; i < dev->output_count; ++i) {
+        if (dev->outputs[i].kind == TACTUS_OUTPUT_KIND_RUMBLE &&
+            dev->outputs[i].native_type == EV_FF) {
+            have_rumble = 1;
+            break;
+        }
+    }
+    if (!have_rumble) return -1;
+    if (duration_ms == 0 || (low <= 0 && high <= 0)) {
+        if (!dev->ff_uploaded || dev->ff_effect_id < 0) return 0;
+        if (evdev_write_event(dev, EV_FF,
+                              (uint16_t)dev->ff_effect_id, 0) != 0) {
+            return -1;
+        }
+        (void)ioctl(dev->fd, EVIOCRMFF, (int)dev->ff_effect_id);
+        dev->ff_uploaded = 0;
+        dev->ff_effect_id = -1;
+        return 0;
+    }
+    struct ff_effect effect;
+    memset(&effect, 0, sizeof(effect));
+    effect.type = FF_RUMBLE;
+    effect.id = dev->ff_uploaded ? dev->ff_effect_id : (int16_t)-1;
+    effect.replay.length = (uint16_t)(duration_ms > 65535u
+        ? 65535u : duration_ms);
+    effect.replay.delay = 0;
+    effect.u.rumble.strong_magnitude =
+        (uint16_t)(low < 0 ? 0 : (low > 65535 ? 65535 : low));
+    effect.u.rumble.weak_magnitude =
+        (uint16_t)(high < 0 ? 0 : (high > 65535 ? 65535 : high));
+    if (ioctl(dev->fd, EVIOCSFF, &effect) < 0) return -1;
+    dev->ff_effect_id = effect.id;
+    dev->ff_uploaded = 1;
+    return evdev_write_event(dev, EV_FF, (uint16_t)effect.id, 1);
+}
+
 const tactus_backend_ops tactus_evdev_ops = {
     .name = "linux-evdev",
-    .flags = TACTUS_CAP_HOTPLUG | TACTUS_CAP_STATE_QUERY,
+    .flags = TACTUS_CAP_HOTPLUG | TACTUS_CAP_STATE_QUERY |
+        TACTUS_CAP_CONTACTS | TACTUS_CAP_OUTPUT,
     .start = evdev_start,
     .stop = evdev_stop,
     .wake = evdev_wake,
     .flush = evdev_flush,
     .sync_state = evdev_sync_state,
     .wait = evdev_wait,
+    .output_scalar = evdev_output_scalar,
+    .rumble = evdev_rumble,
 };

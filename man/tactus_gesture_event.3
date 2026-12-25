@@ -1,0 +1,41 @@
+.TH TACTUS_GESTURE_EVENT 3 "2026-12-25" "Tactus 0.3.0" "Library Functions Manual"
+.SH NAME
+tactus_gesture_event, tactus_gesture_kind, tactus_gesture_phase,
+TACTUS_GESTURE_NONE, TACTUS_GESTURE_TAP, TACTUS_GESTURE_DOUBLE_TAP,
+TACTUS_GESTURE_HOLD, TACTUS_GESTURE_SWIPE, TACTUS_GESTURE_PINCH,
+TACTUS_GESTURE_ROTATE, TACTUS_GESTURE_PHASE_BEGIN,
+TACTUS_GESTURE_PHASE_UPDATE, TACTUS_GESTURE_PHASE_END,
+TACTUS_GESTURE_PHASE_CANCEL, fingers, delta_x, delta_y, rotation
+\- recognized gesture phase events
+.SH SYNOPSIS
+.nf
+.B #include <tactus.h>
+
+typedef struct tactus_gesture_event {
+    tactus_gesture_kind kind;
+    tactus_gesture_phase phase;
+    uint32_t fingers;
+    int32_t x;
+    int32_t y;
+    int32_t delta_x;
+    int32_t delta_y;
+    int32_t scale;
+    int32_t rotation;
+} tactus_gesture_event;
+.fi
+.SH DESCRIPTION
+Gesture events are carried in
+.IR tactus_event.data.gesture
+with
+.I tactus_event.value
+equal to the gesture kind.  Kinds cover tap, double tap, hold, swipe, pinch,
+and rotate; phases are BEGIN, UPDATE, END, and CANCEL.  Positions and deltas
+use
+.B TACTUS_AXIS_FULL_SCALE
+as 1.0; pinch scale represents 1.0 as FULL_SCALE and rotation is in
+millidegrees.  Backends advertise
+.B TACTUS_CAP_GESTURES
+only when native platform gestures are translated.
+.SH SEE ALSO
+.BR tactus_event (3),
+.BR tactus_create (3)

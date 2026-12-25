@@ -22,6 +22,7 @@
 #define TACTUS_RING_ORDINARY_LIMIT (TACTUS_RING_CAPACITY - TACTUS_RING_RESERVE)
 #define TACTUS_RING_MASK (TACTUS_RING_CAPACITY - 1u)
 #define TACTUS_REASON_CAPACITY 256u
+#define TACTUS_MAX_CONTACTS 64u
 
 #if defined(_MSC_VER)
 #define TACTUS_ALIGNAS(n) __declspec(align(n))
@@ -52,8 +53,9 @@ typedef struct tactus_ring {
 } tactus_ring;
 
 /*
- * Normalized backend device description. The core copies all strings and the
- * control array at registration; descriptors may be stack-allocated.
+ * Normalized backend device description. The core copies all strings, the
+ * control array, and output descriptors at registration; descriptors may be
+ * stack-allocated.
  */
 typedef struct tactus_control_desc {
     tactus_control_kind kind;
@@ -72,6 +74,19 @@ typedef struct tactus_control_desc {
     const char *unit;
 } tactus_control_desc;
 
+typedef struct tactus_output_desc {
+    tactus_output_kind kind;
+    uint32_t flags;
+    uint32_t usage_page;
+    uint32_t usage;
+    uint32_t native_type;
+    uint32_t native_code;
+    int32_t min_value;
+    int32_t max_value;
+    uint32_t report_size;
+    const char *name;
+} tactus_output_desc;
+
 typedef struct tactus_device_desc {
     uint32_t class_flags;
     uint32_t vendor_id;
@@ -80,6 +95,9 @@ typedef struct tactus_device_desc {
     const char *name;
     const tactus_control_desc *controls;
     uint32_t control_count;
+    uint32_t max_contacts;
+    const tactus_output_desc *outputs;
+    uint32_t output_count;
 } tactus_device_desc;
 
 /* One scalar update. control_id is the dense 1-based id inside the device. */
@@ -125,6 +143,18 @@ typedef struct tactus_backend_ops {
     /* Block until an OS event, wake, or stop; must return promptly on
      * wake/stop. */
     void (*wait)(tactus *core);
+
+    /* Device output operations run on the input thread. They return 0 on
+     * success and -1 when unsupported, unknown, or rejected. Implementations
+     * are optional; omit or return -1 when the backend cannot send output. */
+    int (*output_scalar)(
+        tactus *core, uint32_t device_id, uint32_t output_id, int32_t value);
+    int (*rumble)(
+        tactus *core, uint32_t device_id,
+        int32_t low, int32_t high, uint32_t duration_ms);
+    int (*output_report)(
+        tactus *core, uint32_t device_id, uint32_t output_id,
+        const uint8_t *data, size_t size);
 } tactus_backend_ops;
 
 struct tactus {
@@ -148,6 +178,11 @@ struct tactus {
     _Atomic uint32_t capture_state;
     _Atomic uint64_t release_epoch;
     _Atomic uint64_t enter_epoch;
+
+    /* Output command queue; protected by command_lock. */
+    void *command_lock;
+    struct tactus_output_command *command_head;
+    struct tactus_output_command *command_tail;
 
     /* Input-thread-owned bookkeeping. */
     int last_active;
@@ -193,6 +228,24 @@ void tactus_core_publish_device_added(
     tactus *core, tactus_device_token *device);
 int tactus_core_discard_device(tactus *core, tactus_device_token *device);
 int tactus_core_unregister_device(tactus *core, tactus_device_token *device);
+void tactus_core_submit_contact(
+    tactus *core,
+    tactus_device_token *device,
+    uint64_t timestamp_ns,
+    uint32_t frame,
+    const tactus_contact_event *contact);
+void tactus_core_submit_gesture(
+    tactus *core,
+    tactus_device_token *device,
+    uint64_t timestamp_ns,
+    uint32_t frame,
+    const tactus_gesture_event *gesture);
+void tactus_core_submit_text(
+    tactus *core,
+    tactus_device_token *device,
+    uint64_t timestamp_ns,
+    uint32_t frame,
+    uint32_t codepoint);
 void tactus_core_submit_frame(
     tactus *core,
     tactus_device_token *device,
@@ -360,6 +413,30 @@ int tactus_fake_set_resync(
     uint32_t device_id,
     const tactus_frame_entry *entries,
     size_t count);
+int tactus_fake_submit_contact(
+    tactus *input,
+    uint32_t device_id,
+    uint64_t timestamp_ns,
+    const tactus_contact_event *contact);
+int tactus_fake_submit_gesture(
+    tactus *input,
+    uint32_t device_id,
+    uint64_t timestamp_ns,
+    const tactus_gesture_event *gesture);
+int tactus_fake_submit_text(
+    tactus *input,
+    uint32_t device_id,
+    uint64_t timestamp_ns,
+    uint32_t codepoint);
+uint32_t tactus_fake_output_count(tactus *input);
+int tactus_fake_last_output(
+    tactus *input,
+    uint32_t *device_id,
+    uint32_t *output_id,
+    int32_t *value,
+    int32_t *high,
+    uint32_t *duration_ms,
+    size_t *report_size);
 /* Wait until every prior command and pending capture transition has been
  * handled by the input thread. timeout_ms == 0 waits forever. Returns 0 on
  * success, -1 on timeout or invalid input. */

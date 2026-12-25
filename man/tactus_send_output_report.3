@@ -1,0 +1,29 @@
+.TH TACTUS_SEND_OUTPUT_REPORT 3 "2026-12-25" "Tactus 0.3.0" "Library Functions Manual"
+.SH NAME
+tactus_send_output_report \- queue a feature or output report
+.SH SYNOPSIS
+.nf
+.B #include <tactus.h>
+
+int tactus_send_output_report(
+    tactus *input, uint32_t device_id, uint32_t output_id,
+    const void *data, size_t size);
+.fi
+.SH DESCRIPTION
+Copies
+.I size
+bytes from
+.I data
+and queues a report write for a declared FEATURE_REPORT or OUTPUT_REPORT
+output.  Returns -1 for invalid/unsupported outputs, empty data, allocation
+failure, or when the declared nonzero
+.I report_size
+does not equal
+.I size
+.PP
+The data buffer may be reused after return because it is copied.
+Delivery is asynchronous best effort on the backend input thread.
+.SH SEE ALSO
+.BR tactus_output_info (3),
+.BR tactus_set_output (3),
+.BR tactus_rumble (3)

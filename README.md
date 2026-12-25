@@ -16,7 +16,7 @@ Input events are read and timestamped as the OS delivers them, keeping acquisiti
 
 Backends cover Windows (Raw Input), Linux/X11 (XInput2 2.1), Linux/Wayland (libinput + udev), Linux evdev, and macOS (IOHIDManager), with a deterministic fake backend for tests. Thin Zig bindings are also available. Current per-backend coverage and limitations are listed under [Known issues](#known-issues).
 
-Tactus is a raw transport layer. Binding controls to actions, applying deadzones or calibration, choosing gamepad labels, and handling text/IME remain the application's job.
+Tactus is a raw transport layer. Binding controls to actions, applying deadzones or calibration, and full text/IME composition remain the application's job. Tactus 0.3 adds normalized contacts, gestures, optional active-layout text, asynchronous device outputs, and a compact gamepad label helper.
 
 When no backend is available or backend initialization fails, `tactus_create` returns a handle whose capabilities report `TACTUS_BACKEND_NONE` and a non-NULL `unavailable_reason`, so the application can fall back to its own input path.
 
@@ -45,9 +45,9 @@ When no backend is available or backend initialization fails, `tactus_create` re
 
 Tactus has three core concepts:
 
-- **Device**: one logical input device as the backend exposes it. It is not necessarily one physical product: composite or OS devices may appear separately, and virtual devices are included. Each connected device has a session-scoped `device_id`, a name, class hints, optional vendor/product/bus identifiers, and a list of controls. Devices appear and disappear through snapshots and hotplug events.
+- **Device**: one logical input device as the backend exposes it. It is not necessarily one physical product: composite or OS devices may appear separately, and virtual devices are included. Each connected device has a session-scoped `device_id`, a name, class hints, optional vendor/product/bus identifiers, a list of controls, a contact limit, and optional writable outputs. Devices appear and disappear through snapshots and hotplug events.
 - **Control**: one addressable input on a device, such as a keyboard key, pointer button or axis, gamepad button, hat, switch, media key, or relative/absolute axis. Its `control_id` is device-local and opaque. Metadata describes its kind, value range and neutral value, whether it is relative or absolute, and portable aliases such as a semantic `role`, optional HID usage, or backend-native identifiers.
-- **Event**: a timestamped observation referring to a device and, for input, a control. `TACTUS_EVENT_CONTROL` carries discrete state; `TACTUS_EVENT_AXIS` carries one scalar axis value or delta. Events produced from one OS report share a timestamp and a per-device `frame` so simultaneous axes can be grouped. `TACTUS_EVENT_FLAG_SYNTHETIC` and `TACTUS_EVENT_FLAG_RESYNC` mark state that was not read directly from a fresh report.
+- **Event**: a timestamped observation referring to a device and, for controls, a control. `TACTUS_EVENT_CONTROL` carries discrete state; `TACTUS_EVENT_AXIS` carries one scalar axis value or delta; `TACTUS_EVENT_CONTACT` carries normalized touch/pen lifecycle data; `TACTUS_EVENT_GESTURE` carries recognized gesture phases; `TACTUS_EVENT_TEXT` carries one Unicode scalar from optional layout translation. Events produced from one OS report share a timestamp and a per-device `frame` so simultaneous inputs can be grouped. `TACTUS_EVENT_FLAG_SYNTHETIC` and `TACTUS_EVENT_FLAG_RESYNC` mark state that was not read directly from a fresh report.
 
 ```text
 DEVICE (device_id) ──> CONTROL (control_id, kind, metadata/aliases)
@@ -69,9 +69,12 @@ See [Generic input details](docs/generic-input.md) for exact normalization formu
 - Timestamped, normalized events through a lock-free single-producer/single-consumer (SPSC) ring holding 2048 events, with 512 slots reserved for topology, synthetic, and resync traffic. `tactus_drain` never allocates.
 - A monotonic nanosecond timestamp on every event, shared with `tactus_now_ns`.
 - Focus/capture gating: live control/axis input stops while inactive, and held/non-neutral controls are synthetically neutralized when capture is lost.
-- Fixed-point absolute-axis normalization to a documented full scale, with relative axes preserving raw deltas and wheel v120 units.
-- Physical keyboard identity that does not depend on the active keyboard layout.
-- Arbitrary/vendor controls preserved through kind, native identifiers, HID usage aliases where available, and metadata.
+- Fixed-point absolute-axis, contact, and gesture normalization to a documented full scale, with relative axes preserving raw deltas and wheel v120 units.
+- Physical keyboard identity that does not depend on the active keyboard layout, plus optional Unicode text events with platform dead-key translation where supported.
+- Normalized touch/pen contacts with begin/update/end/cancel lifecycle and synthetic cancellation on capture loss or removal.
+- Native gesture events where the platform provides them.
+- Asynchronous best-effort device outputs (LEDs, rumble/force feedback, feature/output reports) advertised through device metadata.
+- A compact gamepad button label helper covering generic, Xbox, PlayStation, and Nintendo layouts while preserving arbitrary/vendor controls through kind, native identifiers, HID usage aliases where available, and metadata.
 - CMake package config (`find_package(tactus CONFIG)`) and pkg-config metadata for easy integration.
 - Thin Zig bindings with C-header access and typed constants/wrappers.
 - Deterministic fake backend for core tests.
@@ -84,51 +87,50 @@ The exact current coverage differs by backend. All backends share the same gener
 
 **Windows**
 
-- Standard Raw Input mouse and keyboard reports are exposed as two aggregate devices (`Windows Raw Mouse` and `Windows Raw Keyboard`). In addition, readable Raw Input HID collections with registered top-level usages (Generic Desktop joystick, gamepad, keypad, multi-axis, and system control; Consumer Control; generic or pen Digitizer) are parsed through the Windows HID parser (`HidP_*`) and exposed per collection path, including buttons, hats, axes, consumer controls, and report IDs. HID capabilities, controls, groups, and usages have bounded fixed limits; unreadable or unparseable collections, and descriptors exceeding those limits, are rejected cleanly rather than partially registered. Device changes trigger a rescan, and the backend advertises `TACTUS_CAP_HOTPLUG` only. It does not support state queries or synthetic capture-entry resynchronization.
+- Standard Raw Input mouse and keyboard reports are exposed as two aggregate devices (`Windows Raw Mouse` and `Windows Raw Keyboard`). In addition, readable Raw Input HID collections with registered top-level usages (Generic Desktop joystick, gamepad, keypad, multi-axis, and system control; Consumer Control; generic, pen, touch screen, and touch pad Digitizer) are parsed through the Windows HID parser (`HidP_*`) and exposed per collection path, including buttons, hats, axes, consumer controls, and report IDs. HID capabilities, controls, groups, and usages have bounded fixed limits; unreadable or unparseable collections, and descriptors exceeding those limits, are rejected cleanly rather than partially registered. Device changes trigger a rescan. The backend advertises `TACTUS_CAP_HOTPLUG | TACTUS_CAP_CONTACTS | TACTUS_CAP_TEXT | TACTUS_CAP_OUTPUT`, with no state query, gestures, or synthetic capture-entry resynchronization.
 - Raw Input allows only one window per process to receive a given raw input device class. Tactus therefore conflicts with any engine or library in the same process that also registers for raw mouse or keyboard input.
 - Absolute mouse reports are ignored; only relative mouse motion is used. Standard raw wheel deltas are passed through as reported and can be smaller than one 120-unit detent. HID stateful values are emitted only when they change because Raw Input cannot query current state; relative HID values emit only when nonzero. After capture-entry flush, the first HID report establishes zero baselines without emitting a burst of zero events for absent controls, while non-neutral controls present in that report still emit immediately. Flush also drains queued thread messages, consuming and discarding stale `WM_INPUT` reports while still dispatching device-change notifications.
-- Keyboard keys use physical VKey/scan-code identity and are not layout translated. `VK_OEM_102` (scan code `0x56`, the ISO extra key) folds to the `BACKSLASH` role; the HID keyboard page aliases both usage `0x31` and usage `0x64` to `BACKSLASH`, and non-US `#` usage `0x32` has no role. Text entry, IME, and dead keys belong to the platform/application.
-- XInput-only controllers, WinRT Gaming Input, pointer/touch contact tracking, gestures, and arbitrary vendor protocols are not covered by this backend. Optional controller adapters are a separate future layer.
+- Keyboard controls use physical VKey/scan-code identity. `VK_OEM_102` (scan code `0x56`, the ISO extra key) folds to the `BACKSLASH` role; the HID keyboard page aliases both usage `0x31` and usage `0x64` to `BACKSLASH`, and non-US `#` usage `0x32` has no role. Standard raw keyboard presses also produce `TACTUS_EVENT_TEXT` through the active Windows layout (`ToUnicodeEx`, including dead-key state); full IME candidate/composition remains with the focused application.
+- Raw HID digitizer collections with tip/in-range and contact-ID elements produce normalized contact events. Writable HID LED and output/feature report elements are exposed as device outputs. An optional XInput adapter loaded dynamically (`xinput1_4`, `xinput1_3`, or `xinput9_1_0`) and an optional WinRT `Windows.Gaming.Input.Gamepad` adapter loaded through `combase` expose controllers as gamepad devices with sticks, triggers, buttons, and duration-limited rumble (WinRT exposes the 14 standard buttons plus four paddles; left/right motors are mapped). Native gesture recognition and arbitrary vendor protocols are not covered.
 
 **Linux (X11)**
 
 - The X11 backend requires XInput2 2.1 at runtime. Older servers fail to initialize and report `TACTUS_BACKEND_NONE` with a reason.
-- Enabled XI2 slave pointer, slave keyboard, and floating slave devices are enumerated dynamically. Raw pointer motion and buttons, physical keyboard keys, relative valuators, scroll-class valuators, buttons 4–7, and absolute valuators are mapped to generic controls; absolute valuators are normalized. Hierarchy and device-change events trigger rescans and removal/addition, and the backend advertises `TACTUS_CAP_HOTPLUG` only. It does not support state queries or synthetic capture-entry resynchronization.
+- Enabled XI2 slave pointer, slave keyboard, and floating slave devices are enumerated dynamically. Raw pointer motion and buttons, physical keyboard keys, relative valuators, scroll-class valuators, buttons 4–7, and absolute valuators are mapped to generic controls; absolute valuators are normalized. Hierarchy and device-change events trigger rescans and removal/addition. The backend advertises `TACTUS_CAP_HOTPLUG | TACTUS_CAP_CONTACTS | TACTUS_CAP_TEXT`; it does not support state queries, gestures, or device outputs.
 - Events are attributed only when their source/device ID exactly matches a registered device; events from unknown IDs are ignored rather than guessed onto another device. Raw motion frames size their entry storage from the valuator mask. Startup registration is transactional and publishes no topology events if initialization fails, while runtime rescan failures skip devices that fail registration without tearing down working devices.
 - When a device has no scroll-class valuator, buttons 4–7 produce wheel deltas in 120-unit detents (4/5 vertical around zero, 6/7 horizontal); pointer buttons 1/2/3/8/9 map to the five pointer button roles and other buttons stay generic/unmapped. Scroll-class valuators are scaled from their X server increment to 120 units per detent. Raw delivery is still server and driver dependent and X11 cannot offer sub-button wheel precision beyond its valuator data.
-- Keyboard roles come from physical keycode positions (Linux keycode + 8) and are not translated through the active layout. Text/IME is outside Tactus. Touch contacts and gestures are not modeled.
+- When the server supports XI2 2.2, touch events are normalized into finger contact lifecycles; older servers fall back to XI2 2.1 without touch events. Keyboard roles come from physical keycode positions (Linux keycode + 8); translated `TACTUS_EVENT_TEXT` events are additionally produced on key presses through XIM/XLookupString using the active XKB layout, including dead-key composition where the input method supports it. Full IME composition remains with the focused application; gestures are not modeled.
 
 **Linux (Wayland)**
 
 - Wayland has no protocol for global raw device input; clients only receive input while one of their own surfaces has focus. The Wayland backend reads the Linux input stack through libinput/udev, so it needs permission to open `/dev/input/event*` devices (for example the active session's logind/uaccess ACL or the `input` group). If no readable pointer/keyboard devices are available on the seat, startup fails and reports `TACTUS_BACKEND_NONE` with a reason.
-- The backend requires libinput 1.19+ and libudev; device bus metadata is populated when built against libinput 1.26+ and otherwise left zero. Its capability flags are `TACTUS_CAP_HOTPLUG` only; it does not provide state-query resync.
-- Current coverage includes relative unaccelerated pointer motion, five pointer buttons, wheel v120 scrolling, continuous/finger scroll axes in continuous relative units (without inventing detents), physical keyboard keys, lid, tablet-mode, and keypad-slide switches (keypad-slide has no semantic role), tablet tool axes/proximity/tip/buttons/tool types, tablet-pad buttons/rings/strips, and device add/remove. Gamepads, joysticks, touch contacts, touchpad gestures, and generic gesture events are not mapped yet; unsupported libinput devices or events are skipped.
+- The backend requires libinput 1.19+ and libudev; device bus metadata is populated when built against libinput 1.26+ and otherwise left zero. Its capability flags are `TACTUS_CAP_HOTPLUG | TACTUS_CAP_CONTACTS | TACTUS_CAP_GESTURES | TACTUS_CAP_OUTPUT`; it does not provide state-query resync.
+- Current coverage includes relative unaccelerated pointer motion, five pointer buttons, wheel v120 scrolling, continuous/finger scroll axes in continuous relative units (without inventing detents), physical keyboard keys, lid, tablet-mode, and keypad-slide switches (keypad-slide has no semantic role), tablet tool axes/proximity/tip/buttons/tool types and pen/eraser contacts, tablet-pad buttons/rings/strips, touch and tablet contact lifecycles, touchpad swipe/pinch/hold gesture phases, keyboard LED outputs, force-feedback rumble, and device add/remove. Gamepads and joysticks are not mapped; unsupported libinput devices or events are skipped.
 - Relative axis emission includes only axes whose delta is nonzero; zero-delta companion axes are not emitted. The device list grows dynamically rather than imposing a fixed device-count cap. Initial queued topology and switch events are processed during startup, and remaining queued libinput events are discarded when a wake/stop interrupts dispatch so they cannot stall the next wait.
-- Keyboard roles are physical Linux key codes and are not translated through the active layout. Text/IME is outside Tactus.
+- Keyboard roles are physical Linux key codes and are not translated through the active layout; `TACTUS_CAP_TEXT` is not advertised.
 
 **Linux (evdev)**
 
 - The evdev backend reads `/dev/input/event*` directly and requires permission to open the devices (root, the `input` group, or logind/uaccess ACLs). Without access to `/dev/input` or if inotify cannot be initialized, startup fails and reports `TACTUS_BACKEND_NONE`; individual devices that cannot be opened or queried are skipped.
 - It does not grab devices, so the desktop and other applications continue to receive input. Devices are kernel input nodes, not a guaranteed one-device-per-physical-product grouping, and virtual devices are included.
 - This is currently the broadest generic backend: it covers keyboard/media/pointer/gamepad/joystick/tablet/generic buttons, relative pointer and wheel axes (including high-resolution v120 wheels), normalized absolute axes, paired hat axes, persistent switches, hotplug, and state queries.
-- Multi-touch aggregate axes (`ABS_MT_*`) and touch/tool pseudo-buttons are skipped until a dedicated contact model exists. Output-only features (LEDs, force feedback, feature/output reports) are ignored.
+- Protocol-B multi-touch slots become normalized contact lifecycles; aggregate `ABS_MT_*` axes and touch/tool pseudo-buttons are consumed into contacts rather than exposed as ordinary controls. Keyboard LED and force-feedback rumble outputs are exposed as device outputs (`TACTUS_CAP_OUTPUT`); generic feature/output report writes and gesture recognition are not provided, so `TACTUS_CAP_GESTURES` and `TACTUS_CAP_TEXT` are not advertised.
 - Keys use physical Linux evdev codes and are layout independent. Auto-repeat events from the kernel (`EV_KEY` value 2) are ignored. `SYN_DROPPED` triggers a state resync from the kernel where the required ioctls work.
-- Key roles are US/physical key positions by name (for example `TACTUS_ROLE_KEY_W` is the physical W position even on a different layout). Text, IME, and dead-key composition are outside Tactus.
+- Key roles are US/physical key positions by name (for example `TACTUS_ROLE_KEY_W` is the physical W position even on a different layout). Text and IME interpretation remain outside this backend.
 
 **macOS**
 
 - Reading raw input through IOHIDManager requires Input Monitoring permission in System Settings → Privacy & Security → Input Monitoring. Without it, backend initialization fails and the handle reports `TACTUS_BACKEND_NONE` with an explanatory `unavailable_reason`.
-- The backend matches Generic Desktop pointer, mouse, keyboard, keypad, joystick, gamepad, multi-axis, and system-control devices, Consumer Control devices, and generic or pen Digitizer devices. Per-device HID elements are exposed as generic buttons, hats, and relative or normalized absolute axes; non-relative controls are seeded from their current initial value, element lookups are indexed instead of linear per event, and match/removal callbacks provide hotplug. Capture-entry flush discards queued stale callbacks without replacing the baseline state. Its capability flags are `TACTUS_CAP_HOTPLUG` only; it does not support state queries or synthetic capture-entry resynchronization.
-- HID wheel and consumer AC Pan values are scaled by 120; relative pointer axes are preserved, while absolute elements are normalized. Digitizer axes are normalized but currently have no semantic role beyond tip/button controls. Trackpad touch contacts, gestures, and devices available only through higher-level AppKit/GameController APIs are not included.
-- Keyboard keys use physical USB HID keyboard usages and are not layout translated. Usage `0x64` aliases `BACKSLASH`; non-US `#` usage `0x32` has no role. Text/IME is outside Tactus.
+- The backend matches Generic Desktop pointer, mouse, keyboard, keypad, joystick, gamepad, multi-axis, and system-control devices, Consumer Control devices, and generic, pen, touch screen, or touch pad Digitizer devices. Per-device HID elements are exposed as generic buttons, hats, and relative or normalized absolute axes; non-relative controls are seeded from their current initial value, element lookups are indexed instead of linear per event, and match/removal callbacks provide hotplug. Capture-entry flush discards queued stale callbacks without replacing the baseline state. Its capability flags are `TACTUS_CAP_HOTPLUG | TACTUS_CAP_CONTACTS | TACTUS_CAP_TEXT | TACTUS_CAP_OUTPUT`; it does not support state queries or gestures.
+- HID wheel and consumer AC Pan values are scaled by 120; relative pointer axes are preserved, while absolute elements are normalized. Digitizer collections with contact/tip/range signals produce normalized finger and pen contact lifecycles with pressure and tilt. Writable HID LED elements and output/feature report elements are exposed as device outputs. Gesture events and haptic/rumble outputs are not provided.
+- Keyboard controls use physical USB HID keyboard usages (usage `0x64` aliases `BACKSLASH`; non-US `#` usage `0x32` has no role). Key presses also produce translated `TACTUS_EVENT_TEXT` through Carbon `TIS`/`UCKeyTranslate` using the active layout and dead-key state; full IME composition remains with the focused application.
+- Devices available only through GameController (`GCController`) are exposed by a dynamic Objective-C runtime adapter as ordinary gamepad devices with buttons, sticks, and triggers. GameController haptics are not exposed as rumble, and AppKit-only devices are not covered.
 
-**Deferred across all platforms**
+**Cross-platform notes**
 
-- Touch and pen contact tracking (contact IDs/slots, begin/update/end/cancel phases, pressure/tilt, coordinate spaces) is not implemented. Touch pseudo-controls and multi-touch aggregates are not exposed as ordinary axes.
-- Gestures (touchpad gestures, compositor/OS gestures, libinput gesture events) are not exposed.
-- Device output (rumble, LEDs, force feedback, feature reports, configuration writes) is out of scope for the input transport in 0.2.0.
-- Gamepad/controller label databases (mapping semantic roles to project-specific `A/B/X/Y`, `Cross/Circle/...`, etc.) and optional platform adapters such as XInput/WinRT Gaming Input or macOS GameController are not part of the core API.
-- Not every defined semantic role is emitted by every backend yet; see [Generic input details](docs/generic-input.md) for current coverage.
+- Backends advertise only capabilities they implement: `TACTUS_CAP_CONTACTS` on evdev, Wayland, X11, Win32, macOS, and fake; `TACTUS_CAP_GESTURES` on Wayland and fake; `TACTUS_CAP_TEXT` on X11, Win32, macOS, and fake; `TACTUS_CAP_OUTPUT` on evdev, Wayland, Win32, macOS, and fake. See [Generic input details](docs/generic-input.md) for the exact per-backend contract.
+- `tactus_gamepad_button_label` is a headless label helper independent of backend coverage; all semantic roles remain available even where a platform has no label mapping or no backend emits that role.
+- Not every defined semantic role is emitted by every backend; see [Generic input details](docs/generic-input.md) for current coverage.
 
 ## Build
 
@@ -136,8 +138,8 @@ Requires CMake 3.16+ or Zig 0.17.1+. Tested with Zig 0.17.1 and CMake 4.5.1.
 
 Platform dependencies are:
 
-- **Windows:** `user32` and `hid` (Raw Input and HID parser).
-- **macOS:** `IOKit` and `CoreFoundation` system frameworks.
+- **Windows:** `user32` and `hid` (Raw Input and HID parser); XInput and WinRT Gaming Input are loaded dynamically when available.
+- **macOS:** `IOKit`, `CoreFoundation`, `Carbon`, `CoreServices`, `Foundation`, `GameController`, and `objc` system libraries.
 - **Linux:** pthreads; optional X11 backend uses `Xlib`/`Xi`; optional Wayland backend uses `libinput` 1.19+ and `libudev`; evdev needs only Linux input headers and pthreads.
 
 On Linux, CMake enables the X11 backend when Xlib/Xi development files are found, and the Wayland backend when libinput (>= 1.19) and libudev are found through pkg-config. Missing optional libraries simply disable that backend. On Debian/Ubuntu the development packages are `libx11-dev libxi-dev libinput-dev libudev-dev`.
@@ -178,7 +180,7 @@ or pkg-config:
 cc app.c $(pkg-config --cflags --libs tactus)
 ```
 
-The repository ships 221 section 3 man pages under `man/` (including `tactus.3`, the handle/capture/drain functions, snapshot helpers, event helpers, and every public type/constant). CMake installs them by default when `TACTUS_INSTALL_MAN` is `ON` (`ON` by default) into `${CMAKE_INSTALL_MANDIR}/man3`, and the Zig build installs them into `share/man/man3`. With the default `/usr/local` prefix:
+The repository ships 289 section 3 man pages under `man/` (including `tactus.3`, the handle/capture/drain functions, snapshot helpers, event helpers, and every public type/constant). CMake installs them by default when `TACTUS_INSTALL_MAN` is `ON` (`ON` by default) into `${CMAKE_INSTALL_MANDIR}/man3`, and the Zig build installs them into `share/man/man3`. With the default `/usr/local` prefix:
 
 ```sh
 MANPATH=/usr/local/share/man man 3 tactus
@@ -209,7 +211,7 @@ cc -std=c11 -O2 -DTACTUS_HAS_WAYLAND=1 -Iinclude \
     your_app.c -linput -ludev -lpthread
 ```
 
-On Windows, compile `src/tactus.c`, `src/tactus_fake.c`, and `src/tactus_win32.c` with `-DTACTUS_HAS_WIN32=1 -Iinclude` and link `-luser32 -lhid`. On macOS, compile `src/tactus.c`, `src/tactus_fake.c`, and `src/tactus_macos.c` with `-DTACTUS_HAS_MACOS=1 -Iinclude` and link `-framework IOKit -framework CoreFoundation`.
+On Windows, compile `src/tactus.c`, `src/tactus_fake.c`, and `src/tactus_win32.c` with `-DTACTUS_HAS_WIN32=1 -Iinclude` and link `-luser32 -lhid` (XInput and WinRT Gaming Input are loaded dynamically at runtime). On macOS, compile `src/tactus.c`, `src/tactus_fake.c`, and `src/tactus_macos.c` with `-DTACTUS_HAS_MACOS=1 -Iinclude` and link `-framework IOKit -framework CoreFoundation -framework Carbon -framework CoreServices -framework Foundation -framework GameController -lobjc`.
 
 ### Zig
 
@@ -245,7 +247,7 @@ const tactus_dep = b.dependency("tactus", .{
 exe.root_module.addImport("tactus", tactus_dep.module("tactus"));
 ```
 
-The module includes the C sources and the target-appropriate backend and libraries. On Linux the Zig build links X11/Xi, libinput, libudev, and pthread by default, with the optional backends controlled by the `x11`, `wayland`, and `evdev` options; on macOS it links IOKit and CoreFoundation; on Windows it links user32 and hid. The C header is exposed as `@import("tactus").c`; the binding also exposes backend/event/role/device-class constants, event and device snapshot wrappers, and version constants.
+The module includes the C sources and the target-appropriate backend and libraries. On Linux the Zig build links X11/Xi, libinput, libudev, and pthread by default, with the optional backends controlled by the `x11`, `wayland`, and `evdev` options; on macOS it links IOKit, CoreFoundation, Carbon, CoreServices, Foundation, GameController, and objc; on Windows it links user32 and hid (XInput and WinRT Gaming Input are loaded dynamically). The C header is exposed as `@import("tactus").c`; the binding also exposes backend/event/role/device-class constants, event/contact/gesture/output/gamepad-layout types, event/device snapshot wrappers, output and label helpers, and version constants.
 
 ## Usage
 
@@ -595,7 +597,7 @@ Absolute normalization is integer linear scaling with nearest-integer rounding a
 
 ### Physical keyboard identity
 
-Keyboard roles identify physical key positions (USB HID keyboard usages / physical layout positions), not symbols produced by the active layout. The names are US-position names: on a French AZERTY layout, the physical key at the US `Q`/HID usage `0x14` position reports `TACTUS_ROLE_KEY_Q`, not the symbol printed on the keycap. Backends do not perform active-layout translation; keyboard text, IME, dead-key composition, and layout-dependent input belong to the platform/application.
+Keyboard roles identify physical key positions (USB HID keyboard usages / physical layout positions), not symbols produced by the active layout. The names are US-position names: on a French AZERTY layout, the physical key at the US `Q`/HID usage `0x14` position reports `TACTUS_ROLE_KEY_Q`, not the symbol printed on the keycap. X11, Win32, and macOS additionally emit `TACTUS_EVENT_TEXT` Unicode scalars by translating presses through the active layout (including dead-key state where supported); evdev and Wayland expose physical roles only. Full IME composition and layout-dependent binding semantics remain with the application.
 
 | Backend | Physical keyboard identity |
 |---|---|
@@ -611,12 +613,12 @@ See [Generic input details](docs/generic-input.md#hid-and-physical-keyboard-matr
 
 | Backend | Implementation | Capabilities (`flags`) | Current coverage |
 |---|---|---|---|
-| `TACTUS_BACKEND_X11_XI2` (`tactus_x11.c`) | XInput2 2.1 raw events via Xlib/Xi | `TACTUS_CAP_HOTPLUG` | Dynamic XI2 slave/floating enumeration: relative pointer motion, pointer buttons, scroll valuators or buttons 4–7 as 120-unit wheel axes, relative valuators, normalized absolute valuators, physical keyboard roles, hierarchy/device-change rescans, exact device-ID attribution. No state query; touch/gestures not modeled. |
-| `TACTUS_BACKEND_WAYLAND` (`tactus_wayland.c`) | libinput 1.19+ + libudev reading `/dev/input` devices | `TACTUS_CAP_HOTPLUG` | Relative pointer motion/buttons, wheel v120 and continuous/finger scroll axes (nonzero deltas only), physical keyboard controls, lid/tablet-mode/keypad-slide switches, tablet tools (axes/proximity/tip/buttons/tool types), tablet pads (buttons/rings/strips), dynamic device add/remove, initial queued event drain. Bus metadata is filled when built against libinput 1.26+. No state query; no gamepads/joysticks/touch/gestures yet. |
-| `TACTUS_BACKEND_EVDEV` (`tactus_evdev.c`) | Direct `/dev/input/event*` polling + inotify hotplug | `TACTUS_CAP_HOTPLUG \| TACTUS_CAP_STATE_QUERY` | Current broadest coverage: keyboard/media/pointer/gamepad/joystick/tablet/generic buttons, relative pointer/wheel axes (including v120 hi-res), normalized absolute axes, paired hats, switches, generic controls, hotplug, resync. |
-| `TACTUS_BACKEND_WIN32` (`tactus_win32.c`) | Raw Input via a message-only window and `WM_INPUT` | `TACTUS_CAP_HOTPLUG` | Standard raw mouse/keyboard aggregates plus generic Raw Input HID collections parsed with `HidP_*` (buttons, hats, relative/absolute axes, consumer controls, report IDs), device-change rescans. No state query; absolute mouse reports ignored, raw wheel deltas passed through, `VK_OEM_102` mapped to BACKSLASH, neutral first-report baseline suppression after flush; no XInput/WinRT/touch/gestures/vendor protocols. |
-| `TACTUS_BACKEND_MACOS_HID` (`tactus_macos.c`) | IOHIDManager element callbacks on a CFRunLoop | `TACTUS_CAP_HOTPLUG` | Expanded IOHIDManager matching for pointer/keyboard/keypad/joystick/gamepad/multi-axis/system-control, Consumer Control, and generic/pen Digitizer elements; buttons, hats, relative/normalized absolute axes, initial non-relative values, indexed element lookup, hotplug add/remove. Requires Input Monitoring permission. No state query; touch/gestures/higher-level framework devices excluded. |
-| `TACTUS_BACKEND_FAKE` (`tactus_fake.c`) | Deterministic in-process test backend | `TACTUS_CAP_HOTPLUG \| TACTUS_CAP_STATE_QUERY` | Test-only generic device/frame/resync/removal/barrier controls. Never selected by `TACTUS_BACKEND_AUTO`. |
+| `TACTUS_BACKEND_X11_XI2` (`tactus_x11.c`) | XInput2 2.1+ raw events via Xlib/Xi | `TACTUS_CAP_HOTPLUG \| TACTUS_CAP_CONTACTS \| TACTUS_CAP_TEXT` | Dynamic XI2 slave/floating enumeration: relative pointer motion, pointer buttons, scroll valuators or buttons 4–7 as 120-unit wheel axes, relative valuators, normalized absolute valuators, physical keyboard roles, XI2 2.2 touch contacts, XIM/XLookupString layout text with dead keys, hierarchy/device-change rescans, exact device-ID attribution. No state query, gestures, or outputs. |
+| `TACTUS_BACKEND_WAYLAND` (`tactus_wayland.c`) | libinput 1.19+ + libudev reading `/dev/input` devices | `TACTUS_CAP_HOTPLUG \| TACTUS_CAP_CONTACTS \| TACTUS_CAP_GESTURES \| TACTUS_CAP_OUTPUT` | Relative pointer motion/buttons, wheel v120 and continuous/finger scroll axes (nonzero deltas only), physical keyboard controls, lid/tablet-mode/keypad-slide switches, tablet tools/contacts, touch contacts, swipe/pinch/hold gesture phases, tablet pads, LED outputs and force-feedback rumble via the evdev node, dynamic device add/remove. Bus metadata is filled when built against libinput 1.26+. No state query; no gamepads/joysticks/text. |
+| `TACTUS_BACKEND_EVDEV` (`tactus_evdev.c`) | Direct `/dev/input/event*` polling + inotify hotplug | `TACTUS_CAP_HOTPLUG \| TACTUS_CAP_STATE_QUERY \| TACTUS_CAP_CONTACTS \| TACTUS_CAP_OUTPUT` | Broad generic coverage: keyboard/media/pointer/gamepad/joystick/tablet/generic buttons, relative pointer/wheel axes (including v120 hi-res), normalized absolute axes, paired hats, switches, protocol-B multi-touch contacts, keyboard LED outputs and force-feedback rumble, hotplug, resync. No text or gestures. |
+| `TACTUS_BACKEND_WIN32` (`tactus_win32.c`) | Raw Input via a message-only window and `WM_INPUT`; dynamic XInput and WinRT Gamepad adapters | `TACTUS_CAP_HOTPLUG \| TACTUS_CAP_CONTACTS \| TACTUS_CAP_TEXT \| TACTUS_CAP_OUTPUT` | Standard raw mouse/keyboard aggregates plus Raw Input HID collections (buttons, hats, axes, consumer controls, digitizer contacts, writable LEDs/reports), active-layout text with dead keys, message-loop plus XInput and WinRT Gamepad adapters with sticks/triggers/buttons/rumble, device-change rescans. No state query, absolute mouse reports, or gestures. |
+| `TACTUS_BACKEND_MACOS_HID` (`tactus_macos.c`) | IOHIDManager element callbacks on a CFRunLoop; dynamic GameController adapter | `TACTUS_CAP_HOTPLUG \| TACTUS_CAP_CONTACTS \| TACTUS_CAP_TEXT \| TACTUS_CAP_OUTPUT` | IOHIDManager matching for pointer/keyboard/keypad/joystick/gamepad/multi-axis/system-control, Consumer Control, and digitizer collections; generic controls, digitizer contacts, active-layout text with dead keys, LED/output/feature-report outputs, GameController gamepads via Objective-C runtime, hotplug add/remove. Requires Input Monitoring permission. No state query, gestures, or rumble. |
+| `TACTUS_BACKEND_FAKE` (`tactus_fake.c`) | Deterministic in-process test backend | `TACTUS_CAP_HOTPLUG \| TACTUS_CAP_STATE_QUERY \| TACTUS_CAP_CONTACTS \| TACTUS_CAP_GESTURES \| TACTUS_CAP_TEXT \| TACTUS_CAP_OUTPUT` | Test-only generic device/frame/resync/removal/barrier/contact/gesture/text/output controls. Never selected by `TACTUS_BACKEND_AUTO`. |
 
 Backend selection:
 
@@ -642,7 +644,7 @@ Backend selection:
 
 Pull requests are welcome, including bug fixes, bindings for other languages, platform backend testing, mapping-table corrections, device reports/descriptors, and documentation improvements.
 
-Useful contributions especially include Windows/macOS platform verification, additional backend coverage, accurate mapping tables, and tests using the fake or evdev/uinput backends. Output, gesture, touch-contact, and gamepad-label layers are intentionally separate from the raw input transport; discuss their API design separately before adding large new surfaces.
+Useful contributions especially include Windows/macOS platform verification, additional backend coverage, accurate mapping tables, and tests using the fake or evdev/uinput backends. Contact, gesture, text, output, and gamepad-label support is part of the compact 0.3 API; extend existing mappings and descriptors rather than adding parallel platform-specific surfaces.
 
 ## Motivations
 

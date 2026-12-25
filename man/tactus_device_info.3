@@ -1,4 +1,4 @@
-.TH TACTUS_DEVICE_INFO 3 "2026-12-24" "Tactus 0.2.0" "Library Functions Manual"
+.TH TACTUS_DEVICE_INFO 3 "2026-12-24" "Tactus 0.3.0" "Library Functions Manual"
 .SH NAME
 tactus_device_info, tactus_device_list, tactus_device_class,
 TACTUS_DEVICE_CLASS_NONE, TACTUS_DEVICE_CLASS_KEYBOARD,
@@ -31,8 +31,11 @@ typedef struct tactus_device_info {
     uint32_t product_id;
     uint32_t bus;
     uint32_t control_count;
+    uint32_t max_contacts;
+    uint32_t output_count;
     const char *name;
     const tactus_control_info *controls;
+    const tactus_output_info *outputs;
 } tactus_device_info;
 
 typedef struct tactus_device_list {
@@ -80,6 +83,14 @@ unknown.
 Number of entries in the
 .I controls
 array.
+.TP
+.I max_contacts
+Maximum simultaneous normalized contact IDs accepted for this device, or zero
+when contacts are not exposed.
+.TP
+.I output_count
+Number of entries in
+.IR outputs .
 .TP
 .I name
 NUL-terminated human-readable device name owned by the snapshot, or
@@ -170,6 +181,15 @@ Persistent switch controls such as lid or tablet mode.
 Value
 .BR "1u << 8" .
 Other or unclassified device.
+.TP
+.I outputs
+Pointer to
+.I output_count
+.I tactus_output_info
+entries describing writable LEDs, rumble, feature reports, or output reports,
+or
+.B NULL
+when no outputs are advertised.
 .SH RETURN VALUE
 These are data types, not functions.  Snapshot fields are populated by
 .BR tactus_load_devices (3);

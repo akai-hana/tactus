@@ -1,11 +1,14 @@
-.TH TACTUS_EVENT 3 "2026-12-24" "Tactus 0.2.0" "Library Functions Manual"
+.TH TACTUS_EVENT 3 "2026-12-24" "Tactus 0.3.0" "Library Functions Manual"
 .SH NAME
 tactus_event, tactus_event_type, TACTUS_EVENT_DEVICE_ADDED,
 TACTUS_EVENT_DEVICE_REMOVED, TACTUS_EVENT_CONTROL, TACTUS_EVENT_AXIS,
 TACTUS_EVENT_FLAG_SYNTHETIC, TACTUS_EVENT_FLAG_RESYNC,
 tactus_event_is_device_added, tactus_event_is_device_removed,
 tactus_event_is_control, tactus_event_is_axis, tactus_event_is_synthetic,
-tactus_event_is_resync \- input event values, types, flags, and helpers
+tactus_event_is_resync, TACTUS_EVENT_CONTACT, TACTUS_EVENT_GESTURE,
+TACTUS_EVENT_TEXT, tactus_event_is_contact, tactus_event_is_gesture,
+tactus_event_is_text, tactus_event_data \- input event values, types, flags,
+payloads, and helpers
 .SH SYNOPSIS
 .nf
 .B #include <tactus.h>
@@ -19,6 +22,7 @@ typedef struct tactus_event {
     tactus_control_role role;
     int32_t value;
     uint32_t frame;
+    tactus_event_data data;
 } tactus_event;
 
 int tactus_event_is_device_added(const tactus_event *event);
@@ -27,6 +31,9 @@ int tactus_event_is_control(const tactus_event *event);
 int tactus_event_is_axis(const tactus_event *event);
 int tactus_event_is_synthetic(const tactus_event *event);
 int tactus_event_is_resync(const tactus_event *event);
+int tactus_event_is_contact(const tactus_event *event);
+int tactus_event_is_gesture(const tactus_event *event);
+int tactus_event_is_text(const tactus_event *event);
 .fi
 .SH DESCRIPTION
 A
@@ -66,6 +73,30 @@ identifies the device and control and carries a scalar
 .TP
 .B TACTUS_EVENT_AXIS
 Value 4.  A scalar axis event for a relative or absolute axis control.
+.TP
+.B TACTUS_EVENT_CONTACT
+Value 5.  A touch or pen contact lifecycle event.  The payload is in
+.IR data.contact ;
+coordinates and pressure are fixed-point
+0 through
+.BR TACTUS_AXIS_FULL_SCALE ,
+and tilt is signed
+.BR \-TACTUS_AXIS_FULL_SCALE " through " TACTUS_AXIS_FULL_SCALE .
+Capture loss and device removal synthesize CANCEL events with the
+.B TACTUS_EVENT_FLAG_SYNTHETIC
+flag for active contacts.
+.TP
+.B TACTUS_EVENT_GESTURE
+Value 6.  A recognized gesture phase.  The payload is in
+.IR data.gesture ;
+.I value
+duplicates the gesture kind.
+.TP
+.B TACTUS_EVENT_TEXT
+Value 7.  One Unicode scalar value in
+.I data.codepoint
+from platform layout/dead-key translation where the backend supports it; full
+IME composition remains with the focused application.
 .PP
 The
 .I flags
@@ -167,6 +198,21 @@ and
 on that device; sequence values start at one, advance per frame, wrap skipping
 zero, and are independent per device.  Device topology events and synthetic
 neutralization events have frame zero.
+.TP
+.I data
+Union
+.I tactus_event_data
+holding
+.I contact
+for CONTACT events,
+.I gesture
+for GESTURE events, or
+.I codepoint
+for TEXT events.  Other event types leave it unspecified and callers should
+ignore it.  See
+.BR tactus_contact_event (3)
+and
+.BR tactus_gesture_event (3).
 .PP
 The helper functions are small static-inline predicates.  Each accepts a
 possibly
@@ -212,6 +258,24 @@ True when
 .I event->flags
 includes
 .BR TACTUS_EVENT_FLAG_RESYNC .
+.TP
+.BR tactus_event_is_contact ()
+True when
+.IR event->type
+is
+.BR TACTUS_EVENT_CONTACT .
+.TP
+.BR tactus_event_is_gesture ()
+True when
+.IR event->type
+is
+.BR TACTUS_EVENT_GESTURE .
+.TP
+.BR tactus_event_is_text ()
+True when
+.IR event->type
+is
+.BR TACTUS_EVENT_TEXT .
 .SH RETURN VALUE
 The helper functions return a non-zero integer (truth value) for a matching
 non-NULL event and zero for a non-matching or

@@ -22,6 +22,19 @@ const FakeControlDesc = extern struct {
     unit: ?[*:0]const u8,
 };
 
+const FakeOutputDesc = extern struct {
+    kind: tactus.OutputKind,
+    flags: u32,
+    usage_page: u32,
+    usage: u32,
+    native_type: u32,
+    native_code: u32,
+    min_value: i32,
+    max_value: i32,
+    report_size: u32,
+    name: ?[*:0]const u8,
+};
+
 const FakeDeviceDesc = extern struct {
     class_flags: u32,
     vendor_id: u32,
@@ -30,6 +43,9 @@ const FakeDeviceDesc = extern struct {
     name: ?[*:0]const u8,
     controls: ?[*]const FakeControlDesc,
     control_count: u32,
+    max_contacts: u32,
+    outputs: ?[*]const FakeOutputDesc,
+    output_count: u32,
 };
 
 const FakeFrameEntry = extern struct {
@@ -113,7 +129,9 @@ test "fake backend exposes generic capabilities and lifecycle" {
 
     const caps = tactus.capabilities(handle);
     try expectValue(tactus.backend_fake, caps.backend);
-    try expectValue(tactus.cap_hotplug | tactus.cap_state_query, caps.flags);
+    try expectValue(tactus.cap_hotplug | tactus.cap_state_query |
+        tactus.cap_contacts | tactus.cap_gestures | tactus.cap_text |
+        tactus.cap_output, caps.flags);
     try std.testing.expect(caps.unavailable_reason == null);
     try std.testing.expectEqualStrings("fake", tactus.cString(caps.backend_name));
     try std.testing.expect(tactus.setCapture(handle, true, true));
@@ -138,14 +156,21 @@ test "AUTO returns a handle whether or not a backend initializes" {
 
 test "version constants, events, and helpers are exposed" {
     try expectValue(@as(u32, 0), tactus.version_major);
-    try expectValue(@as(u32, 2), tactus.version_minor);
+    try expectValue(@as(u32, 3), tactus.version_minor);
     try expectValue(@as(u32, 0), tactus.version_patch);
-    try std.testing.expectEqualStrings("0.2.0", tactus.version_string);
+    try std.testing.expectEqualStrings("0.3.0", tactus.version_string);
 
     try expectValue(@as(u32, 1), asU32(tactus.event_device_added));
     try expectValue(@as(u32, 2), asU32(tactus.event_device_removed));
     try expectValue(@as(u32, 3), asU32(tactus.event_control));
     try expectValue(@as(u32, 4), asU32(tactus.event_axis));
+    try expectValue(@as(u32, 5), asU32(tactus.event_contact));
+    try expectValue(@as(u32, 6), asU32(tactus.event_gesture));
+    try expectValue(@as(u32, 7), asU32(tactus.event_text));
+    try expectValue(@as(u32, 1 << 2), asU32(tactus.cap_contacts));
+    try expectValue(@as(u32, 1 << 3), asU32(tactus.cap_gestures));
+    try expectValue(@as(u32, 1 << 4), asU32(tactus.cap_text));
+    try expectValue(@as(u32, 1 << 5), asU32(tactus.cap_output));
     try expectValue(@as(u32, 1), asU32(tactus.event_flag_synthetic));
     try expectValue(@as(u32, 2), asU32(tactus.event_flag_resync));
     try expectValue(@as(i32, 1 << 30), tactus.axis_full_scale);
@@ -159,6 +184,7 @@ test "version constants, events, and helpers are exposed" {
         .role = tactus.role_none,
         .value = 0,
         .frame = 0,
+        .data = .{ .codepoint = 0 },
     };
     try std.testing.expect(tactus.eventIsDeviceAdded(&event));
     try std.testing.expect(!tactus.eventIsDeviceRemoved(&event));
@@ -173,9 +199,39 @@ test "version constants, events, and helpers are exposed" {
     try std.testing.expect(tactus.eventIsControl(&event));
     event.type = tactus.event_axis;
     try std.testing.expect(tactus.eventIsAxis(&event));
+    event.type = tactus.event_contact;
+    try std.testing.expect(tactus.eventIsContact(&event));
+    event.type = tactus.event_gesture;
+    try std.testing.expect(tactus.eventIsGesture(&event));
+    event.type = tactus.event_text;
+    try std.testing.expect(tactus.eventIsText(&event));
     event.flags = tactus.event_flag_synthetic | tactus.event_flag_resync;
     try std.testing.expect(tactus.eventIsSynthetic(&event));
     try std.testing.expect(tactus.eventIsResync(&event));
+}
+
+test "gamepad labels and output enums are exposed" {
+    try std.testing.expectEqualStrings(
+        "A",
+        tactus.gamepadButtonLabel(
+            tactus.role_gamepad_south,
+            tactus.gamepad_layout_xbox,
+        ).?,
+    );
+    try std.testing.expectEqualStrings(
+        "Cross",
+        tactus.gamepadButtonLabel(
+            tactus.role_gamepad_south,
+            tactus.gamepad_layout_playstation,
+        ).?,
+    );
+    try std.testing.expect(
+        tactus.gamepadButtonLabel(
+            tactus.role_gamepad_south,
+            tactus.gamepad_layout_generic,
+        ) != null,
+    );
+    try expectValue(@as(u32, 2), asU32(tactus.output_kind_led));
 }
 
 test "fake generic devices, frames, capture neutralization, and resync" {
@@ -283,6 +339,9 @@ test "fake generic devices, frames, capture neutralization, and resync" {
         .name = &dev_name,
         .controls = &controls,
         .control_count = controls.len,
+        .max_contacts = 0,
+        .outputs = null,
+        .output_count = 0,
     };
 
     const id = try addDevice(handle, &desc);
@@ -505,6 +564,9 @@ test "device snapshots survive removal and handle destruction" {
         .name = "Owned Keyboard",
         .controls = &controls,
         .control_count = controls.len,
+        .max_contacts = 0,
+        .outputs = null,
+        .output_count = 0,
     };
     const id = try addDevice(handle, &desc);
     const list = tactus.loadDevices(handle) orelse return error.UnexpectedNull;

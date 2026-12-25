@@ -1,14 +1,15 @@
 # Generic input details
 
-Tactus exposes one backend-independent model: devices contain controls, and the
-input stream carries timestamped topology, control, and axis events.  This
-document records the details behind the README: fixed-point normalization,
-control encoding, semantic roles, backend mapping matrices, ownership and
-threading rules, and current platform limitations.
+Tactus exposes one backend-independent model: devices contain controls and
+optional outputs, and the input stream carries timestamped topology, control,
+axis, contact, gesture, and optional text events.  This document records the
+details behind the README: fixed-point normalization, control encoding,
+semantic roles, backend mapping matrices, ownership and threading rules, and
+current platform limitations.
 
 The public contract is declared in [`include/tactus.h`](../include/tactus.h)
 and documented in the section 3 manual pages.  Backend behavior below
-describes Tactus 0.2.0; deferred surfaces are listed at the end.
+describes Tactus 0.3.0; platform boundaries are listed at the end.
 
 ## Model and metadata
 
@@ -18,6 +19,26 @@ a kernel input node, or a virtual device.  `device_id` is nonzero and
 session-local.  `class_flags` are hints (`KEYBOARD`, `POINTER`, `GAMEPAD`,
 `JOYSTICK`, `MULTI_AXIS`, `TABLET`, `MEDIA`, `SWITCH`, `OTHER`) and do not
 replace control metadata.
+
+Devices may also advertise writable outputs in `tactus_device_info.outputs`
+(`tactus_output_info` entries with one-based `id`, `kind`, ranges, HID/native
+aliases, optional exact `report_size`, and a name).  Output writes are
+asynchronous best-effort commands executed on the backend input thread.
+
+Events are plain `tactus_event` records.  In addition to scalar
+control/axis values, `tactus_event.data` is a union holding:
+
+| Event type | Payload | Units |
+|---|---|---|
+| `TACTUS_EVENT_CONTACT` (5) | `data.contact` (`tactus_contact_event`) | `x`/`y`/`pressure` in `0..FULL_SCALE`; `tilt_x`/`tilt_y` in `-FULL_SCALE..FULL_SCALE`; phases BEGIN/UPDATE/END/CANCEL; tool finger/pen/eraser/palm/unknown. |
+| `TACTUS_EVENT_GESTURE` (6) | `data.gesture` (`tactus_gesture_event`) | `kind` also copied to `event.value`; `x`/`y`/`delta_x`/`delta_y` and scale use `FULL_SCALE` as 1.0; rotation is millidegrees; `fingers` is the contact count. |
+| `TACTUS_EVENT_TEXT` (7) | `data.codepoint` | One valid Unicode scalar value (never zero or a surrogate).  Platform dead-key composition is applied by backends that offer `TACTUS_CAP_TEXT`; full IME/composition stays with the focused application. |
+
+Contact lifecycle is device-local: a contact ID starts with BEGIN, may receive
+UPDATEs, and finishes with END or CANCEL.  Capture loss and device removal
+synthesize CANCEL events for active contacts with
+`TACTUS_EVENT_FLAG_SYNTHETIC`.  A device's `max_contacts` gives the supported
+simultaneous contact slots (core cap 64).
 
 Each `tactus_control_info` describes one addressable control:
 
@@ -232,17 +253,17 @@ backend exposes it.
 | Wayland | Unaccelerated libinput `dx/dy`, rounded to integer counts | 5 pointer buttons (`BTN_LEFT/RIGHT/MIDDLE/SIDE/EXTRA` roles) | Wheel v120 events -> `WHEEL_X/Y` in 120-unit steps; finger/continuous scroll axes -> separate continuous-scroll controls in continuous relative units, never invented detents; only nonzero axis deltas are emitted | Tablet tool axes only (X/Y, pressure, distance, tilt); no ordinary mouse absolute axes | None | Lid/tablet-mode switches; keypad-slide switch exposed without a semantic role |
 | X11 | XI2 raw motion; relative valuators become pointer-style relative axes; pointer class selects pointer X/Y roles | Buttons 1/2/3/8/9 map to the 5 roles; other buttons without a role stay generic.  Buttons 4–7 are wheel buttons, not button controls | Scroll-class valuators scale `120 / increment` into `WHEEL_X/Y`; if no scroll class exists, buttons 4–7 produce ±120 wheel deltas on press (4/5 vertical, 6/7 horizontal) | Absolute valuators (`max > min`) normalized linearly into `0..FULL_SCALE`, or `±FULL_SCALE` when bipolar; no HID usage alias | None | None |
 | Win32 | Raw mouse relative `lLastX/lLastY`; reports with `MOUSE_MOVE_ABSOLUTE` ignore motion | 5 standard mouse button flags mapped to pointer button roles | Raw `RI_MOUSE_WHEEL`/`RI_MOUSE_HWHEEL` signed deltas passed through in raw units; may be smaller than 120 | Parsed HID Generic Desktop axes use `IsAbsolute`; absolute caps normalize if not overridden; standard aggregate mouse ignores absolute motion | Parsed HID Generic Desktop Hat Switch normalized to `0..8` | None as a dedicated switch class; HID button/consumer caps may still appear as generic buttons |
-| macOS | Relative pointer HID X/Y elements | HID button uses 1..5 map to left/right/middle/back/forward | HID Wheel and consumer AC Pan use `×120` scaling into wheel roles; relative axis deltas otherwise preserved | Non-relative input elements normalize; bipolar target uses `±FULL_SCALE`; digitizer axes normalize but currently have no semantic role | HID hat elements map `0..7` raw to `1..8` with neutral `0` | None |
+| macOS | Relative pointer HID X/Y elements | HID button uses 1..5 map to left/right/middle/back/forward | HID Wheel and consumer AC Pan use `×120` scaling into wheel roles; relative axis deltas otherwise preserved | Non-relative input elements normalize; bipolar target uses `±FULL_SCALE`; digitizer axes normalize and also feed contact events when a contact collection is present | HID hat elements map `0..7` raw to `1..8` with neutral `0` | None |
 
 #### Gamepad and joystick mapping
 
 | Backend | Gamepad buttons | Gamepad/joystick axes | Notes |
 |---|---|---|---|
 | evdev | Linux `BTN_SOUTH/EAST/WEST/NORTH`, D-pad, shoulder, trigger, stick, Start/Select/Mode map to the gamepad roles; generic joystick buttons remain generic | Non-MT absolute axes on gamepad/joystick/multi-axis devices receive gamepad or joystick roles according to device class; hats pair as above | Device class is inferred from key/axis sets; generic controls get descriptive names |
-| Wayland | Not mapped as gamepads | Not mapped | libinput pointer/keyboard/switch/tablet path only |
+| Wayland | Not mapped as gamepads | Not mapped | libinput pointer/keyboard/switch/tablet/touch path only |
 | X11 | No dedicated gamepad-button table; XI2 buttons without a pointer role remain generic/native | XI2 valuators are normalized relative/absolute generic axes; pointer/floating devices get pointer roles by label/fallback | Generic XI2 devices and valuators are still exposed; no XInput-only protocol |
-| Win32 | Parsed HID Button page gamepad controls map usages 1..11 to gamepad button roles; generic HID buttons otherwise keep `NONE` | Generic Desktop X/Y/RX/RY/Z/RZ on gamepad/joystick/multi-axis collections map to gamepad/joystick axis roles; triggers on Z/RZ for gamepad | Standard XInput-only gamepads that expose no Raw Input HID collection are not covered |
-| macOS | HID button page on gamepad collections maps uses 1..11 to gamepad roles | Generic Desktop X/Y/RX/RY/Z/RZ map to gamepad/joystick roles; joystick/multi-axis slider/dial/wheel map to joystick roles | Requires Input Monitoring; GameController-only devices are not covered |
+| Win32 | Parsed HID Button page gamepad controls map usages 1..11 to gamepad button roles; generic HID buttons otherwise keep `NONE`; dynamic XInput adapter exposes 14 standard buttons; dynamic WinRT adapter exposes 14 standard buttons plus 4 paddles | Generic Desktop X/Y/RX/RY/Z/RZ on gamepad/joystick/multi-axis collections map to gamepad/joystick axis roles; triggers on Z/RZ for gamepad; XInput and WinRT expose bipolar sticks and unilateral triggers | XInput devices are enumerated via dynamically loaded `xinput1_4`/`xinput1_3`/`xinput9_1_0`; WinRT `Windows.Gaming.Input.Gamepad` devices are polled through dynamically loaded `combase`; both expose a RUMBLE output (WinRT maps left/right motors and leaves trigger motors idle) |
+| macOS | HID button page on gamepad collections maps usages 1..11 to gamepad roles; GameController adapter exposes standard buttons | Generic Desktop X/Y/RX/RY/Z/RZ map to gamepad/joystick roles; joystick/multi-axis slider/dial/wheel map to joystick roles; GameController exposes bipolar sticks and unilateral triggers | Requires Input Monitoring for IOHID devices; GameController (`GCController`) devices are polled through a dynamic Objective-C runtime adapter; no GameController haptics/rumble |
 
 #### HID parsing (Windows and macOS)
 
@@ -267,26 +288,41 @@ capture-entry work cannot accept pre-capture raw input.
 
 macOS uses `IOHIDManager` with a matching list of Generic Desktop
 pointer/mouse/keyboard/keypad/joystick/gamepad/multi-axis/system-control and
-Consumer Control/Digitizer usages.  It enumerates input elements on each
-device, builds a per-device element hash table for constant-time callback
-lookup, seeds initial values for non-relative controls, emits value-callback
-changes, suppresses unchanged stateful duplicates, and handles device
-matching/removal for hotplug.  Capture-entry flush discards queued callbacks
-without updating the stateful baseline, so the next live value still emits.
-HID usages that have no trusted role remain available through metadata/native
-codes; non-US `#` (`0x32`) has no role, while `0x31` and `0x64` map to
-`BACKSLASH`.
+Consumer Control/Digitizer (generic, pen, touch screen, touch pad) usages.  It
+enumerates input elements on each device, builds a per-device element hash
+table for constant-time callback lookup, seeds initial values for non-relative
+controls, emits value-callback changes, suppresses unchanged stateful
+duplicates, and handles device matching/removal for hotplug.  Capture-entry
+flush discards queued callbacks without updating the stateful baseline, so the
+next live value still emits.  HID usages that have no trusted role remain
+available through metadata/native codes; non-US `#` (`0x32`) has no role,
+while `0x31` and `0x64` map to `BACKSLASH`.  Digitizer collections with contact
+collections and tip/range/contact-ID elements additionally drive contact
+lifecycles.  Output/feature HID elements expose LED and raw report outputs.
+GameController framework controllers are polled via the Objective-C runtime
+and exposed as gamepad devices.
+
+### Contacts, gestures, text, and outputs
+
+| Backend | Contacts | Gestures | Text | Outputs |
+|---|---|---|---|---|
+| evdev | Protocol-B multi-touch slots (`ABS_MT_*`) -> normalized contacts | None | None (physical roles only) | Keyboard LEDs (`EV_LED`) and force-feedback rumble (`EVIOCSFF`/`EV_FF`) |
+| Wayland | libinput touch slots and tablet tool contact -> normalized contacts | Touchpad swipe, pinch, and hold phases | None (physical roles only) | Keyboard LEDs and rumble through the device's evdev node |
+| X11 | XI2 2.2 touch events when the server supports 2.2 | None | XIM/XLookupString active-layout text with dead-key composition; XLookupString fallback | None |
+| Win32 | HID digitizer touch/pen collections -> contacts | None | Standard raw keyboard press -> `ToUnicodeEx` active-layout text with dead-key state | Writable HID LED and output/feature report elements; XInput and WinRT left/right-motor rumble |
+| macOS | Digitizer finger/pen collections -> normalized contacts | None | Active-layout `UCKeyTranslate` text with dead-key state and surrogate pairs | HID LED values and output/feature reports (no rumble) |
+| fake | Test command API | Test command API | Test command API | Test command API (scalar, rumble, report) |
 
 ## Capabilities, hotplug, and state queries
 
 | Backend | `flags` | Hotplug behavior | State query / resync | Main limitations |
 |---|---|---|---|---|
-| evdev | `HOTPLUG \| STATE_QUERY` | inotify device discovery and removal | Capture-entry `EVIOCGKEY/GSW/GABS` state; `SYN_DROPPED` resync | Needs `/dev/input` permission; no device grab; kernel nodes/virtual devices included; `ABS_MT_*` and touch/tool pseudo-buttons skipped; no output |
-| Wayland | `HOTPLUG` | libinput device added/removed | None; no synthetic capture-entry resync | libinput 1.19+ and libudev; bus metadata only when built against libinput 1.26+; needs `/dev/input` permission; no Wayland global raw protocol; no gamepads/joysticks/touch/gestures |
-| X11 | `HOTPLUG` | XI2 hierarchy/device-change rescans; dynamic slave/floating enumeration | None | XInput2 2.1 required; raw events are server/focus dependent; no state query; touch/gestures not modeled; scroll is derived from valuators/buttons; runtime rescan failures skip failed devices |
-| Win32 | `HOTPLUG` | `WM_INPUT_DEVICE_CHANGE` triggers HID rescan; paths reconcile reissued handles | None | One Raw Input class registration per window/process conflicts with other consumers; standard mouse ignores absolute reports; raw wheel may be sub-detent; no XInput/WinRT/touch/vendor protocols |
-| macOS | `HOTPLUG` | IOHIDManager device matching/removal callbacks | None | Input Monitoring permission required on 10.15+ (older macOS runs without that check); no touch/gestures; no AppKit/GameController-only devices; no state query |
-| fake | `HOTPLUG \| STATE_QUERY` | Deterministic test commands | Explicit resync command | Test-only; never selected by `AUTO` |
+| evdev | `HOTPLUG \| STATE_QUERY \| CONTACTS \| OUTPUT` | inotify device discovery and removal | Capture-entry `EVIOCGKEY/GSW/GABS` state; `SYN_DROPPED` resync | Needs `/dev/input` permission; no device grab; kernel nodes/virtual devices included; no text/gestures/feature reports |
+| Wayland | `HOTPLUG \| CONTACTS \| GESTURES \| OUTPUT` | libinput device added/removed | None; no synthetic capture-entry resync | libinput 1.19+ and libudev; bus metadata only when built against libinput 1.26+; needs `/dev/input` permission; no Wayland global raw protocol; no gamepads/joysticks/text |
+| X11 | `HOTPLUG \| CONTACTS \| TEXT` | XI2 hierarchy/device-change rescans; dynamic slave/floating enumeration | None | XInput2 2.1 required (touch needs 2.2); raw events are server/focus dependent; no state query, gestures, or outputs; scroll is derived from valuators/buttons; full IME is outside Tactus |
+| Win32 | `HOTPLUG \| CONTACTS \| TEXT \| OUTPUT` | `WM_INPUT_DEVICE_CHANGE` triggers HID rescan; paths reconcile reissued handles | None | One Raw Input class registration per window/process conflicts with other consumers; standard mouse ignores absolute reports; raw wheel may be sub-detent; XInput and WinRT adapters are dynamic; no gestures or full IME |
+| macOS | `HOTPLUG \| CONTACTS \| TEXT \| OUTPUT` | IOHIDManager device matching/removal callbacks; GameController polling | None | Input Monitoring permission required on 10.15+ (older macOS runs without that check); no gestures, rumble, or AppKit-only devices |
+| fake | `HOTPLUG \| STATE_QUERY \| CONTACTS \| GESTURES \| TEXT \| OUTPUT` | Deterministic test commands | Explicit resync command | Test-only; never selected by `AUTO` |
 
 Backend selection is fixed per handle.  `TACTUS_BACKEND_AUTO` chooses the
 platform native backend on Windows/macOS; on Linux/Unix it chooses Wayland
@@ -343,18 +379,48 @@ chosen one fails to initialize.
   capacity; `tactus_unload_devices(NULL)` and `tactus_destroy(NULL)` are
   no-ops.
 
-## Deferred and out-of-scope surfaces
+## Contacts, gestures, text, outputs, and labels
 
-Touch and pen contact tracking, slots/phases, pressure/tilt contact
-coordinate spaces, and multi-touch aggregates are not exposed as ordinary
-axes or events in 0.2.0.  Gestures (libinput gestures, compositor/OS
-gestures, trackpad gestures) are deferred.  Output features (rumble, LEDs,
-force feedback, feature/output reports, configuration writes), gamepad label
-databases, active keyboard-layout translation, text/IME/dead-key handling,
-and optional adapters such as XInput/WinRT Gaming Input or macOS
-GameController are separate layers outside the raw input transport.  Devices
-visible only through those adapters (for example XInput-only controllers or
-frame-only pointer/touch APIs) are not exposed by the current backends.
+Tactus 0.3.0 exposes the previously deferred surfaces through backend-gated
+capability flags:
+
+- `TACTUS_CAP_CONTACTS` and `TACTUS_CAP_GESTURES` are advertised only by
+  backends that translate native touch/gesture or digitizer contact data.
+  Backends without a native gesture protocol leave gesture events disabled
+  rather than guessing.  Unsupported devices are skipped cleanly.
+- `TACTUS_CAP_TEXT` is advertised only where the backend translates physical
+  keys through the active platform layout, including platform dead-key state
+  (X11, Win32, and macOS).  Text is emitted as one Unicode scalar per
+  `TACTUS_EVENT_TEXT` event, including surrogate-pair decoding on Windows and
+  macOS.  Full IME candidate/composition handling cannot be owned by a
+  headless raw-input transport and remains with the focused application.
+  Backends without layout translation (evdev and Wayland) continue to expose
+  physical roles only.
+- `TACTUS_CAP_OUTPUT` is advertised only when a backend implements
+  asynchronous device output operations.  `tactus_set_output` writes declared
+  LED/scalar outputs, `tactus_rumble` queues force-feedback intensity/duration,
+  and `tactus_send_output_report` sends declared feature/output reports with
+  exact `report_size` validation.  Requests are queued to the input thread and
+  are best effort; hardware/backend failures after queuing are not reported
+  synchronously.  Outputs that a device or OS does not expose are absent from
+  device metadata and rejected by the public API.
+- `tactus_gamepad_button_label(role, layout)` is a headless display helper
+  independent of backend metadata.  It returns layout-specific labels for
+  standard gamepad roles (generic, Xbox, PlayStation, Nintendo) or `NULL` for
+  roles/layouts without a label; applications should still compare physical
+  roles for binding logic.  Arbitrary/vendor controls remain available through
+  control metadata and native/HID identifiers.
+- Platform adapters (Windows XInput and WinRT Gaming Input loaded dynamically,
+  and macOS GameController through the Objective-C runtime) expose supported
+  controllers as ordinary gamepad devices with the same generic roles.
+  Windows XInput controllers expose rumble with duration emulated on the input
+  thread; Windows WinRT gamepads expose left/right-motor vibration with
+  duration emulated (trigger motors remain idle); macOS GameController
+  controllers currently expose buttons and axes only.  AppKit-only devices
+  remain outside the library.
+- Per-backend runtime hardware coverage still varies with the operating
+  system, drivers, permissions, and the device's native protocol; see the
+  capability table above and the README known issues.
 
 ## Verification notes
 
@@ -376,8 +442,11 @@ result for each available row (or note that it was not tested):
 | Scenario | Windows Raw Input | Linux X11 | Linux Wayland | Linux evdev | macOS IOHID |
 |---|---|---|---|---|---|
 | Keyboard/mouse relative motion, buttons, physical key roles | Pending hardware | Pending session | Pending session | Pending real device | Pending hardware |
-| HID gamepad/joystick buttons, hats, and axes | Pending hardware | Generic XI2 only | Not mapped in 0.2.0 | uinput gamepad/hat/axis tests; pending real device | Pending hardware |
+| HID gamepad/joystick buttons, hats, and axes | Raw HID + dynamic XInput/WinRT adapters; pending hardware | Generic XI2 only | libinput pointer/tablet/touch; no gamepad roles | uinput gamepad/hat/axis tests; pending real device | Raw HID + GameController adapter; pending hardware |
 | Media buttons / consumer controls | Pending hardware | Physical key mapping | Physical Linux mapping | Unit mapping tests only | Pending hardware |
+| Touch/pen contacts and gestures | HID digitizer contacts; pending hardware | XI2 2.2 contacts; pending session | Touch/tablet contacts and swipe/pinch/hold; pending session | uinput MT/contact tests; pending real device | Digitizer contacts; pending hardware |
+| Active-layout text and dead keys | Pending hardware | Pending session | Not advertised | Not advertised | Pending hardware |
+| LED/rumble/report outputs | HID LED/report + XInput/WinRT rumble; pending hardware | Not advertised | Evdev-node LED/FF pending session | uinput LED/FF tests; pending real device | HID LED/report pending hardware |
 | Absolute device/tablet controls where available | Pending hardware | Pending session | Tablet tool/pad pending session | uinput absolute-axis tests; pending tablet | Pending hardware |
 | Hotplug add/remove | Pending hardware | Pending session | Pending session | uinput add/remove; pending real device | Pending hardware |
 | Capture loss neutralization and resync | Core fake tests; pending hardware | Core fake tests; no state query | Core fake tests; no state query | Fake and uinput tests | Core fake tests; no state query |

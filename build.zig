@@ -80,6 +80,11 @@ fn addPlatformBackend(
             module.addCMacro("TACTUS_HAS_MACOS", "1");
             module.linkFramework("IOKit", .{});
             module.linkFramework("CoreFoundation", .{});
+            module.linkFramework("Carbon", .{});
+            module.linkFramework("CoreServices", .{});
+            module.linkFramework("Foundation", .{});
+            module.linkFramework("GameController", .{});
+            module.linkSystemLibrary("objc", .{});
         },
         else => {},
     }
