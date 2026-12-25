@@ -825,7 +825,7 @@ static int evdev_register_device(tactus *core, evdev_device *dev) {
             code, &role, &usage_page, &usage);
         if (category == EVDEV_KEY_CATEGORY_NONE) continue;
 
-        const char *name = "Button";
+        const char *name;
         switch (category) {
             case EVDEV_KEY_CATEGORY_KEYBOARD:
                 name = role == TACTUS_ROLE_NONE ? "Key" : "Keyboard Key";
@@ -855,7 +855,8 @@ static int evdev_register_device(tactus *core, evdev_device *dev) {
                 name = "Button";
                 break;
             default:
-                continue;
+                name = "Button";
+                break;
         }
 
         char dynamic_name[48];

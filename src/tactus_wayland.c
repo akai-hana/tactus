@@ -662,7 +662,10 @@ static int wayland_register_device(
     };
     dev.token = tactus_core_register_device(core, &desc);
     free(descs);
-    if (!dev.token) goto fail;
+    if (!dev.token) {
+        wayland_free_device(&dev);
+        return -1;
+    }
     st->devices[st->device_count++] = dev;
     return 0;
 
@@ -1210,6 +1213,21 @@ static int wayland_start(tactus *core, char *err, size_t err_cap) {
         wayland_destroy_state(st);
         return -1;
     }
+    if (pipe(st->wake_pipe) != 0) {
+        snprintf(err, err_cap, "Wayland: cannot create wake pipe");
+        wayland_destroy_state(st);
+        return -1;
+    }
+    for (int i = 0; i < 2; ++i) {
+        const int flags = fcntl(st->wake_pipe[i], F_GETFL, 0);
+        if (flags >= 0) {
+            (void)fcntl(st->wake_pipe[i], F_SETFL, flags | O_NONBLOCK);
+        }
+        const int fdflags = fcntl(st->wake_pipe[i], F_GETFD, 0);
+        if (fdflags >= 0) {
+            (void)fcntl(st->wake_pipe[i], F_SETFD, fdflags | FD_CLOEXEC);
+        }
+    }
 
     core->backend = st;
 
@@ -1236,23 +1254,6 @@ static int wayland_start(tactus *core, char *err, size_t err_cap) {
         core->backend = NULL;
         wayland_destroy_state(st);
         return -1;
-    }
-
-    if (pipe(st->wake_pipe) != 0) {
-        snprintf(err, err_cap, "Wayland: cannot create wake pipe");
-        core->backend = NULL;
-        wayland_destroy_state(st);
-        return -1;
-    }
-    for (int i = 0; i < 2; ++i) {
-        const int flags = fcntl(st->wake_pipe[i], F_GETFL, 0);
-        if (flags >= 0) {
-            (void)fcntl(st->wake_pipe[i], F_SETFL, flags | O_NONBLOCK);
-        }
-        const int fdflags = fcntl(st->wake_pipe[i], F_GETFD, 0);
-        if (fdflags >= 0) {
-            (void)fcntl(st->wake_pipe[i], F_SETFD, fdflags | FD_CLOEXEC);
-        }
     }
     return 0;
 }

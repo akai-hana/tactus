@@ -1647,15 +1647,15 @@ static void win32_handle_keyboard(
         core, st->keyboard_token, tactus_now_ns(), 0, &entry, 1);
 }
 
-static void win32_handle_raw_input(
-    tactus *core, win32_state *st, HRAWINPUT raw_handle) {
+static const RAWINPUT *win32_read_raw_input(
+    win32_state *st, HRAWINPUT raw_handle) {
     UINT size = 0;
     const UINT queried = GetRawInputData(
         raw_handle, RID_INPUT, NULL, &size, (UINT)sizeof(RAWINPUTHEADER));
-    if (queried == (UINT)-1 || size < sizeof(RAWINPUTHEADER)) return;
+    if (queried == (UINT)-1 || size < sizeof(RAWINPUTHEADER)) return NULL;
     if ((size_t)size > st->raw_capacity) {
         BYTE *grown = (BYTE *)realloc(st->raw_buffer, size);
-        if (!grown) return;
+        if (!grown) return NULL;
         st->raw_buffer = grown;
         st->raw_capacity = size;
     }
@@ -1663,8 +1663,14 @@ static void win32_handle_raw_input(
     const UINT got = GetRawInputData(
         raw_handle, RID_INPUT, st->raw_buffer, &copied,
         (UINT)sizeof(RAWINPUTHEADER));
-    if (got == (UINT)-1 || got < sizeof(RAWINPUTHEADER)) return;
-    const RAWINPUT *raw = (const RAWINPUT *)st->raw_buffer;
+    if (got == (UINT)-1 || got < sizeof(RAWINPUTHEADER)) return NULL;
+    return (const RAWINPUT *)st->raw_buffer;
+}
+
+static void win32_handle_raw_input(
+    tactus *core, win32_state *st, HRAWINPUT raw_handle) {
+    const RAWINPUT *raw = win32_read_raw_input(st, raw_handle);
+    if (!raw) return;
     if (raw->header.dwType == RIM_TYPEMOUSE) {
         win32_handle_mouse(core, st, &raw->data.mouse);
     } else if (raw->header.dwType == RIM_TYPEKEYBOARD) {
@@ -1698,7 +1704,7 @@ static LRESULT CALLBACK win32_window_proc(
         if (st && st->core) {
             win32_handle_raw_input(st->core, st, (HRAWINPUT)lp);
         }
-        return 0;
+        return DefWindowProcW(hwnd, msg, wp, lp);
     }
     if (msg == WM_INPUT_DEVICE_CHANGE) {
         (void)wp;
@@ -1826,6 +1832,23 @@ static void win32_flush(tactus *core) {
     if (!core) return;
     win32_state *st = (win32_state *)core->backend;
     if (!st) return;
+    MSG message;
+    while (PeekMessageW(&message, NULL, 0, 0, PM_REMOVE)) {
+        if (message.message == WM_QUIT) {
+            PostQuitMessage((int)message.wParam);
+            break;
+        }
+        if (message.message == WM_INPUT) {
+            (void)win32_read_raw_input(st, (HRAWINPUT)message.lParam);
+            if (st->hwnd) {
+                (void)DefWindowProcW(
+                    st->hwnd, message.message, message.wParam, message.lParam);
+            }
+            continue;
+        }
+        TranslateMessage(&message);
+        DispatchMessageW(&message);
+    }
     for (size_t i = 0; i < st->hid_count; ++i) {
         win32_hid_device *device = &st->hid_devices[i];
         device->frame_count = 0;

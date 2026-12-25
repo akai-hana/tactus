@@ -178,12 +178,20 @@ uint64_t tactus_ring_dropped(const tactus_ring *ring);
 
 /* Core registration and input submission (input thread, or fake setup before
  * start). Registration allocates a stable token and queues DEVICE_ADDED after
- * the device is visible to snapshots. Unregistration queues optional synthetic
- * neutralization followed by DEVICE_REMOVED after removing the snapshot entry.
+ * the device is visible to snapshots. Deferred registration makes the device
+ * visible without publishing topology yet; startup paths publish ADDED once
+ * initialization succeeds or discard it silently on failure. Unregistration
+ * queues optional synthetic neutralization followed by DEVICE_REMOVED after
+ * removing the snapshot entry.
  * submit_frame with timestamp_ns == 0 uses tactus_now_ns() and frame == 0
  * assigns the next per-device sequence number. */
 tactus_device_token *tactus_core_register_device(
     tactus *core, const tactus_device_desc *desc);
+tactus_device_token *tactus_core_register_device_deferred(
+    tactus *core, const tactus_device_desc *desc);
+void tactus_core_publish_device_added(
+    tactus *core, tactus_device_token *device);
+int tactus_core_discard_device(tactus *core, tactus_device_token *device);
 int tactus_core_unregister_device(tactus *core, tactus_device_token *device);
 void tactus_core_submit_frame(
     tactus *core,

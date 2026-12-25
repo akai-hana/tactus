@@ -200,7 +200,7 @@ static int x11_find_scroll_class(
 }
 
 static int x11_register_info(
-    tactus *core, x11_state *st, const XIDeviceInfo *info) {
+    tactus *core, x11_state *st, const XIDeviceInfo *info, int deferred) {
     if (!info || !info->enabled) return 0;
     if (info->use != XISlavePointer && info->use != XISlaveKeyboard &&
         info->use != XIFloatingSlave) {
@@ -521,9 +521,14 @@ static int x11_register_info(
         .controls = descs,
         .control_count = (uint32_t)count,
     };
-    tactus_device_token *token = tactus_core_register_device(core, &desc);
+    tactus_device_token *token = deferred
+        ? tactus_core_register_device_deferred(core, &desc)
+        : tactus_core_register_device(core, &desc);
     free(descs);
-    if (!token) goto fail;
+    if (!token) {
+        free(maps);
+        return -1;
+    }
     st->devices[st->device_count++] = (x11_device){
         .deviceid = info->deviceid,
         .token = token,
@@ -555,7 +560,8 @@ static void x11_remove_device_at(
     }
 }
 
-static int x11_rescan(tactus *core, x11_state *st, int rebuild_all) {
+static int x11_rescan(
+    tactus *core, x11_state *st, int rebuild_all, int deferred) {
     int count = 0;
     XIDeviceInfo *infos = XIQueryDevice(st->dpy, XIAllDevices, &count);
     if (!infos) return -1;
@@ -580,7 +586,7 @@ static int x11_rescan(tactus *core, x11_state *st, int rebuild_all) {
                 continue;
             }
         }
-        if (x11_register_info(core, st, info) != 0) result = -1;
+        if (x11_register_info(core, st, info, deferred) != 0) result = -1;
     }
 
     if (!rebuild_all) {
@@ -679,14 +685,22 @@ static int x11_start(tactus *core, char *err, size_t err_cap) {
     }
     XSync(dpy, False);
 
-    if (x11_rescan(core, st, 1) != 0) {
+    if (x11_rescan(core, st, 1, 1) != 0) {
         snprintf(err, err_cap, "X11: device enumeration failed");
         while (st->device_count > 0) {
-            x11_remove_device_at(core, st, st->device_count - 1, 1);
+            x11_device *device = &st->devices[st->device_count - 1];
+            if (device->token) tactus_core_discard_device(core, device->token);
+            free(device->controls);
+            memset(device, 0, sizeof(*device));
+            --st->device_count;
         }
         free(st->devices);
+        st->devices = NULL;
         x11_free_state(st);
         return -1;
+    }
+    for (size_t i = 0; i < st->device_count; ++i) {
+        tactus_core_publish_device_added(core, st->devices[i].token);
     }
 
     core->backend = st;
@@ -798,12 +812,12 @@ static void handle_xevent(tactus *core, x11_state *st, XEvent *event) {
 
     const int evtype = event->xcookie.evtype;
     if (evtype == XI_HierarchyChanged) {
-        (void)x11_rescan(core, st, 0);
+        (void)x11_rescan(core, st, 0, 0);
         XFreeEventData(st->dpy, &event->xcookie);
         return;
     }
     if (evtype == XI_DeviceChanged) {
-        (void)x11_rescan(core, st, 1);
+        (void)x11_rescan(core, st, 1, 0);
         XFreeEventData(st->dpy, &event->xcookie);
         return;
     }

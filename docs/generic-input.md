@@ -261,7 +261,9 @@ stateful control to zero and is ignored for relative controls.  Absolute caps
 are normalized and relative caps preserve deltas.  After capture flush, the
 first HID report records neutral zero baselines without emitting zero events
 for absent buttons/axes; non-neutral values present in that report still
-emit, and later transitions back to zero are preserved.
+emit, and later transitions back to zero are preserved.  Windows capture flush
+also consumes and discards queued `WM_INPUT` reports from the thread queue so
+capture-entry work cannot accept pre-capture raw input.
 
 macOS uses `IOHIDManager` with a matching list of Generic Desktop
 pointer/mouse/keyboard/keypad/joystick/gamepad/multi-axis/system-control and
@@ -281,7 +283,7 @@ codes; non-US `#` (`0x32`) has no role, while `0x31` and `0x64` map to
 |---|---|---|---|---|
 | evdev | `HOTPLUG \| STATE_QUERY` | inotify device discovery and removal | Capture-entry `EVIOCGKEY/GSW/GABS` state; `SYN_DROPPED` resync | Needs `/dev/input` permission; no device grab; kernel nodes/virtual devices included; `ABS_MT_*` and touch/tool pseudo-buttons skipped; no output |
 | Wayland | `HOTPLUG` | libinput device added/removed | None; no synthetic capture-entry resync | libinput 1.19+ and libudev; needs `/dev/input` permission; no Wayland global raw protocol; no gamepads/joysticks/touch/gestures |
-| X11 | `HOTPLUG` | XI2 hierarchy/device-change rescans; dynamic slave/floating enumeration | None | XInput2 2.1 required; raw events are server/focus dependent; no state query; touch/gestures not modeled; scroll is derived from valuators/buttons |
+| X11 | `HOTPLUG` | XI2 hierarchy/device-change rescans; dynamic slave/floating enumeration | None | XInput2 2.1 required; raw events are server/focus dependent; no state query; touch/gestures not modeled; scroll is derived from valuators/buttons; runtime rescan failures skip failed devices |
 | Win32 | `HOTPLUG` | `WM_INPUT_DEVICE_CHANGE` triggers HID rescan; paths reconcile reissued handles | None | One Raw Input class registration per window/process conflicts with other consumers; standard mouse ignores absolute reports; raw wheel may be sub-detent; no XInput/WinRT/touch/vendor protocols |
 | macOS | `HOTPLUG` | IOHIDManager device matching/removal callbacks | None | Input Monitoring permission required on 10.15+; no touch/gestures; no AppKit/GameController-only devices; no state query |
 | fake | `HOTPLUG \| STATE_QUERY` | Deterministic test commands | Explicit resync command | Test-only; never selected by `AUTO` |
@@ -315,7 +317,9 @@ chosen one fails to initialize.
   `tactus_find_control` return `NULL` for ID zero.
 - **Snapshots and hotplug:** a device is registered before `DEVICE_ADDED` is
   published; removal unregisters it before/around `DEVICE_REMOVED` so stale
-  IDs are unambiguous.
+  IDs are unambiguous. Backend startup publishes `DEVICE_ADDED` only after
+  initialization succeeds; a failed startup discards deferred registrations
+  without emitting topology events.
 - **Events:** one timestamp is shared by all controls from one report;
   per-device `frame` groups report entries and increments per submitted frame.
   Tactus never converts raw control values into actions, deadzones, or layout

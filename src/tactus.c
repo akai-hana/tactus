@@ -396,7 +396,7 @@ static void neutralize_all_devices(tactus *core) {
     core_lock_release(core->device_lock);
 }
 
-tactus_device_token *tactus_core_register_device(
+tactus_device_token *tactus_core_register_device_deferred(
     tactus *core, const tactus_device_desc *desc) {
     if (!core || !desc || !core->device_lock) return NULL;
 
@@ -424,19 +424,57 @@ tactus_device_token *tactus_core_register_device(
     device->id = id;
     core->devices[core->device_count++] = device;
     core_lock_release(core->device_lock);
+    return device;
+}
 
+void tactus_core_publish_device_added(
+    tactus *core, tactus_device_token *device) {
+    if (!core || !device) return;
     const tactus_event added = {
         .timestamp_ns = tactus_now_ns(),
         .type = TACTUS_EVENT_DEVICE_ADDED,
         .flags = 0,
-        .device_id = id,
+        .device_id = device->id,
         .control_id = 0,
         .role = TACTUS_ROLE_NONE,
         .value = 0,
         .frame = 0,
     };
     ring_emit(core, &added);
+}
+
+tactus_device_token *tactus_core_register_device(
+    tactus *core, const tactus_device_desc *desc) {
+    tactus_device_token *device = tactus_core_register_device_deferred(core, desc);
+    if (device) tactus_core_publish_device_added(core, device);
     return device;
+}
+
+int tactus_core_discard_device(
+    tactus *core, tactus_device_token *device) {
+    if (!core || !device || device->owner != core || !core->device_lock) {
+        return -1;
+    }
+
+    core_lock_acquire(core->device_lock);
+    size_t index = core->device_count;
+    for (size_t i = 0; i < core->device_count; ++i) {
+        if (core->devices[i] == device) {
+            index = i;
+            break;
+        }
+    }
+    if (index == core->device_count) {
+        core_lock_release(core->device_lock);
+        return -1;
+    }
+    for (size_t i = index + 1; i < core->device_count; ++i) {
+        core->devices[i - 1] = core->devices[i];
+    }
+    --core->device_count;
+    core_lock_release(core->device_lock);
+    free_device_token(device);
+    return 0;
 }
 
 int tactus_core_unregister_device(

@@ -989,6 +989,62 @@ static int test_removal_rules(void) {
 /* Frame submission, normalization, per-device frame sequences              */
 /* ------------------------------------------------------------------------- */
 
+static int test_deferred_registration(void) {
+    tactus *t = tactus_create(TACTUS_BACKEND_NONE);
+    CHECK(t != NULL);
+    tactus_event events[8];
+    const tactus_control_desc control = {
+        .kind = TACTUS_CONTROL_KIND_BUTTON,
+        .role = TACTUS_ROLE_GAMEPAD_SOUTH,
+        .min_value = 0,
+        .max_value = 1,
+        .neutral_value = 0,
+        .name = "button",
+    };
+    const tactus_device_desc desc = {
+        .class_flags = TACTUS_DEVICE_CLASS_GAMEPAD,
+        .name = "Deferred",
+        .controls = &control,
+        .control_count = 1,
+    };
+
+    tactus_device_token *first =
+        tactus_core_register_device_deferred(t, &desc);
+    CHECK(first != NULL);
+    tactus_device_list *list = tactus_load_devices(t);
+    CHECK(list != NULL && list->count == 1);
+    CHECK(list->items[0].id == tactus_core_device_id(first));
+    tactus_unload_devices(list);
+    CHECK_EQ(tactus_drain(t, events, ARRAY_LEN(events)), 0);
+
+    tactus_core_publish_device_added(t, first);
+    CHECK_EQ(tactus_drain(t, events, ARRAY_LEN(events)), 1);
+    CHECK(expect_event(&events[0], TACTUS_EVENT_DEVICE_ADDED, 0,
+                       tactus_core_device_id(first), 0, TACTUS_ROLE_NONE, 0, 0));
+
+    tactus_device_token *second =
+        tactus_core_register_device_deferred(t, &desc);
+    CHECK(second != NULL);
+    CHECK(tactus_core_device_id(second) != tactus_core_device_id(first));
+    list = tactus_load_devices(t);
+    CHECK(list != NULL && list->count == 2);
+    tactus_unload_devices(list);
+    CHECK_EQ(tactus_core_discard_device(t, second), 0);
+    CHECK_EQ(tactus_core_discard_device(t, second), -1);
+    list = tactus_load_devices(t);
+    CHECK(list != NULL && list->count == 1);
+    tactus_unload_devices(list);
+    CHECK_EQ(tactus_drain(t, events, ARRAY_LEN(events)), 0);
+
+    const uint32_t first_id = tactus_core_device_id(first);
+    CHECK_EQ(tactus_core_unregister_device(t, first), 0);
+    CHECK_EQ(tactus_drain(t, events, ARRAY_LEN(events)), 1);
+    CHECK(expect_event(&events[0], TACTUS_EVENT_DEVICE_REMOVED, 0,
+                       first_id, 0, TACTUS_ROLE_NONE, 0, 0));
+    tactus_destroy(t);
+    return 0;
+}
+
 static int test_normalization_and_frames(void) {
     tactus *t = new_fake();
     CHECK(t != NULL);
@@ -2430,6 +2486,7 @@ int main(void) {
         {"ring", test_ring},
         {"device_snapshots", test_device_snapshots},
         {"removal_rules", test_removal_rules},
+        {"deferred_registration", test_deferred_registration},
         {"normalization_and_frames", test_normalization_and_frames},
         {"capture_and_resync", test_capture_and_resync},
         {"capture_rapid_reentry", test_capture_rapid_reentry},
