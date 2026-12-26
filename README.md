@@ -22,6 +22,8 @@ When no backend is available or backend initialization fails, `tact_create` retu
 
 > [!NOTE]
 > Tactus hasn't been extensively tested on platforms other than Linux. \
+> CI compiles the Windows and macOS builds and runs the portable core and
+> mapping tests, but their hardware backends are not yet hardware-verified.
 > Testers, issues, and PRs for Windows and macOS are very welcome.
 >
 > PRs for bindings to other languages are also appreciated.
