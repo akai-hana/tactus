@@ -51,17 +51,17 @@ directly.
 .PP
 The public surface consists of:
 .BR tact_create (3),
-.BR tact_destroy (3),
-.BR tact_capabilities_get (3),
+.BR tact_destroy (),
+.BR tact_capabilities_get (),
 .BR tact_set_capture (3),
 .BR tact_drain (3),
 .BR tact_dropped_count (3),
 .BR tact_now_ns (3),
 .BR tact_load_devices (3),
-.BR tact_unload_devices (3),
-.BR tact_find_device (3),
-.BR tact_find_control (3),
-.BR tact_find_control_by_role (3),
+.BR tact_unload_devices (),
+.BR tact_find_device (),
+.BR tact_find_control (),
+.BR tact_find_control_by_role (),
 .BR tact_set_output (3),
 .BR tact_rumble (3),
 .BR tact_send_output_report (3),
@@ -165,7 +165,7 @@ deliver device addition and removal events during the handle lifetime.
 .BR tact_load_devices (3)
 returns an owned, deep-copied snapshot of all devices and controls currently
 registered.  Snapshots remain valid until
-.BR tact_unload_devices (3)
+.BR tact_unload_devices ()
 even if the handle is destroyed.  Snapshot control values are updated when
 accepted input enters the core, not when events are drained, so a snapshot can
 already reflect values whose events are still queued.
@@ -183,7 +183,7 @@ order by
 .SS Backends and availability
 Requesting a backend selects one of these values; the resolved backend is
 reported in
-.BR tact_capabilities_get (3).
+.BR tact_capabilities_get ().
 .TP
 .B TACT_BACKEND_NONE
 Null backend (value 0).  The handle is valid but has no devices, no events,
@@ -357,7 +357,7 @@ in the Tactus source distribution.  The man pages state the portable contract.
 .TP
 .BR tact_create (3)
 and
-.BR tact_destroy (3)
+.BR tact_destroy ()
 One owner thread, at startup and shutdown.  They must not race with other calls
 on the same handle.
 .TP
@@ -373,7 +373,7 @@ Exactly one consumer thread at a time on a handle.
 Any thread while the handle is alive.  Each returned snapshot is independently
 owned by the caller and can be read or unloaded without holding the handle.
 .TP
-.BR tact_capabilities_get (3),
+.BR tact_capabilities_get (),
 .BR tact_dropped_count (3),
 .BR tact_now_ns (3)
 Safe to call from any thread while the relevant handle is alive (or without a

@@ -55,7 +55,7 @@ be included.  Fields are:
 Non-zero session-scoped device identifier matching
 .I tact_event.device_id
 on events and usable with
-.BR tact_find_device (3).
+.BR tact_find_device ().
 IDs are assigned monotonically for the handle, are not product identities, and
 must not be assumed stable across sessions or processes.
 .TP
@@ -109,7 +109,7 @@ is zero.  Each entry's
 .I id
 is its dense one-based device-local control identifier.  The array and its
 strings are owned by the snapshot and valid until
-.BR tact_unload_devices (3).
+.BR tact_unload_devices ().
 .PP
 .I tact_device_list
 holds a complete device snapshot:
@@ -127,7 +127,7 @@ entries, or
 when
 .I count
 is zero.  The array is owned by the snapshot; free it only with
-.BR tact_unload_devices (3).
+.BR tact_unload_devices ().
 .PP
 The
 .I tact_device_class
@@ -203,15 +203,15 @@ creating a snapshot is reported by
 returning
 .BR NULL .
 Passing invalid or out-of-range IDs to
-.BR tact_find_device (3)
+.BR tact_find_device ()
 returns
 .BR NULL .
 .SH BEHAVIOR
 Device metadata is a snapshot copy independent of the handle.  It remains
 valid after hotplug changes and after
-.BR tact_destroy (3),
+.BR tact_destroy (),
 until the snapshot is unloaded with
-.BR tact_unload_devices (3).
+.BR tact_unload_devices ().
 Device identifiers are aliases for the session-scoped
 .I device_id
 used by events; they are not cross-session handles.  Backend coverage and
@@ -225,7 +225,7 @@ A snapshot may be loaded from any thread while the handle is alive and is
 then owned by the caller.  Read-only access from multiple threads is safe only
 while no thread unloads or mutates the snapshot.  Pointers into the snapshot
 remain valid until
-.BR tact_unload_devices (3),
+.BR tact_unload_devices (),
 which must not race with readers.
 .SH SEE ALSO
 .BR tact (3),

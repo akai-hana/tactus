@@ -145,7 +145,7 @@ is safe and does nothing.
 Snapshots are deep copies: strings and control arrays belong to the returned
 list and remain readable after new hotplug events, after the handle's registry
 changes, and even after
-.BR tact_destroy (3)
+.BR tact_destroy ()
 destroys the handle, until
 .BR tact_unload_devices ()
 is called.  Multiple snapshots loaded at different times are independent and

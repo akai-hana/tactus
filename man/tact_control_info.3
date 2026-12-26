@@ -109,7 +109,7 @@ represents.  Fields are:
 Device-local, dense, one-based control identifier matching
 .I tact_event.control_id
 and usable with
-.BR tact_find_control (3).
+.BR tact_find_control ().
 ID zero is never valid.  The same numeric ID has no meaning on another device
 and is not stable across sessions or backend hotplug.
 .TP
@@ -249,7 +249,7 @@ existing numeric values are not renumbered when new roles are added.
 .B TACT_ROLE_NONE
 has value 0 and means no standard role.  Applications may compare event roles
 directly with these constants or call
-.BR tact_find_control_by_role (3),
+.BR tact_find_control_by_role (),
 which returns the first matching control.  The standard roles are:
 .TP
 .B Pointer roles
@@ -468,9 +468,9 @@ and IME composition are outside Tactus.
 .PP
 Snapshot fields are a deep-copied view at load time.  Names, units, and
 control arrays remain valid until
-.BR tact_unload_devices (3),
+.BR tact_unload_devices (),
 including after
-.BR tact_destroy (3).
+.BR tact_destroy ().
 Controls are the source of truth rather than device class hints; multiple
 controls may share metadata roles only if the backend reports them so, and
 role lookup returns the first match in control order.

@@ -5,11 +5,28 @@ TACT_GESTURE_NONE, TACT_GESTURE_TAP, TACT_GESTURE_DOUBLE_TAP,
 TACT_GESTURE_HOLD, TACT_GESTURE_SWIPE, TACT_GESTURE_PINCH,
 TACT_GESTURE_ROTATE, TACT_GESTURE_PHASE_BEGIN,
 TACT_GESTURE_PHASE_UPDATE, TACT_GESTURE_PHASE_END,
-TACT_GESTURE_PHASE_CANCEL, fingers, delta_x, delta_y, rotation
-\- recognized gesture phase events
+TACT_GESTURE_PHASE_CANCEL, kind, fingers, x, y, delta_x,
+delta_y, scale, rotation \- recognized gesture phase events
 .SH SYNOPSIS
 .nf
 .B #include <tactus.h>
+
+typedef enum tact_gesture_kind {
+    TACT_GESTURE_NONE = 0,
+    TACT_GESTURE_TAP = 1,
+    TACT_GESTURE_DOUBLE_TAP = 2,
+    TACT_GESTURE_HOLD = 3,
+    TACT_GESTURE_SWIPE = 4,
+    TACT_GESTURE_PINCH = 5,
+    TACT_GESTURE_ROTATE = 6
+} tact_gesture_kind;
+
+typedef enum tact_gesture_phase {
+    TACT_GESTURE_PHASE_BEGIN = 1,
+    TACT_GESTURE_PHASE_UPDATE = 2,
+    TACT_GESTURE_PHASE_END = 3,
+    TACT_GESTURE_PHASE_CANCEL = 4
+} tact_gesture_phase;
 
 typedef struct tact_gesture_event {
     tact_gesture_kind kind;
@@ -28,14 +45,46 @@ Gesture events are carried in
 .IR tact_event.data.gesture
 with
 .I tact_event.value
-equal to the gesture kind.  Kinds cover tap, double tap, hold, swipe, pinch,
-and rotate; phases are BEGIN, UPDATE, END, and CANCEL.  Positions and deltas
-use
-.B TACT_AXIS_FULL_SCALE
-as 1.0; pinch scale represents 1.0 as FULL_SCALE and rotation is in
-millidegrees.  Backends advertise
+equal to the gesture kind.  Kinds are NONE (0), TAP (1), DOUBLE_TAP (2),
+HOLD (3), SWIPE (4), PINCH (5), and ROTATE (6); phases are BEGIN (1),
+UPDATE (2), END (3), and CANCEL (4).  Backends advertise
 .B TACT_CAP_GESTURES
 only when native platform gestures are translated.
+.PP
+The fields of
+.I tact_gesture_event
+are:
+.TP
+.I kind
+One of the
+.I tact_gesture_kind
+values above.
+.TP
+.I phase
+One of the
+.I tact_gesture_phase
+values above.
+.TP
+.I fingers
+Number of active touch fingers involved in the gesture.
+.TP
+.I x ", " .I y
+Normalized fixed-point gesture position, with
+.B TACT_AXIS_FULL_SCALE
+representing 1.0.
+.TP
+.I delta_x ", " .I delta_y
+Normalized fixed-point movement delta since the previous update, with
+.B TACT_AXIS_FULL_SCALE
+representing 1.0.
+.TP
+.I scale
+Normalized pinch scale, with
+.B TACT_AXIS_FULL_SCALE
+representing 1.0.
+.TP
+.I rotation
+Signed rotation delta in millidegrees.
 .SH SEE ALSO
 .BR tact_event (3),
 .BR tact_create (3)

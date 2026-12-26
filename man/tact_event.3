@@ -146,7 +146,7 @@ Unknown bits must be ignored by callers.
 Non-zero session-scoped device identifier matching
 .I tact_device_info.id
 and
-.BR tact_find_device (3).
+.BR tact_find_device ().
 Device IDs are not stable across sessions and are not product identities.
 .TP
 .I control_id
@@ -154,7 +154,7 @@ Zero for device addition/removal events.  For control and axis events, the
 device-local one-based control identifier matching
 .I tact_control_info.id
 and
-.BR tact_find_control (3).
+.BR tact_find_control ().
 It is opaque outside its device.
 .TP
 .I role

@@ -74,7 +74,7 @@ The only public error condition is a
 pointer, reported as \-1.  No errno value is set as part of the contract.
 Failure of the input thread to wake is not reported as a return error; backend
 startup failures are reflected in
-.BR tact_capabilities_get (3)
+.BR tact_capabilities_get ()
 when the handle is created.
 .SH BEHAVIOR
 Transitions are processed by the input thread, which also performs the backend
@@ -97,7 +97,7 @@ input thread, so the input thread promptly observes the change without
 blocking the caller until processing completes.  Calling from the consumer
 thread is permitted, but calling from multiple threads without external
 synchronization is not safe and must not race with
-.BR tact_destroy (3).
+.BR tact_destroy ().
 .SH SEE ALSO
 .BR tact (3),
 .BR tact_create (3),

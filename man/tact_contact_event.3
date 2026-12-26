@@ -11,6 +11,21 @@ tilt_y \- touch and pen contact events
 .nf
 .B #include <tactus.h>
 
+typedef enum tact_contact_phase {
+    TACT_CONTACT_PHASE_BEGIN = 1,
+    TACT_CONTACT_PHASE_UPDATE = 2,
+    TACT_CONTACT_PHASE_END = 3,
+    TACT_CONTACT_PHASE_CANCEL = 4
+} tact_contact_phase;
+
+typedef enum tact_contact_tool {
+    TACT_CONTACT_TOOL_UNKNOWN = 0,
+    TACT_CONTACT_TOOL_FINGER = 1,
+    TACT_CONTACT_TOOL_PEN = 2,
+    TACT_CONTACT_TOOL_ERASER = 3,
+    TACT_CONTACT_TOOL_PALM = 4
+} tact_contact_tool;
+
 typedef struct tact_contact_event {
     uint32_t contact_id;
     tact_contact_phase phase;
@@ -25,26 +40,46 @@ typedef struct tact_contact_event {
 .SH DESCRIPTION
 Contact events deliver normalized touch/pen lifecycle data in
 .IR tact_event.data.contact .
-.I contact_id
-identifies an active contact while it is down; a contact must begin before
-it can update or end.  Phases are BEGIN, UPDATE, END, and CANCEL.  CANCEL is
-also emitted synthetically with
+The phases are BEGIN (1), UPDATE (2), END (3), and CANCEL (4).  A contact must
+begin before it can update or end.  CANCEL is also emitted synthetically with
 .B TACT_EVENT_FLAG_SYNTHETIC
 when capture is lost or the device is removed.
 .PP
-Coordinates
-.I x
-and
-.I y
-are fixed-point from 0 through
-.BR TACT_AXIS_FULL_SCALE .
-Pressure uses the same unilateral range.  Tilt fields are signed from
-.BR \-TACT_AXIS_FULL_SCALE " through " TACT_AXIS_FULL_SCALE .
-.I tool
-is finger, pen, eraser, palm, or unknown.  A backend advertises contact
-support only when it maps its native contacts and sets the device
+The tools are UNKNOWN (0), FINGER (1), PEN (2), ERASER (3), and PALM (4).
+A backend advertises contact support only when it maps its native contacts
+and sets the device
 .I max_contacts
 limit.
+.PP
+The fields of
+.I tact_contact_event
+are:
+.TP
+.I contact_id
+Active contact identifier, local to the device and valid until the contact
+ends or is cancelled.
+.TP
+.I phase
+One of the
+.I tact_contact_phase
+values above.
+.TP
+.I tool
+One of the
+.I tact_contact_tool
+values above.
+.TP
+.I x ", " .I y
+Normalized fixed-point coordinates from 0 through
+.BR TACT_AXIS_FULL_SCALE .
+.TP
+.I pressure
+Normalized fixed-point pressure from 0 through
+.BR TACT_AXIS_FULL_SCALE .
+.TP
+.I tilt_x ", " .I tilt_y
+Normalized fixed-point tilt from
+.BR \-TACT_AXIS_FULL_SCALE " through " TACT_AXIS_FULL_SCALE .
 .SH SEE ALSO
 .BR tact_event (3),
 .BR tact_device_info (3),

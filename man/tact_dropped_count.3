@@ -56,7 +56,7 @@ Safe to call from any thread while the handle is alive, including
 concurrently with the input thread, capture changes, draining, and snapshot
 loading.  It uses an atomic read and requires no external lock; it must not
 race with
-.BR tact_destroy (3).
+.BR tact_destroy ().
 .SH SEE ALSO
 .BR tact (3),
 .BR tact_drain (3),
