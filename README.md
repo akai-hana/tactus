@@ -183,7 +183,7 @@ or pkg-config:
 cc app.c $(pkg-config --cflags --libs tactus)
 ```
 
-The repository ships 17 section 3 man pages under `man/`, one per function group or public type. Constants, enumerators, and struct fields are documented together on their parent type pages (for example `tact_control_role` roles and control fields on `tact_control_info.3`, event constants and helpers on `tact_event.3`). CMake installs them by default when `TACTUS_INSTALL_MAN` is `ON` (`ON` by default) into `${CMAKE_INSTALL_MANDIR}/man3`, and the Zig build installs them into `share/man/man3`. With the default `/usr/local` prefix:
+The repository ships one consolidated section 3 man page under `man/tact.3`, documenting the full public API with sections for types, functions, behavior, threading, and a complete example. CMake installs it by default when `TACTUS_INSTALL_MAN` is `ON` (`ON` by default) into `${CMAKE_INSTALL_MANDIR}/man3`, and the Zig build installs it into `share/man/man3`. With the default `/usr/local` prefix:
 
 ```sh
 MANPATH=/usr/local/share/man man 3 tact

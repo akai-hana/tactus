@@ -71,8 +71,6 @@ jobs:
           test -f zig-install/lib/libtactus.a
           test -f zig-install/include/tactus.h
           test -f zig-install/share/man/man3/tact.3
-          test -f zig-install/share/man/man3/tact_load_devices.3
-          test -f zig-install/share/man/man3/tact_event.3
 
   sanitizers:
     name: Linux ${{ matrix.sanitizer }}
