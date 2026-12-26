@@ -39,10 +39,9 @@ When no backend is available or backend initialization fails, `tact_create` retu
 - [Generic input API](#generic-input-api)
 - [Behavior](#behavior)
 - [Contributing](#contributing)
+- [Versioning, ABI, and security](#versioning-abi-and-security)
 - [Motivations](#motivations)
 - [License](#license)
-- Detailed reference: [Generic input details](docs/generic-input.md) — normalization math, role tables, mapping matrices, backend conventions, and ownership details.
-- Release policy: [Versioning, ABI stability, and release policy](docs/stability.md) and [Security policy](SECURITY.md).
 
 ## Devices, controls, and events
 
@@ -62,7 +61,7 @@ A gamepad is a device with button, hat, and stick-axis controls. Pressing a game
 
 Controls are the source of truth; device class flags are hints for filtering or UI. Device and control IDs are scoped to one handle/session and do not identify the same product in another run. On the simple path, compare an event's `role` directly with `TACT_ROLE_*` constants. Load device metadata only when you need custom/arbitrary controls, value ranges, names, or a hotplug inventory.
 
-See [Generic input details](docs/generic-input.md) for exact normalization formulas, the full semantic role tables, backend mapping matrices, and platform conventions.
+The public contract is defined by `include/tactus.h` and `tact(3)`.
 
 ## Features
 
@@ -131,9 +130,9 @@ The exact current coverage differs by backend. All backends share the same gener
 
 **Cross-platform notes**
 
-- Backends advertise only capabilities they implement: `TACT_CAP_CONTACTS` on evdev, Wayland, X11, Win32, macOS, and fake; `TACT_CAP_GESTURES` on Wayland and fake; `TACT_CAP_TEXT` on X11, Win32, macOS, and fake; `TACT_CAP_OUTPUT` on evdev, Wayland, Win32, macOS, and fake. See [Generic input details](docs/generic-input.md) for the exact per-backend contract.
+- Backends advertise only capabilities they implement: `TACT_CAP_CONTACTS` on evdev, Wayland, X11, Win32, macOS, and fake; `TACT_CAP_GESTURES` on Wayland and fake; `TACT_CAP_TEXT` on X11, Win32, macOS, and fake; `TACT_CAP_OUTPUT` on evdev, Wayland, Win32, macOS, and fake. See the backend descriptions above for each backend's contract.
 - `tact_gamepad_button_label` is a headless label helper independent of backend coverage; all semantic roles remain available even where a platform has no label mapping or no backend emits that role.
-- Not every defined semantic role is emitted by every backend; see [Generic input details](docs/generic-input.md) for current coverage.
+- Not every defined semantic role is emitted by every backend; check the backend coverage descriptions above.
 
 ## Build
 
@@ -529,7 +528,7 @@ Tactus has one flat C API in `<tactus.h>`:
 
 The common path is `tact_create`, `tact_set_capture`, and `tact_drain`. Standard controls are identified directly by `tact_event.role`; load a device snapshot when you need arbitrary-control metadata, ranges, names, or device inventories.
 
-Public value structs and enums include `tact_event`, `tact_event_data`, `tact_contact_event`, `tact_gesture_event`, `tact_event_type`, `tact_contact_phase`, `tact_contact_tool`, `tact_gesture_kind`, `tact_gesture_phase`, `tact_device_list`, `tact_device_info`, `tact_control_info`, `tact_output_info`, `tact_output_kind`, `tact_capabilities`, `tact_backend`, `tact_device_class`, `tact_control_kind`, `tact_control_role`, `tact_gamepad_layout`, device class flags, control flags, and event flags. See [Generic input details](docs/generic-input.md) for the full conceptual and mapping reference.
+Public value structs and enums include `tact_event`, `tact_event_data`, `tact_contact_event`, `tact_gesture_event`, `tact_event_type`, `tact_contact_phase`, `tact_contact_tool`, `tact_gesture_kind`, `tact_gesture_phase`, `tact_device_list`, `tact_device_info`, `tact_control_info`, `tact_output_info`, `tact_output_kind`, `tact_capabilities`, `tact_backend`, `tact_device_class`, `tact_control_kind`, `tact_control_role`, `tact_gamepad_layout`, device class flags, control flags, and event flags. The header and `tact(3)` define each type and value.
 
 ## Behavior
 
@@ -591,7 +590,7 @@ A device snapshot contains `tact_device_list { count, items }` and deep-owned `t
 | Relative axis | Raw integer delta in the metadata unit. Mouse motion preserves counts; wheels use 120 units per detent (with high-resolution v120 where available). Relative axes are not stored in snapshots. |
 | Absolute axis | Fixed-point normalized value. Bipolar axes use `[-TACT_AXIS_FULL_SCALE, +TACT_AXIS_FULL_SCALE]`; unilateral axes use `[0, TACT_AXIS_FULL_SCALE]`, where `TACT_AXIS_FULL_SCALE = 1 << 30` (`1073741824`). |
 
-Absolute normalization is integer linear scaling with nearest-integer rounding and saturation: clamp raw to the logical range, map linearly to the target range, round ties by incrementing when `2 * remainder >= logical_span`, and add the target minimum. No deadzone, acceleration, smoothing, or calibration is applied. A physical rest position is not guaranteed to be exactly zero on an asymmetric or imperfectly centered device; higher layers may calibrate using metadata and observed neutral values. See [Generic input details](docs/generic-input.md#absolute-axis-normalization) for the exact formula and examples.
+Absolute normalization is integer linear scaling with nearest-integer rounding and saturation: clamp raw to the logical range, map linearly to the target range, round ties by incrementing when `2 * remainder >= logical_span`, and add the target minimum. No deadzone, acceleration, smoothing, or calibration is applied. A physical rest position is not guaranteed to be exactly zero on an asymmetric or imperfectly centered device; higher layers may calibrate using metadata and observed neutral values.
 
 ### Capture, hotplug, snapshots, and overflow
 
@@ -616,7 +615,7 @@ Keyboard roles identify physical key positions (USB HID keyboard usages / physic
 | Win32 | VKey plus scan code/`RI_KEY_E0` disambiguation -> physical role; standard aggregate metadata `native_type = 2` (keyboard), `native_code` is the HID keyboard usage, `usage_page = 0x07`, and `usage` is that HID usage. Raw HID keyboard controls use `native_type = 3` (HID) and `native_code = (usage_page << 16) \| usage`. |
 | macOS | USB HID keyboard-page usage -> physical role; metadata `native_type = 1` (HID), `native_code = (usage_page << 16) \| usage`, `usage_page = 0x07`, and `usage` is the HID usage. |
 
-See [Generic input details](docs/generic-input.md#hid-and-physical-keyboard-matrices) for the full key matrices and backend conventions.
+Physical key identity follows the table above across backends; active-layout text is provided separately where `TACT_CAP_TEXT` is advertised.
 
 ### Backends
 
@@ -651,11 +650,28 @@ Backend selection:
 
 ## Versioning, ABI, and security
 
-Tactus 1.0.0 is the first stable API/ABI release. Version 1.x keeps the public
-C API, public data layouts, enum numeric values, and exported symbol set
-compatible; fix releases and minor releases only add API in compatible ways.
-See [docs/stability.md](docs/stability.md) for the versioning, ABI, platform
-support, and release policy, and [SECURITY.md](SECURITY.md) for how to report
+Tactus 1.0.0 is the first stable API/ABI release. The public interface is the
+declarations in `include/tactus.h` documented by `tact(3)`. Semantic versioning
+(MAJOR.MINOR.PATCH) applies. For the 1.x line:
+
+- Existing public functions keep their names, signatures, calling convention, and documented behavior. New functions may be added in minor releases; nothing is removed or incompatibly changed before 2.0.0.
+- Public enum constants and macros keep their numeric values and meanings; new values use unused explicit numbers or bits.
+- Existing public struct and union sizes, field order, field types, and alignment stay unchanged. New data uses new types or functions rather than adding fields to existing public structs.
+- On Unix, shared libraries use `SOVERSION` 1 (`libtactus.so.1`); the package/library name remains `tactus` and the header remains `<tactus.h>`.
+- Internal implementation symbols and test hooks are private and hidden from the shared-library ABI; only public `TACT_API` functions are exported and checked against the export allowlist.
+
+A major version bump is required to remove or rename public declarations or to
+change public layouts, numeric constants, or behavior incompatibly. Release
+tags are created only after static/shared CMake tests, sanitizers, Zig tests,
+install/consumer smoke, man-page coverage/lint, and the export check pass.
+
+Runtime verification is currently uneven: Linux evdev has automated
+core/fake/uinput tests, while X11, Wayland, Windows, and macOS backends are
+compile/unit-tested in CI and still need hardware verification on real
+sessions/devices. Those backends are supported by design and compilation but
+are not hardware-certified yet; test reports are welcome.
+
+See [SECURITY.md](SECURITY.md) for supported versions and how to report
 vulnerabilities privately.
 
 ## Contributing
