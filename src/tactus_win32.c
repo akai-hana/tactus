@@ -107,14 +107,6 @@ enum {
 #define WIN32_GD_DPAD_LEFT 0x93u
 
 #define WIN32_CONSUMER_CONTROL 0x01u
-#define WIN32_CONSUMER_AC_PAN 0x0238u
-#define WIN32_CONSUMER_NEXT 0xB5u
-#define WIN32_CONSUMER_PREVIOUS 0xB6u
-#define WIN32_CONSUMER_STOP 0xB7u
-#define WIN32_CONSUMER_PLAY_PAUSE 0xCDu
-#define WIN32_CONSUMER_MUTE 0xE2u
-#define WIN32_CONSUMER_VOLUME_UP 0xE9u
-#define WIN32_CONSUMER_VOLUME_DOWN 0xEAu
 
 #define WIN32_DIGITIZER_PEN 0x02u
 #define WIN32_DIGITIZER_TOUCH_SCREEN 0x04u
@@ -595,187 +587,21 @@ tactus_control_role tactus_win32_raw_key_role(
 /* ------------------------------------------------------------------------- */
 /* HID usage mapping and device classification.                              */
 
-typedef struct win32_key_usage {
-    tactus_control_role role;
-    uint32_t usage;
-} win32_key_usage;
-
-/* Physical HID keyboard usages (Keyboard/Keypad page 0x07). These identifiers
- * are layout independent; no active-layout text translation is performed. */
-static const win32_key_usage win32_key_usages[] = {
-    { TACTUS_ROLE_KEY_A, 0x04u }, { TACTUS_ROLE_KEY_B, 0x05u },
-    { TACTUS_ROLE_KEY_C, 0x06u }, { TACTUS_ROLE_KEY_D, 0x07u },
-    { TACTUS_ROLE_KEY_E, 0x08u }, { TACTUS_ROLE_KEY_F, 0x09u },
-    { TACTUS_ROLE_KEY_G, 0x0Au }, { TACTUS_ROLE_KEY_H, 0x0Bu },
-    { TACTUS_ROLE_KEY_I, 0x0Cu }, { TACTUS_ROLE_KEY_J, 0x0Du },
-    { TACTUS_ROLE_KEY_K, 0x0Eu }, { TACTUS_ROLE_KEY_L, 0x0Fu },
-    { TACTUS_ROLE_KEY_M, 0x10u }, { TACTUS_ROLE_KEY_N, 0x11u },
-    { TACTUS_ROLE_KEY_O, 0x12u }, { TACTUS_ROLE_KEY_P, 0x13u },
-    { TACTUS_ROLE_KEY_Q, 0x14u }, { TACTUS_ROLE_KEY_R, 0x15u },
-    { TACTUS_ROLE_KEY_S, 0x16u }, { TACTUS_ROLE_KEY_T, 0x17u },
-    { TACTUS_ROLE_KEY_U, 0x18u }, { TACTUS_ROLE_KEY_V, 0x19u },
-    { TACTUS_ROLE_KEY_W, 0x1Au }, { TACTUS_ROLE_KEY_X, 0x1Bu },
-    { TACTUS_ROLE_KEY_Y, 0x1Cu }, { TACTUS_ROLE_KEY_Z, 0x1Du },
-    { TACTUS_ROLE_KEY_1, 0x1Eu }, { TACTUS_ROLE_KEY_2, 0x1Fu },
-    { TACTUS_ROLE_KEY_3, 0x20u }, { TACTUS_ROLE_KEY_4, 0x21u },
-    { TACTUS_ROLE_KEY_5, 0x22u }, { TACTUS_ROLE_KEY_6, 0x23u },
-    { TACTUS_ROLE_KEY_7, 0x24u }, { TACTUS_ROLE_KEY_8, 0x25u },
-    { TACTUS_ROLE_KEY_9, 0x26u }, { TACTUS_ROLE_KEY_0, 0x27u },
-    { TACTUS_ROLE_KEY_ENTER, 0x28u },
-    { TACTUS_ROLE_KEY_ESCAPE, 0x29u },
-    { TACTUS_ROLE_KEY_BACKSPACE, 0x2Au },
-    { TACTUS_ROLE_KEY_TAB, 0x2Bu },
-    { TACTUS_ROLE_KEY_SPACE, 0x2Cu },
-    { TACTUS_ROLE_KEY_MINUS, 0x2Du },
-    { TACTUS_ROLE_KEY_EQUAL, 0x2Eu },
-    { TACTUS_ROLE_KEY_LEFT_BRACKET, 0x2Fu },
-    { TACTUS_ROLE_KEY_RIGHT_BRACKET, 0x30u },
-    { TACTUS_ROLE_KEY_BACKSLASH, 0x31u },
-    { TACTUS_ROLE_KEY_SEMICOLON, 0x33u },
-    { TACTUS_ROLE_KEY_APOSTROPHE, 0x34u },
-    { TACTUS_ROLE_KEY_GRAVE, 0x35u },
-    { TACTUS_ROLE_KEY_COMMA, 0x36u },
-    { TACTUS_ROLE_KEY_PERIOD, 0x37u },
-    { TACTUS_ROLE_KEY_SLASH, 0x38u },
-    { TACTUS_ROLE_KEY_CAPS_LOCK, 0x39u },
-    { TACTUS_ROLE_KEY_F1, 0x3Au }, { TACTUS_ROLE_KEY_F2, 0x3Bu },
-    { TACTUS_ROLE_KEY_F3, 0x3Cu }, { TACTUS_ROLE_KEY_F4, 0x3Du },
-    { TACTUS_ROLE_KEY_F5, 0x3Eu }, { TACTUS_ROLE_KEY_F6, 0x3Fu },
-    { TACTUS_ROLE_KEY_F7, 0x40u }, { TACTUS_ROLE_KEY_F8, 0x41u },
-    { TACTUS_ROLE_KEY_F9, 0x42u }, { TACTUS_ROLE_KEY_F10, 0x43u },
-    { TACTUS_ROLE_KEY_F11, 0x44u }, { TACTUS_ROLE_KEY_F12, 0x45u },
-    { TACTUS_ROLE_KEY_PRINT_SCREEN, 0x46u },
-    { TACTUS_ROLE_KEY_SCROLL_LOCK, 0x47u },
-    { TACTUS_ROLE_KEY_PAUSE, 0x48u },
-    { TACTUS_ROLE_KEY_INSERT, 0x49u },
-    { TACTUS_ROLE_KEY_HOME, 0x4Au },
-    { TACTUS_ROLE_KEY_PAGE_UP, 0x4Bu },
-    { TACTUS_ROLE_KEY_DELETE, 0x4Cu },
-    { TACTUS_ROLE_KEY_END, 0x4Du },
-    { TACTUS_ROLE_KEY_PAGE_DOWN, 0x4Eu },
-    { TACTUS_ROLE_KEY_RIGHT, 0x4Fu },
-    { TACTUS_ROLE_KEY_LEFT, 0x50u },
-    { TACTUS_ROLE_KEY_DOWN, 0x51u },
-    { TACTUS_ROLE_KEY_UP, 0x52u },
-    { TACTUS_ROLE_KEY_NUM_LOCK, 0x53u },
-    { TACTUS_ROLE_KEY_KP_DIVIDE, 0x54u },
-    { TACTUS_ROLE_KEY_KP_MULTIPLY, 0x55u },
-    { TACTUS_ROLE_KEY_KP_SUBTRACT, 0x56u },
-    { TACTUS_ROLE_KEY_KP_ADD, 0x57u },
-    { TACTUS_ROLE_KEY_KP_ENTER, 0x58u },
-    { TACTUS_ROLE_KEY_KP_1, 0x59u },
-    { TACTUS_ROLE_KEY_KP_2, 0x5Au },
-    { TACTUS_ROLE_KEY_KP_3, 0x5Bu },
-    { TACTUS_ROLE_KEY_KP_4, 0x5Cu },
-    { TACTUS_ROLE_KEY_KP_5, 0x5Du },
-    { TACTUS_ROLE_KEY_KP_6, 0x5Eu },
-    { TACTUS_ROLE_KEY_KP_7, 0x5Fu },
-    { TACTUS_ROLE_KEY_KP_8, 0x60u },
-    { TACTUS_ROLE_KEY_KP_9, 0x61u },
-    { TACTUS_ROLE_KEY_KP_0, 0x62u },
-    { TACTUS_ROLE_KEY_KP_DECIMAL, 0x63u },
-    { TACTUS_ROLE_KEY_MENU, 0x65u },
-    { TACTUS_ROLE_KEY_LEFT_CONTROL, 0xE0u },
-    { TACTUS_ROLE_KEY_LEFT_SHIFT, 0xE1u },
-    { TACTUS_ROLE_KEY_LEFT_ALT, 0xE2u },
-    { TACTUS_ROLE_KEY_LEFT_SUPER, 0xE3u },
-    { TACTUS_ROLE_KEY_RIGHT_CONTROL, 0xE4u },
-    { TACTUS_ROLE_KEY_RIGHT_SHIFT, 0xE5u },
-    { TACTUS_ROLE_KEY_RIGHT_ALT, 0xE6u },
-    { TACTUS_ROLE_KEY_RIGHT_SUPER, 0xE7u },
-};
-
-static tactus_control_role win32_hid_keyboard_usage_to_role(uint32_t usage) {
-    if (usage == 0x64u) return TACTUS_ROLE_KEY_BACKSLASH;
-    for (size_t i = 0;
-         i < sizeof(win32_key_usages) / sizeof(win32_key_usages[0]); ++i) {
-        if (win32_key_usages[i].usage == usage) {
-            return win32_key_usages[i].role;
-        }
-    }
-    return TACTUS_ROLE_NONE;
-}
-
 static uint32_t win32_role_to_hid_keyboard_usage(tactus_control_role role) {
-    for (size_t i = 0;
-         i < sizeof(win32_key_usages) / sizeof(win32_key_usages[0]); ++i) {
-        if (win32_key_usages[i].role == role) {
-            return win32_key_usages[i].usage;
-        }
-    }
-    return 0;
+    return tactus_hid_keyboard_role_to_usage(role);
 }
 
 static tactus_control_role win32_hid_consumer_usage_to_role(uint32_t usage) {
-    switch (usage) {
-        case WIN32_CONSUMER_PLAY_PAUSE:
-            return TACTUS_ROLE_MEDIA_PLAY_PAUSE;
-        case WIN32_CONSUMER_STOP: return TACTUS_ROLE_MEDIA_STOP;
-        case WIN32_CONSUMER_NEXT: return TACTUS_ROLE_MEDIA_NEXT;
-        case WIN32_CONSUMER_PREVIOUS: return TACTUS_ROLE_MEDIA_PREVIOUS;
-        case WIN32_CONSUMER_VOLUME_UP: return TACTUS_ROLE_MEDIA_VOLUME_UP;
-        case WIN32_CONSUMER_VOLUME_DOWN: return TACTUS_ROLE_MEDIA_VOLUME_DOWN;
-        case WIN32_CONSUMER_MUTE: return TACTUS_ROLE_MEDIA_MUTE;
-        default: return TACTUS_ROLE_NONE;
-    }
-}
-
-static tactus_control_role win32_hid_gamepad_button_role(uint32_t usage) {
-    switch (usage) {
-        case 1: return TACTUS_ROLE_GAMEPAD_SOUTH;
-        case 2: return TACTUS_ROLE_GAMEPAD_EAST;
-        case 3: return TACTUS_ROLE_GAMEPAD_WEST;
-        case 4: return TACTUS_ROLE_GAMEPAD_NORTH;
-        case 5: return TACTUS_ROLE_GAMEPAD_LEFT_SHOULDER;
-        case 6: return TACTUS_ROLE_GAMEPAD_RIGHT_SHOULDER;
-        case 7: return TACTUS_ROLE_GAMEPAD_SELECT;
-        case 8: return TACTUS_ROLE_GAMEPAD_START;
-        case 9: return TACTUS_ROLE_GAMEPAD_HOME;
-        case 10: return TACTUS_ROLE_GAMEPAD_LEFT_STICK_BUTTON;
-        case 11: return TACTUS_ROLE_GAMEPAD_RIGHT_STICK_BUTTON;
-        default: return TACTUS_ROLE_NONE;
-    }
+    return tactus_hid_consumer_usage_to_role(usage);
 }
 
 static tactus_control_role win32_hid_button_role(
     uint32_t class_flags, uint32_t usage_page, uint32_t usage) {
-    if (usage_page == WIN32_HID_PAGE_BUTTON) {
-        if ((class_flags & TACTUS_DEVICE_CLASS_GAMEPAD) != 0) {
-            return win32_hid_gamepad_button_role(usage);
-        }
-        return TACTUS_ROLE_NONE;
-    }
-    if (usage_page == WIN32_HID_PAGE_CONSUMER) {
-        return win32_hid_consumer_usage_to_role(usage);
-    }
-    if (usage_page == WIN32_HID_PAGE_KEYBOARD) {
-        return win32_hid_keyboard_usage_to_role(usage);
-    }
-    return TACTUS_ROLE_NONE;
+    return tactus_hid_control_role(class_flags, usage_page, usage, 0);
 }
 
 static uint32_t win32_hid_top_level_class(USAGE page, USAGE usage) {
-    if (page == WIN32_HID_PAGE_GENERIC) {
-        switch (usage) {
-            case WIN32_GD_JOYSTICK: return TACTUS_DEVICE_CLASS_JOYSTICK;
-            case WIN32_GD_GAMEPAD: return TACTUS_DEVICE_CLASS_GAMEPAD;
-            case WIN32_GD_KEYPAD: return TACTUS_DEVICE_CLASS_KEYBOARD;
-            case WIN32_GD_MULTIAXIS: return TACTUS_DEVICE_CLASS_MULTI_AXIS;
-            case WIN32_GD_SYSTEM_CONTROL:
-                return TACTUS_DEVICE_CLASS_OTHER;
-            default: return 0;
-        }
-    }
-    if (page == WIN32_HID_PAGE_CONSUMER && usage == WIN32_CONSUMER_CONTROL) {
-        return TACTUS_DEVICE_CLASS_MEDIA;
-    }
-    if (page == WIN32_HID_PAGE_DIGITIZER &&
-        (usage == 0x01u || usage == WIN32_DIGITIZER_PEN ||
-         usage == WIN32_DIGITIZER_TOUCH_SCREEN ||
-         usage == WIN32_DIGITIZER_TOUCH_PAD)) {
-        return TACTUS_DEVICE_CLASS_TABLET;
-    }
-    return 0;
+    return tactus_hid_device_class(page, usage);
 }
 
 static const char *win32_hid_class_label(uint32_t class_flags) {
@@ -796,34 +622,7 @@ static const char *win32_hid_class_label(uint32_t class_flags) {
 
 static tactus_control_role win32_hid_axis_role(
     uint32_t class_flags, uint32_t usage_page, uint32_t usage) {
-    if (usage_page != WIN32_HID_PAGE_GENERIC) return TACTUS_ROLE_NONE;
-    if ((class_flags & TACTUS_DEVICE_CLASS_GAMEPAD) != 0) {
-        switch (usage) {
-            case WIN32_GD_X: return TACTUS_ROLE_GAMEPAD_LEFT_STICK_X;
-            case WIN32_GD_Y: return TACTUS_ROLE_GAMEPAD_LEFT_STICK_Y;
-            case WIN32_GD_Z: return TACTUS_ROLE_GAMEPAD_LEFT_TRIGGER;
-            case WIN32_GD_RX: return TACTUS_ROLE_GAMEPAD_RIGHT_STICK_X;
-            case WIN32_GD_RY: return TACTUS_ROLE_GAMEPAD_RIGHT_STICK_Y;
-            case WIN32_GD_RZ: return TACTUS_ROLE_GAMEPAD_RIGHT_TRIGGER;
-            default: return TACTUS_ROLE_NONE;
-        }
-    }
-    if ((class_flags &
-         (TACTUS_DEVICE_CLASS_JOYSTICK | TACTUS_DEVICE_CLASS_MULTI_AXIS)) != 0) {
-        switch (usage) {
-            case WIN32_GD_X: return TACTUS_ROLE_JOYSTICK_X;
-            case WIN32_GD_Y: return TACTUS_ROLE_JOYSTICK_Y;
-            case WIN32_GD_Z: return TACTUS_ROLE_JOYSTICK_Z;
-            case WIN32_GD_RX: return TACTUS_ROLE_JOYSTICK_RX;
-            case WIN32_GD_RY: return TACTUS_ROLE_JOYSTICK_RY;
-            case WIN32_GD_RZ: return TACTUS_ROLE_JOYSTICK_RZ;
-            case WIN32_GD_SLIDER: return TACTUS_ROLE_JOYSTICK_SLIDER;
-            case WIN32_GD_DIAL: return TACTUS_ROLE_JOYSTICK_DIAL;
-            case WIN32_GD_WHEEL: return TACTUS_ROLE_JOYSTICK_WHEEL;
-            default: return TACTUS_ROLE_NONE;
-        }
-    }
-    return TACTUS_ROLE_NONE;
+    return tactus_hid_control_role(class_flags, usage_page, usage, 1);
 }
 
 static int win32_hid_is_generic_axis(uint32_t usage) {

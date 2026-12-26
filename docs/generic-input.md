@@ -146,6 +146,12 @@ the field width, and decoded values follow the same normalization rules.
 Malformed widths, offsets, ranges, and out-of-bounds report accesses are
 rejected without writing the output.
 
+HID transport backends also share device classification and usage-to-role
+mapping from `src/tactus_hid.c` (`tactus_hid_device_class`,
+`tactus_hid_control_role`, and the keyboard/consumer/gamepad/pointer helpers).
+Platform backends retain device discovery, report parsing, event loops,
+session/permission handling, and native output transport.
+
 ## Semantic roles
 
 Role constants are stable numeric enum values used directly in events and

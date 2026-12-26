@@ -391,6 +391,21 @@ static inline int tactus_hid_decode_value(
     return 1;
 }
 
+/*
+ * Shared HID usage interpretation used by HID transport backends and tests.
+ * Platform backends still own discovery, report delivery, permissions, and
+ * native output transport; these helpers keep device classification and
+ * control-role mapping identical across transports.
+ */
+uint32_t tactus_hid_device_class(uint32_t page, uint32_t usage);
+tactus_control_role tactus_hid_keyboard_usage_to_role(uint32_t usage);
+uint32_t tactus_hid_keyboard_role_to_usage(tactus_control_role role);
+tactus_control_role tactus_hid_consumer_usage_to_role(uint32_t usage);
+tactus_control_role tactus_hid_gamepad_button_to_role(uint32_t usage);
+tactus_control_role tactus_hid_pointer_button_to_role(uint32_t usage);
+tactus_control_role tactus_hid_control_role(
+    uint32_t class_flags, uint32_t page, uint32_t usage, int axis);
+
 /* Clock override for deterministic C tests. Not thread-safe with live input. */
 void tactus_test_clock_set(uint64_t ns);
 void tactus_test_clock_clear(void);

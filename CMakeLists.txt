@@ -17,6 +17,7 @@ option(TACTUS_BUILD_BENCH "Build fake-backend benchmark harness" ${TACTUS_BUILD_
 set(TACTUS_SOURCES
     src/tactus.c
     src/tactus_fake.c
+    src/tactus_hid.c
 )
 
 set(TACTUS_BUILT_X11 OFF)

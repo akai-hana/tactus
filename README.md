@@ -197,21 +197,21 @@ man -l man/tactus.3
 ```sh
 # X11 backend
 cc -std=c11 -O2 -DTACTUS_HAS_X11=1 -Iinclude \
-    src/tactus.c src/tactus_fake.c src/tactus_x11.c \
+    src/tactus.c src/tactus_fake.c src/tactus_hid.c src/tactus_x11.c \
     your_app.c -lX11 -lXi -lpthread
 
 # evdev backend
 cc -std=c11 -O2 -DTACTUS_HAS_EVDEV=1 -Iinclude \
-    src/tactus.c src/tactus_fake.c src/tactus_evdev.c \
+    src/tactus.c src/tactus_fake.c src/tactus_hid.c src/tactus_evdev.c \
     your_app.c -lpthread
 
 # Wayland backend (libinput + libudev)
 cc -std=c11 -O2 -DTACTUS_HAS_WAYLAND=1 -Iinclude \
-    src/tactus.c src/tactus_fake.c src/tactus_wayland.c \
+    src/tactus.c src/tactus_fake.c src/tactus_hid.c src/tactus_wayland.c \
     your_app.c -linput -ludev -lpthread
 ```
 
-On Windows, compile `src/tactus.c`, `src/tactus_fake.c`, and `src/tactus_win32.c` with `-DTACTUS_HAS_WIN32=1 -Iinclude` and link `-luser32 -lhid` (XInput and WinRT Gaming Input are loaded dynamically at runtime). On macOS, compile `src/tactus.c`, `src/tactus_fake.c`, and `src/tactus_macos.c` with `-DTACTUS_HAS_MACOS=1 -Iinclude` and link `-framework IOKit -framework CoreFoundation -framework Carbon -framework CoreServices -framework Foundation -framework GameController -lobjc`.
+On Windows, compile `src/tactus.c`, `src/tactus_fake.c`, `src/tactus_hid.c`, and `src/tactus_win32.c` with `-DTACTUS_HAS_WIN32=1 -Iinclude` and link `-luser32 -lhid` (XInput and WinRT Gaming Input are loaded dynamically at runtime). On macOS, compile `src/tactus.c`, `src/tactus_fake.c`, `src/tactus_hid.c`, and `src/tactus_macos.c` with `-DTACTUS_HAS_MACOS=1 -Iinclude` and link `-framework IOKit -framework CoreFoundation -framework Carbon -framework CoreServices -framework Foundation -framework GameController -lobjc`.
 
 ### Zig
 

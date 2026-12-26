@@ -378,6 +378,212 @@ static int test_hid_helpers(void) {
     return 0;
 }
 
+static int test_hid_usage_mapping(void) {
+    struct usage_role {
+        uint32_t usage;
+        tactus_control_role role;
+    };
+    const struct usage_role keys[] = {
+        {0x04, TACTUS_ROLE_KEY_A},
+        {0x1D, TACTUS_ROLE_KEY_Z},
+        {0x1E, TACTUS_ROLE_KEY_1},
+        {0x27, TACTUS_ROLE_KEY_0},
+        {0x28, TACTUS_ROLE_KEY_ENTER},
+        {0x29, TACTUS_ROLE_KEY_ESCAPE},
+        {0x2A, TACTUS_ROLE_KEY_BACKSPACE},
+        {0x2B, TACTUS_ROLE_KEY_TAB},
+        {0x2C, TACTUS_ROLE_KEY_SPACE},
+        {0x2D, TACTUS_ROLE_KEY_MINUS},
+        {0x2E, TACTUS_ROLE_KEY_EQUAL},
+        {0x2F, TACTUS_ROLE_KEY_LEFT_BRACKET},
+        {0x30, TACTUS_ROLE_KEY_RIGHT_BRACKET},
+        {0x31, TACTUS_ROLE_KEY_BACKSLASH},
+        {0x33, TACTUS_ROLE_KEY_SEMICOLON},
+        {0x34, TACTUS_ROLE_KEY_APOSTROPHE},
+        {0x35, TACTUS_ROLE_KEY_GRAVE},
+        {0x36, TACTUS_ROLE_KEY_COMMA},
+        {0x37, TACTUS_ROLE_KEY_PERIOD},
+        {0x38, TACTUS_ROLE_KEY_SLASH},
+        {0x39, TACTUS_ROLE_KEY_CAPS_LOCK},
+        {0x3A, TACTUS_ROLE_KEY_F1},
+        {0x45, TACTUS_ROLE_KEY_F12},
+        {0x46, TACTUS_ROLE_KEY_PRINT_SCREEN},
+        {0x47, TACTUS_ROLE_KEY_SCROLL_LOCK},
+        {0x48, TACTUS_ROLE_KEY_PAUSE},
+        {0x49, TACTUS_ROLE_KEY_INSERT},
+        {0x4A, TACTUS_ROLE_KEY_HOME},
+        {0x4B, TACTUS_ROLE_KEY_PAGE_UP},
+        {0x4C, TACTUS_ROLE_KEY_DELETE},
+        {0x4D, TACTUS_ROLE_KEY_END},
+        {0x4E, TACTUS_ROLE_KEY_PAGE_DOWN},
+        {0x4F, TACTUS_ROLE_KEY_RIGHT},
+        {0x50, TACTUS_ROLE_KEY_LEFT},
+        {0x51, TACTUS_ROLE_KEY_DOWN},
+        {0x52, TACTUS_ROLE_KEY_UP},
+        {0x53, TACTUS_ROLE_KEY_NUM_LOCK},
+        {0x54, TACTUS_ROLE_KEY_KP_DIVIDE},
+        {0x55, TACTUS_ROLE_KEY_KP_MULTIPLY},
+        {0x56, TACTUS_ROLE_KEY_KP_SUBTRACT},
+        {0x57, TACTUS_ROLE_KEY_KP_ADD},
+        {0x58, TACTUS_ROLE_KEY_KP_ENTER},
+        {0x59, TACTUS_ROLE_KEY_KP_1},
+        {0x62, TACTUS_ROLE_KEY_KP_0},
+        {0x63, TACTUS_ROLE_KEY_KP_DECIMAL},
+        {0x64, TACTUS_ROLE_KEY_BACKSLASH},
+        {0x65, TACTUS_ROLE_KEY_MENU},
+        {0xE0, TACTUS_ROLE_KEY_LEFT_CONTROL},
+        {0xE1, TACTUS_ROLE_KEY_LEFT_SHIFT},
+        {0xE2, TACTUS_ROLE_KEY_LEFT_ALT},
+        {0xE3, TACTUS_ROLE_KEY_LEFT_SUPER},
+        {0xE4, TACTUS_ROLE_KEY_RIGHT_CONTROL},
+        {0xE5, TACTUS_ROLE_KEY_RIGHT_SHIFT},
+        {0xE6, TACTUS_ROLE_KEY_RIGHT_ALT},
+        {0xE7, TACTUS_ROLE_KEY_RIGHT_SUPER},
+    };
+    for (size_t i = 0; i < ARRAY_LEN(keys); ++i) {
+        CHECK_EQ(tactus_hid_keyboard_usage_to_role(keys[i].usage),
+                 keys[i].role);
+        if (keys[i].role == TACTUS_ROLE_KEY_BACKSLASH) {
+            CHECK_EQ(tactus_hid_keyboard_role_to_usage(keys[i].role), 0x31u);
+        } else {
+            CHECK_EQ(tactus_hid_keyboard_role_to_usage(keys[i].role),
+                     keys[i].usage);
+        }
+    }
+    CHECK_EQ(tactus_hid_keyboard_usage_to_role(0x00), TACTUS_ROLE_NONE);
+    CHECK_EQ(tactus_hid_keyboard_usage_to_role(0x32), TACTUS_ROLE_NONE);
+    CHECK_EQ(tactus_hid_keyboard_usage_to_role(0x66), TACTUS_ROLE_NONE);
+    CHECK_EQ(tactus_hid_keyboard_usage_to_role(0xE8), TACTUS_ROLE_NONE);
+    CHECK_EQ(tactus_hid_keyboard_role_to_usage(TACTUS_ROLE_NONE), 0u);
+    CHECK_EQ(tactus_hid_keyboard_role_to_usage(TACTUS_ROLE_POINTER_X), 0u);
+
+    const struct usage_role consumer[] = {
+        {0xCD, TACTUS_ROLE_MEDIA_PLAY_PAUSE},
+        {0xB7, TACTUS_ROLE_MEDIA_STOP},
+        {0xB5, TACTUS_ROLE_MEDIA_NEXT},
+        {0xB6, TACTUS_ROLE_MEDIA_PREVIOUS},
+        {0xE9, TACTUS_ROLE_MEDIA_VOLUME_UP},
+        {0xEA, TACTUS_ROLE_MEDIA_VOLUME_DOWN},
+        {0xE2, TACTUS_ROLE_MEDIA_MUTE},
+    };
+    for (size_t i = 0; i < ARRAY_LEN(consumer); ++i) {
+        CHECK_EQ(tactus_hid_consumer_usage_to_role(consumer[i].usage),
+                 consumer[i].role);
+    }
+    CHECK_EQ(tactus_hid_consumer_usage_to_role(0x00), TACTUS_ROLE_NONE);
+    CHECK_EQ(tactus_hid_consumer_usage_to_role(0x0238), TACTUS_ROLE_NONE);
+
+    const struct usage_role gamepad[] = {
+        {1, TACTUS_ROLE_GAMEPAD_SOUTH},
+        {2, TACTUS_ROLE_GAMEPAD_EAST},
+        {3, TACTUS_ROLE_GAMEPAD_WEST},
+        {4, TACTUS_ROLE_GAMEPAD_NORTH},
+        {5, TACTUS_ROLE_GAMEPAD_LEFT_SHOULDER},
+        {6, TACTUS_ROLE_GAMEPAD_RIGHT_SHOULDER},
+        {7, TACTUS_ROLE_GAMEPAD_SELECT},
+        {8, TACTUS_ROLE_GAMEPAD_START},
+        {9, TACTUS_ROLE_GAMEPAD_HOME},
+        {10, TACTUS_ROLE_GAMEPAD_LEFT_STICK_BUTTON},
+        {11, TACTUS_ROLE_GAMEPAD_RIGHT_STICK_BUTTON},
+    };
+    for (size_t i = 0; i < ARRAY_LEN(gamepad); ++i) {
+        CHECK_EQ(tactus_hid_gamepad_button_to_role(gamepad[i].usage),
+                 gamepad[i].role);
+    }
+    CHECK_EQ(tactus_hid_gamepad_button_to_role(0), TACTUS_ROLE_NONE);
+    CHECK_EQ(tactus_hid_gamepad_button_to_role(12), TACTUS_ROLE_NONE);
+
+    const struct usage_role pointer[] = {
+        {1, TACTUS_ROLE_POINTER_BUTTON_LEFT},
+        {2, TACTUS_ROLE_POINTER_BUTTON_RIGHT},
+        {3, TACTUS_ROLE_POINTER_BUTTON_MIDDLE},
+        {4, TACTUS_ROLE_POINTER_BUTTON_BACK},
+        {5, TACTUS_ROLE_POINTER_BUTTON_FORWARD},
+    };
+    for (size_t i = 0; i < ARRAY_LEN(pointer); ++i) {
+        CHECK_EQ(tactus_hid_pointer_button_to_role(pointer[i].usage),
+                 pointer[i].role);
+    }
+    CHECK_EQ(tactus_hid_pointer_button_to_role(0), TACTUS_ROLE_NONE);
+    CHECK_EQ(tactus_hid_pointer_button_to_role(6), TACTUS_ROLE_NONE);
+
+    /* Shared control-role dispatch covers class-sensitive button/axis pages. */
+    CHECK_EQ(tactus_hid_control_role(0, 0x07u, 0x04u, 0),
+             TACTUS_ROLE_KEY_A);
+    CHECK_EQ(tactus_hid_control_role(TACTUS_DEVICE_CLASS_POINTER,
+        0x09u, 1u, 0), TACTUS_ROLE_POINTER_BUTTON_LEFT);
+    CHECK_EQ(tactus_hid_control_role(TACTUS_DEVICE_CLASS_GAMEPAD,
+        0x09u, 1u, 0), TACTUS_ROLE_GAMEPAD_SOUTH);
+    CHECK_EQ(tactus_hid_control_role(0, 0x09u, 1u, 0), TACTUS_ROLE_NONE);
+    CHECK_EQ(tactus_hid_control_role(TACTUS_DEVICE_CLASS_POINTER,
+        0x0Cu, 0x0238u, 1), TACTUS_ROLE_WHEEL_X);
+    CHECK_EQ(tactus_hid_control_role(TACTUS_DEVICE_CLASS_POINTER,
+        0x0Cu, 0x0238u, 0), TACTUS_ROLE_NONE);
+    CHECK_EQ(tactus_hid_control_role(0, 0x0Cu, 0xCDu, 0),
+             TACTUS_ROLE_MEDIA_PLAY_PAUSE);
+    CHECK_EQ(tactus_hid_control_role(TACTUS_DEVICE_CLASS_POINTER,
+        0x01u, 0x30u, 0), TACTUS_ROLE_POINTER_X);
+    CHECK_EQ(tactus_hid_control_role(TACTUS_DEVICE_CLASS_POINTER,
+        0x01u, 0x31u, 0), TACTUS_ROLE_POINTER_Y);
+    CHECK_EQ(tactus_hid_control_role(TACTUS_DEVICE_CLASS_POINTER,
+        0x01u, 0x38u, 0), TACTUS_ROLE_WHEEL_Y);
+    CHECK_EQ(tactus_hid_control_role(TACTUS_DEVICE_CLASS_GAMEPAD,
+        0x01u, 0x30u, 1), TACTUS_ROLE_GAMEPAD_LEFT_STICK_X);
+    CHECK_EQ(tactus_hid_control_role(TACTUS_DEVICE_CLASS_GAMEPAD,
+        0x01u, 0x30u, 0), TACTUS_ROLE_NONE);
+    CHECK_EQ(tactus_hid_control_role(TACTUS_DEVICE_CLASS_GAMEPAD,
+        0x01u, 0x31u, 1), TACTUS_ROLE_GAMEPAD_LEFT_STICK_Y);
+    CHECK_EQ(tactus_hid_control_role(TACTUS_DEVICE_CLASS_GAMEPAD,
+        0x01u, 0x33u, 1), TACTUS_ROLE_GAMEPAD_RIGHT_STICK_X);
+    CHECK_EQ(tactus_hid_control_role(TACTUS_DEVICE_CLASS_GAMEPAD,
+        0x01u, 0x34u, 1), TACTUS_ROLE_GAMEPAD_RIGHT_STICK_Y);
+    CHECK_EQ(tactus_hid_control_role(TACTUS_DEVICE_CLASS_GAMEPAD,
+        0x01u, 0x32u, 1), TACTUS_ROLE_GAMEPAD_LEFT_TRIGGER);
+    CHECK_EQ(tactus_hid_control_role(TACTUS_DEVICE_CLASS_GAMEPAD,
+        0x01u, 0x35u, 1), TACTUS_ROLE_GAMEPAD_RIGHT_TRIGGER);
+    CHECK_EQ(tactus_hid_control_role(TACTUS_DEVICE_CLASS_JOYSTICK,
+        0x01u, 0x36u, 1), TACTUS_ROLE_JOYSTICK_SLIDER);
+    CHECK_EQ(tactus_hid_control_role(TACTUS_DEVICE_CLASS_MULTI_AXIS,
+        0x01u, 0x37u, 1), TACTUS_ROLE_JOYSTICK_DIAL);
+    CHECK_EQ(tactus_hid_control_role(TACTUS_DEVICE_CLASS_JOYSTICK,
+        0x01u, 0x38u, 1), TACTUS_ROLE_JOYSTICK_WHEEL);
+    CHECK_EQ(tactus_hid_control_role(0, 0x01u, 0x30u, 1),
+             TACTUS_ROLE_NONE);
+    CHECK_EQ(tactus_hid_control_role(TACTUS_DEVICE_CLASS_POINTER,
+        0x0Du, 0x30u, 0), TACTUS_ROLE_NONE);
+
+    CHECK_EQ(tactus_hid_device_class(0x01u, 0x01u),
+             TACTUS_DEVICE_CLASS_POINTER);
+    CHECK_EQ(tactus_hid_device_class(0x01u, 0x02u),
+             TACTUS_DEVICE_CLASS_POINTER);
+    CHECK_EQ(tactus_hid_device_class(0x01u, 0x04u),
+             TACTUS_DEVICE_CLASS_JOYSTICK);
+    CHECK_EQ(tactus_hid_device_class(0x01u, 0x05u),
+             TACTUS_DEVICE_CLASS_GAMEPAD);
+    CHECK_EQ(tactus_hid_device_class(0x01u, 0x06u),
+             TACTUS_DEVICE_CLASS_KEYBOARD);
+    CHECK_EQ(tactus_hid_device_class(0x01u, 0x07u),
+             TACTUS_DEVICE_CLASS_KEYBOARD);
+    CHECK_EQ(tactus_hid_device_class(0x01u, 0x08u),
+             TACTUS_DEVICE_CLASS_MULTI_AXIS);
+    CHECK_EQ(tactus_hid_device_class(0x01u, 0x80u),
+             TACTUS_DEVICE_CLASS_OTHER);
+    CHECK_EQ(tactus_hid_device_class(0x01u, 0x99u), 0u);
+    CHECK_EQ(tactus_hid_device_class(0x0Cu, 0x01u),
+             TACTUS_DEVICE_CLASS_MEDIA);
+    CHECK_EQ(tactus_hid_device_class(0x0Cu, 0x02u), 0u);
+    const uint32_t digitizers[] = {
+        0x01u, 0x02u, 0x04u, 0x05u, 0x20u, 0x21u, 0x22u,
+    };
+    for (size_t i = 0; i < ARRAY_LEN(digitizers); ++i) {
+        CHECK_EQ(tactus_hid_device_class(0x0Du, digitizers[i]),
+                 TACTUS_DEVICE_CLASS_TABLET);
+    }
+    CHECK_EQ(tactus_hid_device_class(0x0Du, 0x42u), 0u);
+    CHECK_EQ(tactus_hid_device_class(0x07u, 0x04u), 0u);
+    return 0;
+}
+
 static int test_clock(void) {
     tactus_test_clock_set(123456789ull);
     CHECK_U64(tactus_now_ns(), 123456789ull);
@@ -2756,6 +2962,7 @@ int main(void) {
         {"constants_and_helpers", test_constants_and_helpers},
         {"normalize_axis", test_normalize_axis},
         {"hid_helpers", test_hid_helpers},
+        {"hid_usage_mapping", test_hid_usage_mapping},
         {"clock", test_clock},
         {"backend_selection", test_backend_selection},
         {"ring", test_ring},
