@@ -35,6 +35,7 @@
 /* Monotonic clock                                                           */
 /* ------------------------------------------------------------------------- */
 
+#ifdef TACTUS_ENABLE_TEST_HOOKS
 static _Atomic int test_clock_active;
 static _Atomic uint64_t test_clock_ns;
 
@@ -46,11 +47,14 @@ void tactus_test_clock_set(uint64_t ns) {
 void tactus_test_clock_clear(void) {
     atomic_store_explicit(&test_clock_active, 0, memory_order_release);
 }
+#endif
 
-uint64_t tactus_now_ns(void) {
+uint64_t tact_now_ns(void) {
+#ifdef TACTUS_ENABLE_TEST_HOOKS
     if (atomic_load_explicit(&test_clock_active, memory_order_acquire)) {
         return atomic_load_explicit(&test_clock_ns, memory_order_acquire);
     }
+#endif
 #ifdef _WIN32
     static _Atomic uint64_t qpc_freq;
     static _Atomic uint64_t qpc_mul;
@@ -115,7 +119,7 @@ void tactus_ring_init(tactus_ring *ring) {
 }
 
 static int ring_push_classified(
-    tactus_ring *ring, const tactus_event *event, int critical) {
+    tactus_ring *ring, const tact_event *event, int critical) {
     const uint64_t head =
         atomic_load_explicit(&ring->head, memory_order_relaxed);
     const uint64_t tail =
@@ -135,15 +139,15 @@ static int ring_push_classified(
     return 1;
 }
 
-int tactus_ring_push(tactus_ring *ring, const tactus_event *event) {
+int tactus_ring_push(tactus_ring *ring, const tact_event *event) {
     return ring_push_classified(ring, event, 0);
 }
 
-int tactus_ring_push_critical(tactus_ring *ring, const tactus_event *event) {
+int tactus_ring_push_critical(tactus_ring *ring, const tact_event *event) {
     return ring_push_classified(ring, event, 1);
 }
 
-size_t tactus_ring_drain(tactus_ring *ring, tactus_event *out, size_t capacity) {
+size_t tactus_ring_drain(tactus_ring *ring, tact_event *out, size_t capacity) {
     size_t count = 0;
     uint64_t tail = atomic_load_explicit(&ring->tail, memory_order_relaxed);
     const uint64_t start_tail = tail;
@@ -180,9 +184,9 @@ uint64_t tactus_ring_dropped(const tactus_ring *ring) {
 
 typedef struct tactus_reg_control {
     uint32_t id;
-    tactus_control_kind kind;
+    tact_control_kind kind;
     uint32_t static_flags;
-    tactus_control_role role;
+    tact_control_role role;
     uint32_t usage_page;
     uint32_t usage;
     uint32_t native_type;
@@ -198,7 +202,7 @@ typedef struct tactus_reg_control {
 
 typedef struct tactus_reg_output {
     uint32_t id;
-    tactus_output_kind kind;
+    tact_output_kind kind;
     uint32_t flags;
     uint32_t usage_page;
     uint32_t usage;
@@ -241,7 +245,7 @@ struct tactus_output_command {
 };
 
 struct tactus_device_token {
-    tactus *owner;
+    tact *owner;
     uint32_t id;
     uint32_t class_flags;
     uint32_t vendor_id;
@@ -307,7 +311,7 @@ static void free_device_token(tactus_device_token *device) {
 }
 
 static tactus_device_token *copy_device_desc(
-    tactus *owner, const tactus_device_desc *desc) {
+    tact *owner, const tactus_device_desc *desc) {
     if (!desc) return NULL;
     if (desc->control_count > 0 && !desc->controls) return NULL;
     if (desc->output_count > 0 && !desc->outputs) return NULL;
@@ -346,7 +350,7 @@ static tactus_device_token *copy_device_desc(
         dst->id = i + 1;
         dst->kind = src->kind;
         dst->static_flags =
-            src->flags & (uint32_t)TACTUS_CONTROL_FLAG_BIPOLAR;
+            src->flags & (uint32_t)TACT_CONTROL_FLAG_BIPOLAR;
         dst->role = src->role;
         dst->usage_page = src->usage_page;
         dst->usage = src->usage;
@@ -395,13 +399,13 @@ static tactus_device_token *copy_device_desc(
     return device;
 }
 
-static int core_is_active(const tactus *input) {
+static int core_is_active(const tact *input) {
     const uint32_t state =
         atomic_load_explicit(&input->capture_state, memory_order_acquire);
     return (state & 3u) == 3u;
 }
 
-static int core_accepting_input(const tactus *input) {
+static int core_accepting_input(const tact *input) {
     if (!core_is_active(input)) return 0;
     const uint64_t enter_epoch =
         atomic_load_explicit(&input->enter_epoch, memory_order_acquire);
@@ -411,12 +415,12 @@ static int core_accepting_input(const tactus *input) {
         release_epoch == input->seen_release_epoch;
 }
 
-static void ring_emit(tactus *core, const tactus_event *event) {
+static void ring_emit(tact *core, const tact_event *event) {
     const int critical =
-        event->type == TACTUS_EVENT_DEVICE_ADDED ||
-        event->type == TACTUS_EVENT_DEVICE_REMOVED ||
+        event->type == TACT_EVENT_DEVICE_ADDED ||
+        event->type == TACT_EVENT_DEVICE_REMOVED ||
         (event->flags &
-         (TACTUS_EVENT_FLAG_SYNTHETIC | TACTUS_EVENT_FLAG_RESYNC)) != 0;
+         (TACT_EVENT_FLAG_SYNTHETIC | TACT_EVENT_FLAG_RESYNC)) != 0;
     if (critical) {
         tactus_ring_push_critical(&core->ring, event);
     } else {
@@ -426,10 +430,10 @@ static void ring_emit(tactus *core, const tactus_event *event) {
 
 static int32_t ephemeral_neutral(const tactus_reg_control *control) {
     switch (control->kind) {
-        case TACTUS_CONTROL_KIND_BUTTON:
-        case TACTUS_CONTROL_KIND_HAT:
+        case TACT_CONTROL_KIND_BUTTON:
+        case TACT_CONTROL_KIND_HAT:
             return 0;
-        case TACTUS_CONTROL_KIND_ABSOLUTE_AXIS:
+        case TACT_CONTROL_KIND_ABSOLUTE_AXIS:
             return control->neutral_value;
         default:
             return 0;
@@ -437,9 +441,9 @@ static int32_t ephemeral_neutral(const tactus_reg_control *control) {
 }
 
 static int control_needs_neutralization(const tactus_reg_control *control) {
-    if (control->kind == TACTUS_CONTROL_KIND_BUTTON ||
-        control->kind == TACTUS_CONTROL_KIND_HAT ||
-        control->kind == TACTUS_CONTROL_KIND_ABSOLUTE_AXIS) {
+    if (control->kind == TACT_CONTROL_KIND_BUTTON ||
+        control->kind == TACT_CONTROL_KIND_HAT ||
+        control->kind == TACT_CONTROL_KIND_ABSOLUTE_AXIS) {
         return control->value_valid &&
                control->value != ephemeral_neutral(control);
     }
@@ -448,20 +452,20 @@ static int control_needs_neutralization(const tactus_reg_control *control) {
 
 /* Caller holds device_lock. */
 static void neutralize_device_locked(
-    tactus *core, tactus_device_token *device, uint64_t timestamp,
+    tact *core, tactus_device_token *device, uint64_t timestamp,
     uint32_t flags) {
     for (uint32_t i = 0; i < TACTUS_MAX_CONTACTS; ++i) {
         tactus_reg_contact *contact = &device->contacts[i];
         if (!contact->active) continue;
-        const tactus_event event = {
+        const tact_event event = {
             .timestamp_ns = timestamp,
-            .type = TACTUS_EVENT_CONTACT,
-            .flags = flags | TACTUS_EVENT_FLAG_SYNTHETIC,
+            .type = TACT_EVENT_CONTACT,
+            .flags = flags | TACT_EVENT_FLAG_SYNTHETIC,
             .device_id = device->id,
             .data.contact = {
                 .contact_id = contact->id,
-                .phase = TACTUS_CONTACT_PHASE_CANCEL,
-                .tool = (tactus_contact_tool)contact->tool,
+                .phase = TACT_CONTACT_PHASE_CANCEL,
+                .tool = (tact_contact_tool)contact->tool,
                 .x = contact->x,
                 .y = contact->y,
                 .pressure = contact->pressure,
@@ -479,12 +483,12 @@ static void neutralize_device_locked(
         control->value = neutral;
         control->value_valid = 1;
 
-        const tactus_event event = {
+        const tact_event event = {
             .timestamp_ns = timestamp,
-            .type = (control->kind == TACTUS_CONTROL_KIND_ABSOLUTE_AXIS)
-                ? (uint32_t)TACTUS_EVENT_AXIS
-                : (uint32_t)TACTUS_EVENT_CONTROL,
-            .flags = flags | TACTUS_EVENT_FLAG_SYNTHETIC,
+            .type = (control->kind == TACT_CONTROL_KIND_ABSOLUTE_AXIS)
+                ? (uint32_t)TACT_EVENT_AXIS
+                : (uint32_t)TACT_EVENT_CONTROL,
+            .flags = flags | TACT_EVENT_FLAG_SYNTHETIC,
             .device_id = device->id,
             .control_id = control->id,
             .role = control->role,
@@ -495,18 +499,18 @@ static void neutralize_device_locked(
     }
 }
 
-static void neutralize_all_devices(tactus *core) {
-    const uint64_t timestamp = tactus_now_ns();
+static void neutralize_all_devices(tact *core) {
+    const uint64_t timestamp = tact_now_ns();
     core_lock_acquire(core->device_lock);
     for (size_t i = 0; i < core->device_count; ++i) {
         neutralize_device_locked(
-            core, core->devices[i], timestamp, TACTUS_EVENT_FLAG_SYNTHETIC);
+            core, core->devices[i], timestamp, TACT_EVENT_FLAG_SYNTHETIC);
     }
     core_lock_release(core->device_lock);
 }
 
 tactus_device_token *tactus_core_register_device_deferred(
-    tactus *core, const tactus_device_desc *desc) {
+    tact *core, const tactus_device_desc *desc) {
     if (!core || !desc || !core->device_lock) return NULL;
 
     tactus_device_token *device = copy_device_desc(core, desc);
@@ -537,15 +541,15 @@ tactus_device_token *tactus_core_register_device_deferred(
 }
 
 void tactus_core_publish_device_added(
-    tactus *core, tactus_device_token *device) {
+    tact *core, tactus_device_token *device) {
     if (!core || !device) return;
-    const tactus_event added = {
-        .timestamp_ns = tactus_now_ns(),
-        .type = TACTUS_EVENT_DEVICE_ADDED,
+    const tact_event added = {
+        .timestamp_ns = tact_now_ns(),
+        .type = TACT_EVENT_DEVICE_ADDED,
         .flags = 0,
         .device_id = device->id,
         .control_id = 0,
-        .role = TACTUS_ROLE_NONE,
+        .role = TACT_ROLE_NONE,
         .value = 0,
         .frame = 0,
     };
@@ -553,14 +557,14 @@ void tactus_core_publish_device_added(
 }
 
 tactus_device_token *tactus_core_register_device(
-    tactus *core, const tactus_device_desc *desc) {
+    tact *core, const tactus_device_desc *desc) {
     tactus_device_token *device = tactus_core_register_device_deferred(core, desc);
     if (device) tactus_core_publish_device_added(core, device);
     return device;
 }
 
 int tactus_core_discard_device(
-    tactus *core, tactus_device_token *device) {
+    tact *core, tactus_device_token *device) {
     if (!core || !device || device->owner != core || !core->device_lock) {
         return -1;
     }
@@ -587,7 +591,7 @@ int tactus_core_discard_device(
 }
 
 int tactus_core_unregister_device(
-    tactus *core, tactus_device_token *device) {
+    tact *core, tactus_device_token *device) {
     if (!core || !device || device->owner != core || !core->device_lock) {
         return -1;
     }
@@ -607,7 +611,7 @@ int tactus_core_unregister_device(
 
     if (core_is_active(core)) {
         neutralize_device_locked(
-            core, device, tactus_now_ns(), TACTUS_EVENT_FLAG_SYNTHETIC);
+            core, device, tact_now_ns(), TACT_EVENT_FLAG_SYNTHETIC);
     }
 
     const uint32_t device_id = device->id;
@@ -617,13 +621,13 @@ int tactus_core_unregister_device(
     --core->device_count;
     core_lock_release(core->device_lock);
 
-    const tactus_event removed = {
-        .timestamp_ns = tactus_now_ns(),
-        .type = TACTUS_EVENT_DEVICE_REMOVED,
+    const tact_event removed = {
+        .timestamp_ns = tact_now_ns(),
+        .type = TACT_EVENT_DEVICE_REMOVED,
         .flags = 0,
         .device_id = device_id,
         .control_id = 0,
-        .role = TACTUS_ROLE_NONE,
+        .role = TACT_ROLE_NONE,
         .value = 0,
         .frame = 0,
     };
@@ -639,20 +643,20 @@ uint32_t tactus_core_device_id(const tactus_device_token *device) {
 static int32_t normalize_control_value(
     const tactus_reg_control *control, int32_t value) {
     switch (control->kind) {
-        case TACTUS_CONTROL_KIND_BUTTON:
-        case TACTUS_CONTROL_KIND_SWITCH:
+        case TACT_CONTROL_KIND_BUTTON:
+        case TACT_CONTROL_KIND_SWITCH:
             return value != 0 ? 1 : 0;
-        case TACTUS_CONTROL_KIND_HAT:
+        case TACT_CONTROL_KIND_HAT:
             if (value < 0) return 0;
             if (value > 8) return 8;
             return value;
-        case TACTUS_CONTROL_KIND_ABSOLUTE_AXIS:
+        case TACT_CONTROL_KIND_ABSOLUTE_AXIS:
             if (control->min_value < control->max_value) {
                 if (value < control->min_value) return control->min_value;
                 if (value > control->max_value) return control->max_value;
             }
             return value;
-        case TACTUS_CONTROL_KIND_RELATIVE_AXIS:
+        case TACT_CONTROL_KIND_RELATIVE_AXIS:
         default:
             return value;
     }
@@ -677,29 +681,29 @@ static int32_t core_clamp_axis(int32_t value, int32_t min, int32_t max) {
 }
 
 void tactus_core_submit_contact(
-    tactus *core,
+    tact *core,
     tactus_device_token *device,
     uint64_t timestamp_ns,
     uint32_t frame,
-    const tactus_contact_event *contact) {
+    const tact_contact_event *contact) {
     if (!core || !device || device->owner != core || !contact) return;
-    if (contact->phase < TACTUS_CONTACT_PHASE_BEGIN ||
-        contact->phase > TACTUS_CONTACT_PHASE_CANCEL) {
+    if (contact->phase < TACT_CONTACT_PHASE_BEGIN ||
+        contact->phase > TACT_CONTACT_PHASE_CANCEL) {
         return;
     }
     if (!core_accepting_input(core)) return;
-    if (timestamp_ns == 0) timestamp_ns = tactus_now_ns();
+    if (timestamp_ns == 0) timestamp_ns = tact_now_ns();
 
     const int32_t x = core_clamp_axis(
-        contact->x, 0, TACTUS_AXIS_FULL_SCALE);
+        contact->x, 0, TACT_AXIS_FULL_SCALE);
     const int32_t y = core_clamp_axis(
-        contact->y, 0, TACTUS_AXIS_FULL_SCALE);
+        contact->y, 0, TACT_AXIS_FULL_SCALE);
     const int32_t pressure = core_clamp_axis(
-        contact->pressure, 0, TACTUS_AXIS_FULL_SCALE);
+        contact->pressure, 0, TACT_AXIS_FULL_SCALE);
     const int32_t tilt_x = core_clamp_axis(
-        contact->tilt_x, -TACTUS_AXIS_FULL_SCALE, TACTUS_AXIS_FULL_SCALE);
+        contact->tilt_x, -TACT_AXIS_FULL_SCALE, TACT_AXIS_FULL_SCALE);
     const int32_t tilt_y = core_clamp_axis(
-        contact->tilt_y, -TACTUS_AXIS_FULL_SCALE, TACTUS_AXIS_FULL_SCALE);
+        contact->tilt_y, -TACT_AXIS_FULL_SCALE, TACT_AXIS_FULL_SCALE);
 
     const uint32_t limit = device->max_contacts;
     tactus_reg_contact *slot = NULL;
@@ -710,7 +714,7 @@ void tactus_core_submit_contact(
             break;
         }
     }
-    if (!slot && contact->phase == TACTUS_CONTACT_PHASE_BEGIN) {
+    if (!slot && contact->phase == TACT_CONTACT_PHASE_BEGIN) {
         for (uint32_t i = 0; i < limit && i < TACTUS_MAX_CONTACTS; ++i) {
             if (!device->contacts[i].active) {
                 slot = &device->contacts[i];
@@ -720,7 +724,7 @@ void tactus_core_submit_contact(
     }
     if (!slot) return;
 
-    if (contact->phase == TACTUS_CONTACT_PHASE_BEGIN &&
+    if (contact->phase == TACT_CONTACT_PHASE_BEGIN &&
         !slot->active) {
         slot->id = contact->contact_id;
         slot->active = 1;
@@ -732,16 +736,16 @@ void tactus_core_submit_contact(
     slot->tilt_x = tilt_x;
     slot->tilt_y = tilt_y;
 
-    tactus_contact_event normalized = *contact;
+    tact_contact_event normalized = *contact;
     normalized.x = x;
     normalized.y = y;
     normalized.pressure = pressure;
     normalized.tilt_x = tilt_x;
     normalized.tilt_y = tilt_y;
 
-    const tactus_event event = {
+    const tact_event event = {
         .timestamp_ns = timestamp_ns,
-        .type = TACTUS_EVENT_CONTACT,
+        .type = TACT_EVENT_CONTACT,
         .flags = 0,
         .device_id = device->id,
         .frame = core_assign_frame(device, frame),
@@ -749,31 +753,31 @@ void tactus_core_submit_contact(
     };
     ring_emit(core, &event);
 
-    if (contact->phase == TACTUS_CONTACT_PHASE_END ||
-        contact->phase == TACTUS_CONTACT_PHASE_CANCEL) {
+    if (contact->phase == TACT_CONTACT_PHASE_END ||
+        contact->phase == TACT_CONTACT_PHASE_CANCEL) {
         slot->active = 0;
     }
 }
 
 void tactus_core_submit_gesture(
-    tactus *core,
+    tact *core,
     tactus_device_token *device,
     uint64_t timestamp_ns,
     uint32_t frame,
-    const tactus_gesture_event *gesture) {
+    const tact_gesture_event *gesture) {
     if (!core || !device || device->owner != core || !gesture) return;
-    if (gesture->kind <= TACTUS_GESTURE_NONE ||
-        gesture->kind > TACTUS_GESTURE_ROTATE ||
-        gesture->phase < TACTUS_GESTURE_PHASE_BEGIN ||
-        gesture->phase > TACTUS_GESTURE_PHASE_CANCEL) {
+    if (gesture->kind <= TACT_GESTURE_NONE ||
+        gesture->kind > TACT_GESTURE_ROTATE ||
+        gesture->phase < TACT_GESTURE_PHASE_BEGIN ||
+        gesture->phase > TACT_GESTURE_PHASE_CANCEL) {
         return;
     }
     if (!core_accepting_input(core)) return;
-    if (timestamp_ns == 0) timestamp_ns = tactus_now_ns();
+    if (timestamp_ns == 0) timestamp_ns = tact_now_ns();
 
-    const tactus_event event = {
+    const tact_event event = {
         .timestamp_ns = timestamp_ns,
-        .type = TACTUS_EVENT_GESTURE,
+        .type = TACT_EVENT_GESTURE,
         .flags = 0,
         .device_id = device->id,
         .value = (int32_t)gesture->kind,
@@ -784,7 +788,7 @@ void tactus_core_submit_gesture(
 }
 
 void tactus_core_submit_text(
-    tactus *core,
+    tact *core,
     tactus_device_token *device,
     uint64_t timestamp_ns,
     uint32_t frame,
@@ -795,11 +799,11 @@ void tactus_core_submit_text(
         return;
     }
     if (!core_accepting_input(core)) return;
-    if (timestamp_ns == 0) timestamp_ns = tactus_now_ns();
+    if (timestamp_ns == 0) timestamp_ns = tact_now_ns();
 
-    const tactus_event event = {
+    const tact_event event = {
         .timestamp_ns = timestamp_ns,
-        .type = TACTUS_EVENT_TEXT,
+        .type = TACT_EVENT_TEXT,
         .flags = 0,
         .device_id = device->id,
         .frame = core_assign_frame(device, frame),
@@ -809,7 +813,7 @@ void tactus_core_submit_text(
 }
 
 void tactus_core_submit_frame(
-    tactus *core,
+    tact *core,
     tactus_device_token *device,
     uint64_t timestamp_ns,
     uint32_t frame,
@@ -818,7 +822,7 @@ void tactus_core_submit_frame(
     if (!core || !device || device->owner != core) return;
     if (!entries || count == 0) return;
     if (!core_accepting_input(core)) return;
-    if (timestamp_ns == 0) timestamp_ns = tactus_now_ns();
+    if (timestamp_ns == 0) timestamp_ns = tact_now_ns();
 
     frame = core_assign_frame(device, frame);
 
@@ -834,22 +838,22 @@ void tactus_core_submit_frame(
         const int32_t value =
             normalize_control_value(control, entry->value);
 
-        if (control->kind != TACTUS_CONTROL_KIND_RELATIVE_AXIS) {
+        if (control->kind != TACT_CONTROL_KIND_RELATIVE_AXIS) {
             control->value = value;
             control->value_valid = 1;
         }
 
         uint32_t flags = entry->flags;
-        if (flags & TACTUS_EVENT_FLAG_RESYNC) {
-            flags |= TACTUS_EVENT_FLAG_SYNTHETIC;
+        if (flags & TACT_EVENT_FLAG_RESYNC) {
+            flags |= TACT_EVENT_FLAG_SYNTHETIC;
         }
-        const tactus_event event = {
+        const tact_event event = {
             .timestamp_ns = timestamp_ns,
             .type =
-                (control->kind == TACTUS_CONTROL_KIND_RELATIVE_AXIS ||
-                 control->kind == TACTUS_CONTROL_KIND_ABSOLUTE_AXIS)
-                    ? (uint32_t)TACTUS_EVENT_AXIS
-                    : (uint32_t)TACTUS_EVENT_CONTROL,
+                (control->kind == TACT_CONTROL_KIND_RELATIVE_AXIS ||
+                 control->kind == TACT_CONTROL_KIND_ABSOLUTE_AXIS)
+                    ? (uint32_t)TACT_EVENT_AXIS
+                    : (uint32_t)TACT_EVENT_CONTROL,
             .flags = flags,
             .device_id = device->id,
             .control_id = control->id,
@@ -862,14 +866,14 @@ void tactus_core_submit_frame(
     core_lock_release(core->device_lock);
 }
 
-tactus_device_list *tactus_load_devices(const tactus *input) {
+tact_device_list *tact_load_devices(const tact *input) {
     if (!input || !input->device_lock) return NULL;
 
-    tactus_device_list *list =
-        (tactus_device_list *)calloc(1, sizeof(*list));
+    tact_device_list *list =
+        (tact_device_list *)calloc(1, sizeof(*list));
     if (!list) return NULL;
 
-    tactus *core = (tactus *)input;
+    tact *core = (tact *)input;
     core_lock_acquire(core->device_lock);
     const uint32_t count = (uint32_t)core->device_count;
     if (count == 0) {
@@ -877,7 +881,7 @@ tactus_device_list *tactus_load_devices(const tactus *input) {
         return list;
     }
     list->items =
-        (tactus_device_info *)calloc(count, sizeof(*list->items));
+        (tact_device_info *)calloc(count, sizeof(*list->items));
     if (!list->items) {
         core_lock_release(core->device_lock);
         free(list);
@@ -887,7 +891,7 @@ tactus_device_list *tactus_load_devices(const tactus *input) {
 
     for (uint32_t i = 0; i < count; ++i) {
         const tactus_device_token *device = core->devices[i];
-        tactus_device_info *out = &list->items[i];
+        tact_device_info *out = &list->items[i];
         out->id = device->id;
         out->class_flags = device->class_flags;
         out->vendor_id = device->vendor_id;
@@ -900,17 +904,17 @@ tactus_device_list *tactus_load_devices(const tactus *input) {
         if (device->name && !out->name) goto snapshot_fail;
 
         if (device->control_count > 0) {
-            out->controls = (tactus_control_info *)calloc(
+            out->controls = (tact_control_info *)calloc(
                 device->control_count, sizeof(*out->controls));
             if (!out->controls) goto snapshot_fail;
             for (uint32_t c = 0; c < device->control_count; ++c) {
                 const tactus_reg_control *src = &device->controls[c];
-                tactus_control_info *dst =
-                    (tactus_control_info *)&out->controls[c];
+                tact_control_info *dst =
+                    (tact_control_info *)&out->controls[c];
                 dst->id = src->id;
                 dst->kind = src->kind;
                 dst->flags = src->static_flags |
-                    (src->value_valid ? TACTUS_CONTROL_FLAG_VALUE_VALID : 0u);
+                    (src->value_valid ? TACT_CONTROL_FLAG_VALUE_VALID : 0u);
                 dst->role = src->role;
                 dst->usage_page = src->usage_page;
                 dst->usage = src->usage;
@@ -929,13 +933,13 @@ tactus_device_list *tactus_load_devices(const tactus *input) {
             }
         }
         if (device->output_count > 0) {
-            out->outputs = (tactus_output_info *)calloc(
+            out->outputs = (tact_output_info *)calloc(
                 device->output_count, sizeof(*out->outputs));
             if (!out->outputs) goto snapshot_fail;
             for (uint32_t o = 0; o < device->output_count; ++o) {
                 const tactus_reg_output *src = &device->outputs[o];
-                tactus_output_info *dst =
-                    (tactus_output_info *)&out->outputs[o];
+                tact_output_info *dst =
+                    (tact_output_info *)&out->outputs[o];
                 dst->id = src->id;
                 dst->kind = src->kind;
                 dst->flags = src->flags;
@@ -956,15 +960,15 @@ tactus_device_list *tactus_load_devices(const tactus *input) {
 
 snapshot_fail:
     core_lock_release(core->device_lock);
-    tactus_unload_devices(list);
+    tact_unload_devices(list);
     return NULL;
 }
 
-void tactus_unload_devices(tactus_device_list *devices) {
+void tact_unload_devices(tact_device_list *devices) {
     if (!devices) return;
     if (devices->items) {
         for (uint32_t i = 0; i < devices->count; ++i) {
-            tactus_device_info *device = &devices->items[i];
+            tact_device_info *device = &devices->items[i];
             if (device->controls) {
                 for (uint32_t c = 0; c < device->control_count; ++c) {
                     free((void *)device->controls[c].name);
@@ -985,8 +989,8 @@ void tactus_unload_devices(tactus_device_list *devices) {
     free(devices);
 }
 
-const tactus_device_info *tactus_find_device(
-    const tactus_device_list *devices, uint32_t device_id) {
+const tact_device_info *tact_find_device(
+    const tact_device_list *devices, uint32_t device_id) {
     if (!devices || device_id == 0) return NULL;
     for (uint32_t i = 0; i < devices->count; ++i) {
         if (devices->items[i].id == device_id) return &devices->items[i];
@@ -994,8 +998,8 @@ const tactus_device_info *tactus_find_device(
     return NULL;
 }
 
-const tactus_control_info *tactus_find_control(
-    const tactus_device_info *device, uint32_t control_id) {
+const tact_control_info *tact_find_control(
+    const tact_device_info *device, uint32_t control_id) {
     if (!device || control_id == 0 || !device->controls) return NULL;
     for (uint32_t i = 0; i < device->control_count; ++i) {
         if (device->controls[i].id == control_id) {
@@ -1005,8 +1009,8 @@ const tactus_control_info *tactus_find_control(
     return NULL;
 }
 
-const tactus_control_info *tactus_find_control_by_role(
-    const tactus_device_info *device, tactus_control_role role) {
+const tact_control_info *tact_find_control_by_role(
+    const tact_device_info *device, tact_control_role role) {
     if (!device || !device->controls) return NULL;
     for (uint32_t i = 0; i < device->control_count; ++i) {
         if (device->controls[i].role == role) {
@@ -1020,7 +1024,7 @@ const tactus_control_info *tactus_find_control_by_role(
 /* Capture gating and neutralization                                         */
 /* ------------------------------------------------------------------------- */
 
-static void core_sync_capture(tactus *input) {
+static void core_sync_capture(tact *input) {
     const int active = core_is_active(input);
     const uint64_t release_epoch =
         atomic_load_explicit(&input->release_epoch, memory_order_acquire);
@@ -1055,7 +1059,7 @@ static void core_sync_capture(tactus *input) {
     input->last_active = active;
 }
 
-int tactus_internal_stopping(const tactus *input) {
+int tactus_internal_stopping(const tact *input) {
     return input && atomic_load_explicit(&input->stop, memory_order_acquire);
 }
 
@@ -1063,8 +1067,8 @@ int tactus_internal_stopping(const tactus *input) {
 /* Input thread lifecycle                                                    */
 /* ------------------------------------------------------------------------- */
 
-static void core_record_unavailable(tactus *input, const char *reason) {
-    input->caps.backend = TACTUS_BACKEND_NONE;
+static void core_record_unavailable(tact *input, const char *reason) {
+    input->caps.backend = TACT_BACKEND_NONE;
     input->caps.flags = 0;
     input->caps.backend_name = "none";
     snprintf(input->reason, sizeof(input->reason), "%s", reason);
@@ -1085,7 +1089,7 @@ static void core_free_output_command(struct tactus_output_command *cmd) {
     free(cmd);
 }
 
-static void core_discard_output_commands(tactus *input) {
+static void core_discard_output_commands(tact *input) {
     if (!input || !input->command_lock) return;
     core_lock_acquire(input->command_lock);
     struct tactus_output_command *cmd = input->command_head;
@@ -1099,7 +1103,7 @@ static void core_discard_output_commands(tactus *input) {
     }
 }
 
-static void core_process_commands(tactus *input) {
+static void core_process_commands(tact *input) {
     if (!input || !input->command_lock || !input->ops) return;
     for (;;) {
         core_lock_acquire(input->command_lock);
@@ -1138,7 +1142,7 @@ static void core_process_commands(tactus *input) {
     }
 }
 
-static void input_thread_main(tactus *input) {
+static void input_thread_main(tact *input) {
     char err[TACTUS_REASON_CAPACITY];
     err[0] = '\0';
 
@@ -1173,12 +1177,12 @@ static void input_thread_main(tactus *input) {
 
 #ifdef _WIN32
 static DWORD WINAPI input_thread_proc(LPVOID arg) {
-    input_thread_main((tactus *)arg);
+    input_thread_main((tact *)arg);
     return 0;
 }
 #else
 static void *input_thread_proc(void *arg) {
-    input_thread_main((tactus *)arg);
+    input_thread_main((tact *)arg);
     return NULL;
 }
 #endif
@@ -1197,51 +1201,51 @@ static void startup_sleep(void) {
 /* ------------------------------------------------------------------------- */
 
 static const tactus_backend_ops *find_explicit_backend(
-    tactus_backend requested,
-    tactus_backend *resolved,
+    tact_backend requested,
+    tact_backend *resolved,
     int *supported) {
     *supported = 1;
     *resolved = requested;
     switch (requested) {
-        case TACTUS_BACKEND_FAKE:
+        case TACT_BACKEND_FAKE:
             return &tactus_fake_ops;
 #ifdef TACTUS_HAS_X11
-        case TACTUS_BACKEND_X11_XI2:
+        case TACT_BACKEND_X11_XI2:
             return &tactus_x11_ops;
 #else
-        case TACTUS_BACKEND_X11_XI2:
+        case TACT_BACKEND_X11_XI2:
             *supported = 0;
             return NULL;
 #endif
 #ifdef TACTUS_HAS_EVDEV
-        case TACTUS_BACKEND_EVDEV:
+        case TACT_BACKEND_EVDEV:
             return &tactus_evdev_ops;
 #else
-        case TACTUS_BACKEND_EVDEV:
+        case TACT_BACKEND_EVDEV:
             *supported = 0;
             return NULL;
 #endif
 #ifdef TACTUS_HAS_WIN32
-        case TACTUS_BACKEND_WIN32:
+        case TACT_BACKEND_WIN32:
             return &tactus_win32_ops;
 #else
-        case TACTUS_BACKEND_WIN32:
+        case TACT_BACKEND_WIN32:
             *supported = 0;
             return NULL;
 #endif
 #ifdef TACTUS_HAS_MACOS
-        case TACTUS_BACKEND_MACOS_HID:
+        case TACT_BACKEND_MACOS_HID:
             return &tactus_macos_ops;
 #else
-        case TACTUS_BACKEND_MACOS_HID:
+        case TACT_BACKEND_MACOS_HID:
             *supported = 0;
             return NULL;
 #endif
 #ifdef TACTUS_HAS_WAYLAND
-        case TACTUS_BACKEND_WAYLAND:
+        case TACT_BACKEND_WAYLAND:
             return &tactus_wayland_ops;
 #else
-        case TACTUS_BACKEND_WAYLAND:
+        case TACT_BACKEND_WAYLAND:
             *supported = 0;
             return NULL;
 #endif
@@ -1259,12 +1263,12 @@ static int env_is_set(const char *name) {
 }
 #endif
 
-static const tactus_backend_ops *find_auto_backend(tactus_backend *resolved) {
+static const tactus_backend_ops *find_auto_backend(tact_backend *resolved) {
 #if defined(TACTUS_HAS_MACOS)
-    *resolved = TACTUS_BACKEND_MACOS_HID;
+    *resolved = TACT_BACKEND_MACOS_HID;
     return &tactus_macos_ops;
 #elif defined(TACTUS_HAS_WIN32)
-    *resolved = TACTUS_BACKEND_WIN32;
+    *resolved = TACT_BACKEND_WIN32;
     return &tactus_win32_ops;
 #else
     /* On Linux/Unix prefer the backend matching the active display server.
@@ -1272,24 +1276,24 @@ static const tactus_backend_ops *find_auto_backend(tactus_backend *resolved) {
      * WAYLAND_DISPLAY first. Fall back to evdev on console/headless systems. */
 #if defined(TACTUS_HAS_WAYLAND)
     if (env_is_set("WAYLAND_DISPLAY")) {
-        *resolved = TACTUS_BACKEND_WAYLAND;
+        *resolved = TACT_BACKEND_WAYLAND;
         return &tactus_wayland_ops;
     }
 #endif
 #if defined(TACTUS_HAS_X11)
     if (env_is_set("DISPLAY")) {
-        *resolved = TACTUS_BACKEND_X11_XI2;
+        *resolved = TACT_BACKEND_X11_XI2;
         return &tactus_x11_ops;
     }
 #endif
 #if defined(TACTUS_HAS_EVDEV)
-    *resolved = TACTUS_BACKEND_EVDEV;
+    *resolved = TACT_BACKEND_EVDEV;
     return &tactus_evdev_ops;
 #elif defined(TACTUS_HAS_WAYLAND)
-    *resolved = TACTUS_BACKEND_WAYLAND;
+    *resolved = TACT_BACKEND_WAYLAND;
     return &tactus_wayland_ops;
 #elif defined(TACTUS_HAS_X11)
-    *resolved = TACTUS_BACKEND_X11_XI2;
+    *resolved = TACT_BACKEND_X11_XI2;
     return &tactus_x11_ops;
 #else
     (void)resolved;
@@ -1304,17 +1308,17 @@ static const tactus_backend_ops *find_auto_backend(tactus_backend *resolved) {
 
 /* tactus_ring carries 64-byte alignment requirements for cache-line-separated
  * producer/consumer state, so the containing allocation must be over-aligned. */
-static tactus *core_allocate(void) {
+static tact *core_allocate(void) {
     void *memory = NULL;
 #ifdef _WIN32
-    memory = _aligned_malloc(sizeof(tactus), 64);
+    memory = _aligned_malloc(sizeof(tact), 64);
 #else
-    if (posix_memalign(&memory, 64, sizeof(tactus)) != 0) return NULL;
+    if (posix_memalign(&memory, 64, sizeof(tact)) != 0) return NULL;
 #endif
-    return (tactus *)memory;
+    return (tact *)memory;
 }
 
-static void core_deallocate(tactus *input) {
+static void core_deallocate(tact *input) {
 #ifdef _WIN32
     _aligned_free(input);
 #else
@@ -1322,24 +1326,24 @@ static void core_deallocate(tactus *input) {
 #endif
 }
 
-tactus *tactus_create(tactus_backend requested) {
+tact *tact_create(tact_backend requested) {
     const tactus_backend_ops *ops = NULL;
-    tactus_backend resolved = TACTUS_BACKEND_NONE;
+    tact_backend resolved = TACT_BACKEND_NONE;
 
-    if (requested == TACTUS_BACKEND_AUTO) {
+    if (requested == TACT_BACKEND_AUTO) {
         ops = find_auto_backend(&resolved);
-    } else if (requested != TACTUS_BACKEND_NONE) {
+    } else if (requested != TACT_BACKEND_NONE) {
         int supported = 0;
         ops = find_explicit_backend(requested, &resolved, &supported);
         if (!supported) return NULL;
     }
 
-    tactus *input = core_allocate();
+    tact *input = core_allocate();
     if (!input) return NULL;
     memset(input, 0, sizeof(*input));
 
-    input->caps = (tactus_capabilities){
-        .backend = TACTUS_BACKEND_NONE,
+    input->caps = (tact_capabilities){
+        .backend = TACT_BACKEND_NONE,
         .flags = 0,
         .backend_name = "none",
         .unavailable_reason = NULL,
@@ -1394,8 +1398,8 @@ tactus *tactus_create(tactus_backend requested) {
     if (!ops) {
         core_record_unavailable(
             input,
-            requested == TACTUS_BACKEND_NONE
-                ? "raw input disabled (TACTUS_BACKEND_NONE requested)"
+            requested == TACT_BACKEND_NONE
+                ? "raw input disabled (TACT_BACKEND_NONE requested)"
                 : "no raw input backend compiled for this target");
         return input;
     }
@@ -1425,7 +1429,7 @@ tactus *tactus_create(tactus_backend requested) {
     return input;
 }
 
-void tactus_destroy(tactus *input) {
+void tact_destroy(tact *input) {
     if (!input) return;
 
     atomic_store_explicit(&input->stop, 1, memory_order_release);
@@ -1465,11 +1469,11 @@ void tactus_destroy(tactus *input) {
     core_deallocate(input);
 }
 
-const tactus_capabilities *tactus_capabilities_get(const tactus *input) {
+const tact_capabilities *tact_capabilities_get(const tact *input) {
     return input ? &input->caps : NULL;
 }
 
-int tactus_set_capture(tactus *input, int focused, int captured) {
+int tact_set_capture(tact *input, int focused, int captured) {
     if (!input) return -1;
 
     const uint32_t old_state =
@@ -1495,94 +1499,94 @@ int tactus_set_capture(tactus *input, int focused, int captured) {
     return 0;
 }
 
-size_t tactus_drain(tactus *input, tactus_event *out, size_t capacity) {
+size_t tact_drain(tact *input, tact_event *out, size_t capacity) {
     if (!input || !out || capacity == 0) return 0;
     return tactus_ring_drain(&input->ring, out, capacity);
 }
 
-uint64_t tactus_dropped_count(const tactus *input) {
+uint64_t tact_dropped_count(const tact *input) {
     if (!input) return 0;
     return tactus_ring_dropped(&input->ring);
 }
 
 
-const char *tactus_gamepad_button_label(
-    tactus_control_role role, tactus_gamepad_layout layout) {
+const char *tact_gamepad_button_label(
+    tact_control_role role, tact_gamepad_layout layout) {
     switch (layout) {
-        case TACTUS_GAMEPAD_LAYOUT_XBOX:
+        case TACT_GAMEPAD_LAYOUT_XBOX:
             switch (role) {
-                case TACTUS_ROLE_GAMEPAD_SOUTH: return "A";
-                case TACTUS_ROLE_GAMEPAD_EAST: return "B";
-                case TACTUS_ROLE_GAMEPAD_WEST: return "X";
-                case TACTUS_ROLE_GAMEPAD_NORTH: return "Y";
-                case TACTUS_ROLE_GAMEPAD_LEFT_SHOULDER: return "LB";
-                case TACTUS_ROLE_GAMEPAD_RIGHT_SHOULDER: return "RB";
-                case TACTUS_ROLE_GAMEPAD_LEFT_TRIGGER: return "LT";
-                case TACTUS_ROLE_GAMEPAD_RIGHT_TRIGGER: return "RT";
-                case TACTUS_ROLE_GAMEPAD_LEFT_STICK_BUTTON: return "LS";
-                case TACTUS_ROLE_GAMEPAD_RIGHT_STICK_BUTTON: return "RS";
-                case TACTUS_ROLE_GAMEPAD_START: return "Menu";
-                case TACTUS_ROLE_GAMEPAD_SELECT: return "View";
-                case TACTUS_ROLE_GAMEPAD_HOME: return "Xbox";
+                case TACT_ROLE_GAMEPAD_SOUTH: return "A";
+                case TACT_ROLE_GAMEPAD_EAST: return "B";
+                case TACT_ROLE_GAMEPAD_WEST: return "X";
+                case TACT_ROLE_GAMEPAD_NORTH: return "Y";
+                case TACT_ROLE_GAMEPAD_LEFT_SHOULDER: return "LB";
+                case TACT_ROLE_GAMEPAD_RIGHT_SHOULDER: return "RB";
+                case TACT_ROLE_GAMEPAD_LEFT_TRIGGER: return "LT";
+                case TACT_ROLE_GAMEPAD_RIGHT_TRIGGER: return "RT";
+                case TACT_ROLE_GAMEPAD_LEFT_STICK_BUTTON: return "LS";
+                case TACT_ROLE_GAMEPAD_RIGHT_STICK_BUTTON: return "RS";
+                case TACT_ROLE_GAMEPAD_START: return "Menu";
+                case TACT_ROLE_GAMEPAD_SELECT: return "View";
+                case TACT_ROLE_GAMEPAD_HOME: return "Xbox";
                 default: break;
             }
             break;
-        case TACTUS_GAMEPAD_LAYOUT_PLAYSTATION:
+        case TACT_GAMEPAD_LAYOUT_PLAYSTATION:
             switch (role) {
-                case TACTUS_ROLE_GAMEPAD_SOUTH: return "Cross";
-                case TACTUS_ROLE_GAMEPAD_EAST: return "Circle";
-                case TACTUS_ROLE_GAMEPAD_WEST: return "Square";
-                case TACTUS_ROLE_GAMEPAD_NORTH: return "Triangle";
-                case TACTUS_ROLE_GAMEPAD_LEFT_SHOULDER: return "L1";
-                case TACTUS_ROLE_GAMEPAD_RIGHT_SHOULDER: return "R1";
-                case TACTUS_ROLE_GAMEPAD_LEFT_TRIGGER: return "L2";
-                case TACTUS_ROLE_GAMEPAD_RIGHT_TRIGGER: return "R2";
-                case TACTUS_ROLE_GAMEPAD_LEFT_STICK_BUTTON: return "L3";
-                case TACTUS_ROLE_GAMEPAD_RIGHT_STICK_BUTTON: return "R3";
-                case TACTUS_ROLE_GAMEPAD_START: return "Options";
-                case TACTUS_ROLE_GAMEPAD_SELECT: return "Create";
-                case TACTUS_ROLE_GAMEPAD_HOME: return "PS";
+                case TACT_ROLE_GAMEPAD_SOUTH: return "Cross";
+                case TACT_ROLE_GAMEPAD_EAST: return "Circle";
+                case TACT_ROLE_GAMEPAD_WEST: return "Square";
+                case TACT_ROLE_GAMEPAD_NORTH: return "Triangle";
+                case TACT_ROLE_GAMEPAD_LEFT_SHOULDER: return "L1";
+                case TACT_ROLE_GAMEPAD_RIGHT_SHOULDER: return "R1";
+                case TACT_ROLE_GAMEPAD_LEFT_TRIGGER: return "L2";
+                case TACT_ROLE_GAMEPAD_RIGHT_TRIGGER: return "R2";
+                case TACT_ROLE_GAMEPAD_LEFT_STICK_BUTTON: return "L3";
+                case TACT_ROLE_GAMEPAD_RIGHT_STICK_BUTTON: return "R3";
+                case TACT_ROLE_GAMEPAD_START: return "Options";
+                case TACT_ROLE_GAMEPAD_SELECT: return "Create";
+                case TACT_ROLE_GAMEPAD_HOME: return "PS";
                 default: break;
             }
             break;
-        case TACTUS_GAMEPAD_LAYOUT_NINTENDO:
+        case TACT_GAMEPAD_LAYOUT_NINTENDO:
             switch (role) {
-                case TACTUS_ROLE_GAMEPAD_SOUTH: return "B";
-                case TACTUS_ROLE_GAMEPAD_EAST: return "A";
-                case TACTUS_ROLE_GAMEPAD_WEST: return "Y";
-                case TACTUS_ROLE_GAMEPAD_NORTH: return "X";
-                case TACTUS_ROLE_GAMEPAD_LEFT_SHOULDER: return "L";
-                case TACTUS_ROLE_GAMEPAD_RIGHT_SHOULDER: return "R";
-                case TACTUS_ROLE_GAMEPAD_LEFT_TRIGGER: return "ZL";
-                case TACTUS_ROLE_GAMEPAD_RIGHT_TRIGGER: return "ZR";
-                case TACTUS_ROLE_GAMEPAD_LEFT_STICK_BUTTON: return "L Stick";
-                case TACTUS_ROLE_GAMEPAD_RIGHT_STICK_BUTTON: return "R Stick";
-                case TACTUS_ROLE_GAMEPAD_START: return "Plus";
-                case TACTUS_ROLE_GAMEPAD_SELECT: return "Minus";
-                case TACTUS_ROLE_GAMEPAD_HOME: return "Home";
+                case TACT_ROLE_GAMEPAD_SOUTH: return "B";
+                case TACT_ROLE_GAMEPAD_EAST: return "A";
+                case TACT_ROLE_GAMEPAD_WEST: return "Y";
+                case TACT_ROLE_GAMEPAD_NORTH: return "X";
+                case TACT_ROLE_GAMEPAD_LEFT_SHOULDER: return "L";
+                case TACT_ROLE_GAMEPAD_RIGHT_SHOULDER: return "R";
+                case TACT_ROLE_GAMEPAD_LEFT_TRIGGER: return "ZL";
+                case TACT_ROLE_GAMEPAD_RIGHT_TRIGGER: return "ZR";
+                case TACT_ROLE_GAMEPAD_LEFT_STICK_BUTTON: return "L Stick";
+                case TACT_ROLE_GAMEPAD_RIGHT_STICK_BUTTON: return "R Stick";
+                case TACT_ROLE_GAMEPAD_START: return "Plus";
+                case TACT_ROLE_GAMEPAD_SELECT: return "Minus";
+                case TACT_ROLE_GAMEPAD_HOME: return "Home";
                 default: break;
             }
             break;
-        case TACTUS_GAMEPAD_LAYOUT_GENERIC:
+        case TACT_GAMEPAD_LAYOUT_GENERIC:
         default:
             switch (role) {
-                case TACTUS_ROLE_GAMEPAD_SOUTH: return "South";
-                case TACTUS_ROLE_GAMEPAD_EAST: return "East";
-                case TACTUS_ROLE_GAMEPAD_WEST: return "West";
-                case TACTUS_ROLE_GAMEPAD_NORTH: return "North";
-                case TACTUS_ROLE_GAMEPAD_DPAD_UP: return "D-Pad Up";
-                case TACTUS_ROLE_GAMEPAD_DPAD_DOWN: return "D-Pad Down";
-                case TACTUS_ROLE_GAMEPAD_DPAD_LEFT: return "D-Pad Left";
-                case TACTUS_ROLE_GAMEPAD_DPAD_RIGHT: return "D-Pad Right";
-                case TACTUS_ROLE_GAMEPAD_LEFT_SHOULDER: return "Left Bumper";
-                case TACTUS_ROLE_GAMEPAD_RIGHT_SHOULDER: return "Right Bumper";
-                case TACTUS_ROLE_GAMEPAD_LEFT_TRIGGER: return "Left Trigger";
-                case TACTUS_ROLE_GAMEPAD_RIGHT_TRIGGER: return "Right Trigger";
-                case TACTUS_ROLE_GAMEPAD_LEFT_STICK_BUTTON: return "Left Stick";
-                case TACTUS_ROLE_GAMEPAD_RIGHT_STICK_BUTTON: return "Right Stick";
-                case TACTUS_ROLE_GAMEPAD_START: return "Start";
-                case TACTUS_ROLE_GAMEPAD_SELECT: return "Select";
-                case TACTUS_ROLE_GAMEPAD_HOME: return "Home";
+                case TACT_ROLE_GAMEPAD_SOUTH: return "South";
+                case TACT_ROLE_GAMEPAD_EAST: return "East";
+                case TACT_ROLE_GAMEPAD_WEST: return "West";
+                case TACT_ROLE_GAMEPAD_NORTH: return "North";
+                case TACT_ROLE_GAMEPAD_DPAD_UP: return "D-Pad Up";
+                case TACT_ROLE_GAMEPAD_DPAD_DOWN: return "D-Pad Down";
+                case TACT_ROLE_GAMEPAD_DPAD_LEFT: return "D-Pad Left";
+                case TACT_ROLE_GAMEPAD_DPAD_RIGHT: return "D-Pad Right";
+                case TACT_ROLE_GAMEPAD_LEFT_SHOULDER: return "Left Bumper";
+                case TACT_ROLE_GAMEPAD_RIGHT_SHOULDER: return "Right Bumper";
+                case TACT_ROLE_GAMEPAD_LEFT_TRIGGER: return "Left Trigger";
+                case TACT_ROLE_GAMEPAD_RIGHT_TRIGGER: return "Right Trigger";
+                case TACT_ROLE_GAMEPAD_LEFT_STICK_BUTTON: return "Left Stick";
+                case TACT_ROLE_GAMEPAD_RIGHT_STICK_BUTTON: return "Right Stick";
+                case TACT_ROLE_GAMEPAD_START: return "Start";
+                case TACT_ROLE_GAMEPAD_SELECT: return "Select";
+                case TACT_ROLE_GAMEPAD_HOME: return "Home";
                 default: return NULL;
             }
     }
@@ -1590,7 +1594,7 @@ const char *tactus_gamepad_button_label(
 }
 
 static tactus_device_token *core_find_device_locked(
-    tactus *core, uint32_t device_id) {
+    tact *core, uint32_t device_id) {
     if (!core || device_id == 0) return NULL;
     for (size_t i = 0; i < core->device_count; ++i) {
         if (core->devices[i]->id == device_id) return core->devices[i];
@@ -1608,7 +1612,7 @@ static tactus_reg_output *core_find_output_locked(
 }
 
 static int core_enqueue_output_command(
-    tactus *input, struct tactus_output_command *cmd) {
+    tact *input, struct tactus_output_command *cmd) {
     if (!input || !cmd || !input->command_lock || !input->ops) return -1;
     if (!atomic_load_explicit(&input->ready, memory_order_acquire) ||
         !input->init_ok) {
@@ -1627,8 +1631,8 @@ static int core_enqueue_output_command(
     return 0;
 }
 
-int tactus_set_output(
-    tactus *input, uint32_t device_id, uint32_t output_id, int32_t value) {
+int tact_set_output(
+    tact *input, uint32_t device_id, uint32_t output_id, int32_t value) {
     if (!input || !input->device_lock || !input->ops ||
         !input->ops->output_scalar) {
         return -1;
@@ -1636,7 +1640,7 @@ int tactus_set_output(
     core_lock_acquire(input->device_lock);
     tactus_device_token *device = core_find_device_locked(input, device_id);
     tactus_reg_output *output = core_find_output_locked(device, output_id);
-    if (!output || output->kind != TACTUS_OUTPUT_KIND_LED) {
+    if (!output || output->kind != TACT_OUTPUT_KIND_LED) {
         core_lock_release(input->device_lock);
         return -1;
     }
@@ -1655,16 +1659,25 @@ int tactus_set_output(
     return core_enqueue_output_command(input, cmd);
 }
 
-int tactus_rumble(
-    tactus *input, uint32_t device_id, int32_t low, int32_t high,
+int tact_rumble(
+    tact *input, uint32_t device_id, int32_t low, int32_t high,
     uint32_t duration_ms) {
     if (!input || !input->device_lock || !input->ops || !input->ops->rumble) {
         return -1;
     }
     core_lock_acquire(input->device_lock);
     tactus_device_token *device = core_find_device_locked(input, device_id);
+    int has_rumble = 0;
+    if (device) {
+        for (uint32_t i = 0; i < device->output_count; ++i) {
+            if (device->outputs[i].kind == TACT_OUTPUT_KIND_RUMBLE) {
+                has_rumble = 1;
+                break;
+            }
+        }
+    }
     core_lock_release(input->device_lock);
-    if (!device) return -1;
+    if (!has_rumble) return -1;
 
     if (low < 0) low = 0;
     if (low > 65535) low = 65535;
@@ -1682,8 +1695,8 @@ int tactus_rumble(
     return core_enqueue_output_command(input, cmd);
 }
 
-int tactus_send_output_report(
-    tactus *input, uint32_t device_id, uint32_t output_id,
+int tact_send_output_report(
+    tact *input, uint32_t device_id, uint32_t output_id,
     const void *data, size_t size) {
     if (!input || !input->device_lock || !input->ops ||
         !input->ops->output_report || !data || size == 0) {
@@ -1693,8 +1706,8 @@ int tactus_send_output_report(
     tactus_device_token *device = core_find_device_locked(input, device_id);
     tactus_reg_output *output = core_find_output_locked(device, output_id);
     if (!output ||
-        (output->kind != TACTUS_OUTPUT_KIND_FEATURE_REPORT &&
-         output->kind != TACTUS_OUTPUT_KIND_OUTPUT_REPORT) ||
+        (output->kind != TACT_OUTPUT_KIND_FEATURE_REPORT &&
+         output->kind != TACT_OUTPUT_KIND_OUTPUT_REPORT) ||
         (output->report_size != 0 && size != output->report_size)) {
         core_lock_release(input->device_lock);
         return -1;

@@ -1,0 +1,102 @@
+.TH TACT_DRAIN 3 "2026-12-24" "Tactus 1.0.0" "Library Functions Manual"
+.SH NAME
+tact_drain \- dequeue events from the bounded input ring
+.SH SYNOPSIS
+.nf
+.B #include <tactus.h>
+
+.BI "size_t tact_drain(tact *" input ", tact_event *" out ", size_t " capacity );
+.fi
+.SH DESCRIPTION
+.BR tact_drain ()
+removes and copies up to
+.I capacity
+events from the single-consumer input ring of
+.I input
+into the caller-owned array
+.IR out ,
+oldest first.  The function performs no allocation and never frees or owns
+.I out
+or the events copied into it.  A single frame may be split across calls if
+.I capacity
+is smaller than the number of queued events; remaining events stay in the
+ring in production order.
+.PP
+If
+.I input
+or
+.I out
+is
+.BR NULL ,
+the call returns zero without modifying anything.  A zero
+.I capacity
+is permitted and returns zero without modifying
+.IR out .
+The consumer should drain frequently and use a buffer large enough for bursts.
+The ring stores at most 2048 events and ordinary live traffic is refused once
+ordinary occupancy reaches 1536, leaving 512 slots reserved for topology,
+synthetic, and resync events.
+.PP
+Each returned event is a
+.I tact_event
+value containing a timestamp on the
+.BR tact_now_ns (3)
+clock, a type, optional
+.B TACT_EVENT_FLAG_SYNTHETIC
+or
+.BR TACT_EVENT_FLAG_RESYNC
+flags, device and control identifiers, a semantic role, an integer value, and
+a per-device frame sequence.  See
+.BR tact_event (3)
+for field meanings, value encoding, helpers, and event ordering.
+.PP
+Snapshot state is updated when accepted input enters the core, not when it is
+drained; loading a device snapshot may therefore already reflect values whose
+events are still queued.  Similarly, a dropped event does not roll back
+already-updated snapshot state.
+.SH RETURN VALUE
+Returns the number of events copied, from zero through
+.IR capacity .
+Zero is returned for a
+.B NULL
+handle, a
+.B NULL
+output array, a zero capacity, or an empty ring.
+.SH ERRORS
+No errno values are set and no allocation failure is possible inside
+.BR tact_drain ().
+Invalid arguments are handled by returning zero rather than reporting an
+error.  Returning fewer events than available does not indicate an error; it
+can mean the ring was momentarily empty or the consumer must call again.
+.SH BEHAVIOR
+The ring is a bounded FIFO: events are returned in production order.  Device
+addition, device removal, synthetic neutralization, and resync events are
+classified as critical and may use the reserved upper 512 slots; they are
+never overwritten or displaced by ordinary live traffic.  Ordinary control
+and axis events are accepted only below an occupancy of 1536 and otherwise
+dropped and counted by
+.BR tact_dropped_count (3).
+Critical events are dropped and counted only when all 2048 slots are full.
+The producer never overwrites queued events.
+.PP
+Accepted live input updates the device registry before or as its event is
+enqueued.  A snapshot loaded via
+.BR tact_load_devices (3)
+therefore reports current registry state rather than replaying queued events.
+Topology events for devices that have already been removed can still be
+waiting in the ring, while snapshots no longer list those devices.
+.SH THREADING
+The ring is single-producer/single-consumer.  Only one consumer thread may
+call
+.BR tact_drain ()
+on a handle at a time.  Draining may run concurrently with snapshot loading,
+state-query/capture transitions, and backend input on other threads, but the
+same handle must not be drained by multiple threads concurrently and must not
+be destroyed while draining.
+.SH SEE ALSO
+.BR tact (3),
+.BR tact_create (3),
+.BR tact_dropped_count (3),
+.BR tact_load_devices (3),
+.BR tact_event (3),
+.BR tact_set_capture (3)

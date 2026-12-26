@@ -1,0 +1,489 @@
+.TH TACT_CONTROL_INFO 3 "2026-12-24" "Tactus 1.0.0" "Library Functions Manual"
+.SH NAME
+tact_control_info, tact_control_kind, tact_control_role,
+TACT_CONTROL_KIND_BUTTON, TACT_CONTROL_KIND_SWITCH,
+TACT_CONTROL_KIND_HAT, TACT_CONTROL_KIND_RELATIVE_AXIS,
+TACT_CONTROL_KIND_ABSOLUTE_AXIS, TACT_CONTROL_FLAG_VALUE_VALID,
+TACT_CONTROL_FLAG_BIPOLAR, TACT_AXIS_FULL_SCALE,
+TACT_ROLE_NONE,
+TACT_ROLE_POINTER_BUTTON_LEFT, TACT_ROLE_POINTER_BUTTON_RIGHT,
+TACT_ROLE_POINTER_BUTTON_MIDDLE, TACT_ROLE_POINTER_BUTTON_BACK,
+TACT_ROLE_POINTER_BUTTON_FORWARD, TACT_ROLE_POINTER_X,
+TACT_ROLE_POINTER_Y, TACT_ROLE_WHEEL_X, TACT_ROLE_WHEEL_Y,
+TACT_ROLE_KEY_A, TACT_ROLE_KEY_B, TACT_ROLE_KEY_C,
+TACT_ROLE_KEY_D, TACT_ROLE_KEY_E, TACT_ROLE_KEY_F,
+TACT_ROLE_KEY_G, TACT_ROLE_KEY_H, TACT_ROLE_KEY_I,
+TACT_ROLE_KEY_J, TACT_ROLE_KEY_K, TACT_ROLE_KEY_L,
+TACT_ROLE_KEY_M, TACT_ROLE_KEY_N, TACT_ROLE_KEY_O,
+TACT_ROLE_KEY_P, TACT_ROLE_KEY_Q, TACT_ROLE_KEY_R,
+TACT_ROLE_KEY_S, TACT_ROLE_KEY_T, TACT_ROLE_KEY_U,
+TACT_ROLE_KEY_V, TACT_ROLE_KEY_W, TACT_ROLE_KEY_X,
+TACT_ROLE_KEY_Y, TACT_ROLE_KEY_Z,
+TACT_ROLE_KEY_0, TACT_ROLE_KEY_1, TACT_ROLE_KEY_2,
+TACT_ROLE_KEY_3, TACT_ROLE_KEY_4, TACT_ROLE_KEY_5,
+TACT_ROLE_KEY_6, TACT_ROLE_KEY_7, TACT_ROLE_KEY_8,
+TACT_ROLE_KEY_9,
+TACT_ROLE_KEY_F1, TACT_ROLE_KEY_F2, TACT_ROLE_KEY_F3,
+TACT_ROLE_KEY_F4, TACT_ROLE_KEY_F5, TACT_ROLE_KEY_F6,
+TACT_ROLE_KEY_F7, TACT_ROLE_KEY_F8, TACT_ROLE_KEY_F9,
+TACT_ROLE_KEY_F10, TACT_ROLE_KEY_F11, TACT_ROLE_KEY_F12,
+TACT_ROLE_KEY_ESCAPE, TACT_ROLE_KEY_TAB, TACT_ROLE_KEY_CAPS_LOCK,
+TACT_ROLE_KEY_BACKSPACE, TACT_ROLE_KEY_ENTER, TACT_ROLE_KEY_SPACE,
+TACT_ROLE_KEY_LEFT_SHIFT, TACT_ROLE_KEY_RIGHT_SHIFT,
+TACT_ROLE_KEY_LEFT_CONTROL, TACT_ROLE_KEY_RIGHT_CONTROL,
+TACT_ROLE_KEY_LEFT_ALT, TACT_ROLE_KEY_RIGHT_ALT,
+TACT_ROLE_KEY_LEFT_SUPER, TACT_ROLE_KEY_RIGHT_SUPER,
+TACT_ROLE_KEY_MINUS, TACT_ROLE_KEY_EQUAL,
+TACT_ROLE_KEY_LEFT_BRACKET, TACT_ROLE_KEY_RIGHT_BRACKET,
+TACT_ROLE_KEY_BACKSLASH, TACT_ROLE_KEY_SEMICOLON,
+TACT_ROLE_KEY_APOSTROPHE, TACT_ROLE_KEY_GRAVE,
+TACT_ROLE_KEY_COMMA, TACT_ROLE_KEY_PERIOD, TACT_ROLE_KEY_SLASH,
+TACT_ROLE_KEY_INSERT, TACT_ROLE_KEY_DELETE, TACT_ROLE_KEY_HOME,
+TACT_ROLE_KEY_END, TACT_ROLE_KEY_PAGE_UP, TACT_ROLE_KEY_PAGE_DOWN,
+TACT_ROLE_KEY_UP, TACT_ROLE_KEY_DOWN, TACT_ROLE_KEY_LEFT,
+TACT_ROLE_KEY_RIGHT,
+TACT_ROLE_KEY_KP_0, TACT_ROLE_KEY_KP_1, TACT_ROLE_KEY_KP_2,
+TACT_ROLE_KEY_KP_3, TACT_ROLE_KEY_KP_4, TACT_ROLE_KEY_KP_5,
+TACT_ROLE_KEY_KP_6, TACT_ROLE_KEY_KP_7, TACT_ROLE_KEY_KP_8,
+TACT_ROLE_KEY_KP_9, TACT_ROLE_KEY_KP_DECIMAL,
+TACT_ROLE_KEY_KP_DIVIDE, TACT_ROLE_KEY_KP_MULTIPLY,
+TACT_ROLE_KEY_KP_SUBTRACT, TACT_ROLE_KEY_KP_ADD,
+TACT_ROLE_KEY_KP_ENTER, TACT_ROLE_KEY_NUM_LOCK,
+TACT_ROLE_KEY_PRINT_SCREEN, TACT_ROLE_KEY_SCROLL_LOCK,
+TACT_ROLE_KEY_PAUSE, TACT_ROLE_KEY_MENU,
+TACT_ROLE_GAMEPAD_SOUTH, TACT_ROLE_GAMEPAD_EAST,
+TACT_ROLE_GAMEPAD_WEST, TACT_ROLE_GAMEPAD_NORTH,
+TACT_ROLE_GAMEPAD_DPAD_UP, TACT_ROLE_GAMEPAD_DPAD_DOWN,
+TACT_ROLE_GAMEPAD_DPAD_LEFT, TACT_ROLE_GAMEPAD_DPAD_RIGHT,
+TACT_ROLE_GAMEPAD_LEFT_SHOULDER, TACT_ROLE_GAMEPAD_RIGHT_SHOULDER,
+TACT_ROLE_GAMEPAD_LEFT_TRIGGER, TACT_ROLE_GAMEPAD_RIGHT_TRIGGER,
+TACT_ROLE_GAMEPAD_LEFT_STICK_X, TACT_ROLE_GAMEPAD_LEFT_STICK_Y,
+TACT_ROLE_GAMEPAD_LEFT_STICK_BUTTON, TACT_ROLE_GAMEPAD_RIGHT_STICK_X,
+TACT_ROLE_GAMEPAD_RIGHT_STICK_Y, TACT_ROLE_GAMEPAD_RIGHT_STICK_BUTTON,
+TACT_ROLE_GAMEPAD_START, TACT_ROLE_GAMEPAD_SELECT,
+TACT_ROLE_GAMEPAD_HOME,
+TACT_ROLE_JOYSTICK_X, TACT_ROLE_JOYSTICK_Y, TACT_ROLE_JOYSTICK_Z,
+TACT_ROLE_JOYSTICK_RX, TACT_ROLE_JOYSTICK_RY,
+TACT_ROLE_JOYSTICK_RZ, TACT_ROLE_JOYSTICK_SLIDER,
+TACT_ROLE_JOYSTICK_DIAL, TACT_ROLE_JOYSTICK_WHEEL,
+TACT_ROLE_MEDIA_PLAY_PAUSE, TACT_ROLE_MEDIA_STOP,
+TACT_ROLE_MEDIA_NEXT, TACT_ROLE_MEDIA_PREVIOUS,
+TACT_ROLE_MEDIA_VOLUME_UP, TACT_ROLE_MEDIA_VOLUME_DOWN,
+TACT_ROLE_MEDIA_MUTE,
+TACT_ROLE_SWITCH_LID, TACT_ROLE_SWITCH_TABLET_MODE
+\- control metadata, kinds, flags, axis scale, and semantic roles
+.SH SYNOPSIS
+.nf
+.B #include <tactus.h>
+
+typedef struct tact_control_info {
+    uint32_t id;
+    tact_control_kind kind;
+    uint32_t flags;
+    tact_control_role role;
+    uint32_t usage_page;
+    uint32_t usage;
+    uint32_t native_type;
+    uint32_t native_code;
+    int32_t min_value;
+    int32_t max_value;
+    int32_t neutral_value;
+    int32_t value;
+    const char *name;
+    const char *unit;
+} tact_control_info;
+.fi
+.SH DESCRIPTION
+.I tact_control_info
+describes one addressable control on a
+.I tact_device_info
+in a snapshot returned by
+.BR tact_load_devices (3).
+A control is a keyboard key, pointer button/axis, gamepad/joystick button or
+axis, hat, switch, media key, or generic backend control.  Its
+.I id
+is device-local and opaque; its metadata and optional role identify what it
+represents.  Fields are:
+.TP
+.I id
+Device-local, dense, one-based control identifier matching
+.I tact_event.control_id
+and usable with
+.BR tact_find_control (3).
+ID zero is never valid.  The same numeric ID has no meaning on another device
+and is not stable across sessions or backend hotplug.
+.TP
+.I kind
+One of the
+.I tact_control_kind
+values described below.  It determines whether the control emits
+.B TACT_EVENT_CONTROL
+or
+.B TACT_EVENT_AXIS
+events and how its scalar value is interpreted.
+.TP
+.I flags
+Bitmask of control flags:
+.B TACT_CONTROL_FLAG_VALUE_VALID
+(value
+.BR "1u << 0" )
+means the snapshot
+.I value
+field is currently known/valid;
+.B TACT_CONTROL_FLAG_BIPOLAR
+(value
+.BR "1u << 1" )
+marks an absolute axis as symmetric around zero.  Bipolar is a static
+metadata flag; value-valid is reflected in snapshots only when the backend
+has a known current value.
+.TP
+.I role
+The semantic
+.I tact_control_role
+for this physical control, or
+.B TACT_ROLE_NONE
+when no trustworthy standard role exists.  Roles are also copied into event
+.I role
+fields, so standard bindings can compare event roles directly.  Roles describe
+physical controls, never active-layout translated symbols.  Controls without
+a role must be matched by
+.IR id ,
+HID usage, or backend-native metadata.
+.TP
+.I usage_page
+HID usage page when available; zero means usage metadata is unavailable.
+.TP
+.I usage
+HID usage identifier when available; zero means usage metadata is unavailable.
+.TP
+.I native_type
+Backend-defined control type identifier, always populated for physical backend
+controls; zero means unavailable.  Its meaning depends on the selected backend
+and it is not portable across platforms or backends.
+.TP
+.I native_code
+Backend-defined control code identifier, always populated for physical backend
+controls; zero means unavailable.  Interpret it only with the selected backend
+and use roles/HID usages for portable matching.
+.TP
+.I min_value
+Minimum reported value metadata for the control.  Buttons, switches, and hats
+use 0; relative axes use the full signed 32-bit range; absolute axes use
+.B \-TACT_AXIS_FULL_SCALE
+for bipolar axes or 0 for unilateral axes.
+.TP
+.I max_value
+Maximum reported value metadata: 1 for buttons/switches, 8 for hats, the
+signed 32-bit maximum for relative axes, and
+.B TACT_AXIS_FULL_SCALE
+for absolute axes.
+.TP
+.I neutral_value
+Neutral value used when Tactus synthesizes capture-release or removal
+neutralization for a button, hat, or absolute axis.  It is zero for standard
+buttons/hats/absolute axes; switches and relative axes are not neutralized.
+.TP
+.I value
+Snapshot current value when
+.B TACT_CONTROL_FLAG_VALUE_VALID
+is set.  For relative axes no persistent value is stored and the valid flag is
+not set.  If the valid flag is absent, the field must not be used as current
+state.  Values are deep-copied at snapshot time; subsequent events do not
+mutate a loaded snapshot.
+.TP
+.I name
+Optional NUL-terminated human-readable control name owned by the snapshot, or
+.B NULL
+if none was supplied.
+.TP
+.I unit
+Optional NUL-terminated unit hint owned by the snapshot, or
+.B NULL
+if none was supplied.  Typical hints include
+.BR count ,
+.BR "120 per detent" ,
+and
+.BR normalized ;
+they describe the control's value/delta units and are not a stable
+localization or parsing interface.
+.PP
+The
+.I tact_control_kind
+enumeration values are:
+.TP
+.B TACT_CONTROL_KIND_BUTTON
+Value 1.  Discrete button state: 0 up, 1 down.
+.TP
+.B TACT_CONTROL_KIND_SWITCH
+Value 2.  Persistent switch state: 0 or 1.  Switches retain physical state
+across capture release and are never synthetically neutralized.
+.TP
+.B TACT_CONTROL_KIND_HAT
+Value 3.  Eight-direction hat: 0 neutral, then 1 through 8 clockwise from
+north (N, NE, E, SE, S, SW, W, NW).
+.TP
+.B TACT_CONTROL_KIND_RELATIVE_AXIS
+Value 4.  Relative axis reporting a signed integer delta in the unit
+described by metadata (for example pointer counts or wheel units with 120 per
+detent).  It has no persistent state and is never neutralized.
+.TP
+.B TACT_CONTROL_KIND_ABSOLUTE_AXIS
+Value 5.  Absolute axis reported in fixed-point units normalized to
+.BR \-TACT_AXIS_FULL_SCALE " through " TACT_AXIS_FULL_SCALE
+when
+.B TACT_CONTROL_FLAG_BIPOLAR
+is set, or 0 through
+.B TACT_AXIS_FULL_SCALE
+when unilateral.  Tactus applies no deadzone to bipolar absolute axes.
+.PP
+.B TACT_AXIS_FULL_SCALE
+is defined as
+.B INT32_C(1073741824)
+(one shifted left 30 bits), the normalized full-scale magnitude used for
+absolute axes.
+.PP
+The
+.I tact_control_role
+enumeration identifies physical controls.  Role constants are append-only;
+existing numeric values are not renumbered when new roles are added.
+.B TACT_ROLE_NONE
+has value 0 and means no standard role.  Applications may compare event roles
+directly with these constants or call
+.BR tact_find_control_by_role (3),
+which returns the first matching control.  The standard roles are:
+.TP
+.B Pointer roles
+.B TACT_ROLE_POINTER_BUTTON_LEFT,
+.B TACT_ROLE_POINTER_BUTTON_RIGHT,
+.B TACT_ROLE_POINTER_BUTTON_MIDDLE,
+.BR TACT_ROLE_POINTER_BUTTON_BACK ,
+.BR TACT_ROLE_POINTER_BUTTON_FORWARD ,
+.BR TACT_ROLE_POINTER_X ,
+.BR TACT_ROLE_POINTER_Y ,
+.BR TACT_ROLE_WHEEL_X ,
+and
+.BR TACT_ROLE_WHEEL_Y .
+.TP
+.B Keyboard letter roles
+.B TACT_ROLE_KEY_A,
+.B TACT_ROLE_KEY_B,
+.B TACT_ROLE_KEY_C,
+.B TACT_ROLE_KEY_D,
+.B TACT_ROLE_KEY_E,
+.B TACT_ROLE_KEY_F,
+.B TACT_ROLE_KEY_G,
+.B TACT_ROLE_KEY_H,
+.B TACT_ROLE_KEY_I,
+.B TACT_ROLE_KEY_J,
+.B TACT_ROLE_KEY_K,
+.B TACT_ROLE_KEY_L,
+.B TACT_ROLE_KEY_M,
+.B TACT_ROLE_KEY_N,
+.B TACT_ROLE_KEY_O,
+.B TACT_ROLE_KEY_P,
+.B TACT_ROLE_KEY_Q,
+.B TACT_ROLE_KEY_R,
+.B TACT_ROLE_KEY_S,
+.B TACT_ROLE_KEY_T,
+.B TACT_ROLE_KEY_U,
+.B TACT_ROLE_KEY_V,
+.B TACT_ROLE_KEY_W,
+.B TACT_ROLE_KEY_X,
+.B TACT_ROLE_KEY_Y,
+and
+.BR TACT_ROLE_KEY_Z .
+These name physical key positions, not active-layout characters.
+.TP
+.B Keyboard digit roles
+.B TACT_ROLE_KEY_0,
+.B TACT_ROLE_KEY_1,
+.B TACT_ROLE_KEY_2,
+.B TACT_ROLE_KEY_3,
+.B TACT_ROLE_KEY_4,
+.B TACT_ROLE_KEY_5,
+.B TACT_ROLE_KEY_6,
+.B TACT_ROLE_KEY_7,
+.B TACT_ROLE_KEY_8,
+and
+.BR TACT_ROLE_KEY_9 .
+.TP
+.B Keyboard function roles
+.B TACT_ROLE_KEY_F1,
+.B TACT_ROLE_KEY_F2,
+.B TACT_ROLE_KEY_F3,
+.B TACT_ROLE_KEY_F4,
+.B TACT_ROLE_KEY_F5,
+.B TACT_ROLE_KEY_F6,
+.B TACT_ROLE_KEY_F7,
+.B TACT_ROLE_KEY_F8,
+.B TACT_ROLE_KEY_F9,
+.B TACT_ROLE_KEY_F10,
+.B TACT_ROLE_KEY_F11,
+and
+.BR TACT_ROLE_KEY_F12 .
+.TP
+.B Keyboard navigation, modifier, and punctuation roles
+.B TACT_ROLE_KEY_ESCAPE,
+.B TACT_ROLE_KEY_TAB,
+.B TACT_ROLE_KEY_CAPS_LOCK,
+.B TACT_ROLE_KEY_BACKSPACE,
+.B TACT_ROLE_KEY_ENTER,
+.B TACT_ROLE_KEY_SPACE,
+.B TACT_ROLE_KEY_LEFT_SHIFT,
+.B TACT_ROLE_KEY_RIGHT_SHIFT,
+.B TACT_ROLE_KEY_LEFT_CONTROL,
+.B TACT_ROLE_KEY_RIGHT_CONTROL,
+.B TACT_ROLE_KEY_LEFT_ALT,
+.B TACT_ROLE_KEY_RIGHT_ALT,
+.B TACT_ROLE_KEY_LEFT_SUPER,
+.B TACT_ROLE_KEY_RIGHT_SUPER,
+.B TACT_ROLE_KEY_MINUS,
+.B TACT_ROLE_KEY_EQUAL,
+.B TACT_ROLE_KEY_LEFT_BRACKET,
+.B TACT_ROLE_KEY_RIGHT_BRACKET,
+.B TACT_ROLE_KEY_BACKSLASH,
+.B TACT_ROLE_KEY_SEMICOLON,
+.B TACT_ROLE_KEY_APOSTROPHE,
+.B TACT_ROLE_KEY_GRAVE,
+.B TACT_ROLE_KEY_COMMA,
+.B TACT_ROLE_KEY_PERIOD,
+.B TACT_ROLE_KEY_SLASH,
+.B TACT_ROLE_KEY_INSERT,
+.B TACT_ROLE_KEY_DELETE,
+.B TACT_ROLE_KEY_HOME,
+.B TACT_ROLE_KEY_END,
+.B TACT_ROLE_KEY_PAGE_UP,
+.B TACT_ROLE_KEY_PAGE_DOWN,
+.B TACT_ROLE_KEY_UP,
+.B TACT_ROLE_KEY_DOWN,
+.B TACT_ROLE_KEY_LEFT,
+and
+.BR TACT_ROLE_KEY_RIGHT .
+.TP
+.B Keyboard keypad and system roles
+.B TACT_ROLE_KEY_KP_0,
+.B TACT_ROLE_KEY_KP_1,
+.B TACT_ROLE_KEY_KP_2,
+.B TACT_ROLE_KEY_KP_3,
+.B TACT_ROLE_KEY_KP_4,
+.B TACT_ROLE_KEY_KP_5,
+.B TACT_ROLE_KEY_KP_6,
+.B TACT_ROLE_KEY_KP_7,
+.B TACT_ROLE_KEY_KP_8,
+.B TACT_ROLE_KEY_KP_9,
+.B TACT_ROLE_KEY_KP_DECIMAL,
+.B TACT_ROLE_KEY_KP_DIVIDE,
+.B TACT_ROLE_KEY_KP_MULTIPLY,
+.B TACT_ROLE_KEY_KP_SUBTRACT,
+.B TACT_ROLE_KEY_KP_ADD,
+.B TACT_ROLE_KEY_KP_ENTER,
+.B TACT_ROLE_KEY_NUM_LOCK,
+.B TACT_ROLE_KEY_PRINT_SCREEN,
+.B TACT_ROLE_KEY_SCROLL_LOCK,
+.B TACT_ROLE_KEY_PAUSE,
+and
+.BR TACT_ROLE_KEY_MENU .
+.TP
+.B Gamepad roles
+.B TACT_ROLE_GAMEPAD_SOUTH,
+.B TACT_ROLE_GAMEPAD_EAST,
+.B TACT_ROLE_GAMEPAD_WEST,
+.B TACT_ROLE_GAMEPAD_NORTH,
+.B TACT_ROLE_GAMEPAD_DPAD_UP,
+.B TACT_ROLE_GAMEPAD_DPAD_DOWN,
+.B TACT_ROLE_GAMEPAD_DPAD_LEFT,
+.B TACT_ROLE_GAMEPAD_DPAD_RIGHT,
+.B TACT_ROLE_GAMEPAD_LEFT_SHOULDER,
+.B TACT_ROLE_GAMEPAD_RIGHT_SHOULDER,
+.B TACT_ROLE_GAMEPAD_LEFT_TRIGGER,
+.B TACT_ROLE_GAMEPAD_RIGHT_TRIGGER,
+.B TACT_ROLE_GAMEPAD_LEFT_STICK_X,
+.B TACT_ROLE_GAMEPAD_LEFT_STICK_Y,
+.B TACT_ROLE_GAMEPAD_LEFT_STICK_BUTTON,
+.B TACT_ROLE_GAMEPAD_RIGHT_STICK_X,
+.B TACT_ROLE_GAMEPAD_RIGHT_STICK_Y,
+.B TACT_ROLE_GAMEPAD_RIGHT_STICK_BUTTON,
+.B TACT_ROLE_GAMEPAD_START,
+.B TACT_ROLE_GAMEPAD_SELECT,
+and
+.BR TACT_ROLE_GAMEPAD_HOME .
+.TP
+.B Joystick and multi-axis roles
+.B TACT_ROLE_JOYSTICK_X,
+.B TACT_ROLE_JOYSTICK_Y,
+.B TACT_ROLE_JOYSTICK_Z,
+.B TACT_ROLE_JOYSTICK_RX,
+.B TACT_ROLE_JOYSTICK_RY,
+.B TACT_ROLE_JOYSTICK_RZ,
+.B TACT_ROLE_JOYSTICK_SLIDER,
+.B TACT_ROLE_JOYSTICK_DIAL,
+and
+.BR TACT_ROLE_JOYSTICK_WHEEL .
+.TP
+.B Media roles
+.B TACT_ROLE_MEDIA_PLAY_PAUSE,
+.B TACT_ROLE_MEDIA_STOP,
+.B TACT_ROLE_MEDIA_NEXT,
+.B TACT_ROLE_MEDIA_PREVIOUS,
+.B TACT_ROLE_MEDIA_VOLUME_UP,
+.B TACT_ROLE_MEDIA_VOLUME_DOWN,
+and
+.BR TACT_ROLE_MEDIA_MUTE .
+.TP
+.B Switch roles
+.B TACT_ROLE_SWITCH_LID
+and
+.BR TACT_ROLE_SWITCH_TABLET_MODE .
+.SH RETURN VALUE
+These are data types, constants, and snapshot fields rather than functions.
+Lookup functions such as
+.BR tact_find_control ()
+and
+.BR tact_find_control_by_role ()
+return borrowed pointers or
+.BR NULL .
+.SH ERRORS
+There are no function return codes on these types.  Allocation failure while
+building a snapshot is reported by
+.BR tact_load_devices (3)
+returning
+.BR NULL ;
+invalid or out-of-range control lookups return
+.BR NULL .
+.SH BEHAVIOR
+Control values have semantics determined by
+.IR kind :
+button/switch/hat values are discrete, relative axes are deltas without
+persistent state, and absolute axes are fixed-point values normalized to
+.BR TACT_AXIS_FULL_SCALE .
+An event's
+.I role
+and
+.I value
+already carry the normalized scalar observation; metadata from a snapshot
+describes ranges, names, units, aliases, and current value validity.  Tactus
+does not apply deadzones, layout translation, binding, or game semantics.
+Physical keyboard roles name physical keys independent of active layout; text
+and IME composition are outside Tactus.
+.PP
+Snapshot fields are a deep-copied view at load time.  Names, units, and
+control arrays remain valid until
+.BR tact_unload_devices (3),
+including after
+.BR tact_destroy (3).
+Controls are the source of truth rather than device class hints; multiple
+controls may share metadata roles only if the backend reports them so, and
+role lookup returns the first match in control order.
+.SH THREADING
+A
+.I tact_control_info
+is always embedded in a caller-owned device snapshot.  Read-only access is
+safe from multiple threads while no thread unloads or mutates that snapshot;
+do not free individual strings or control arrays.  Loading a snapshot is
+thread-safe with respect to the live handle as described in
+.BR tact_load_devices (3).
+.SH SEE ALSO
+.BR tact (3),
+.BR tact_load_devices (3),
+.BR tact_device_info (3),
+.BR tact_event (3)

@@ -9,172 +9,172 @@
 
 #include <linux/input-event-codes.h>
 
-static inline tactus_control_role tactus_linux_button_to_role(unsigned button) {
+static inline tact_control_role tactus_linux_button_to_role(unsigned button) {
     switch (button) {
-        case BTN_LEFT: return TACTUS_ROLE_POINTER_BUTTON_LEFT;
-        case BTN_RIGHT: return TACTUS_ROLE_POINTER_BUTTON_RIGHT;
-        case BTN_MIDDLE: return TACTUS_ROLE_POINTER_BUTTON_MIDDLE;
+        case BTN_LEFT: return TACT_ROLE_POINTER_BUTTON_LEFT;
+        case BTN_RIGHT: return TACT_ROLE_POINTER_BUTTON_RIGHT;
+        case BTN_MIDDLE: return TACT_ROLE_POINTER_BUTTON_MIDDLE;
         case BTN_SIDE:
-        case BTN_BACK: return TACTUS_ROLE_POINTER_BUTTON_BACK;
+        case BTN_BACK: return TACT_ROLE_POINTER_BUTTON_BACK;
         case BTN_EXTRA:
-        case BTN_FORWARD: return TACTUS_ROLE_POINTER_BUTTON_FORWARD;
-        default: return TACTUS_ROLE_NONE;
+        case BTN_FORWARD: return TACT_ROLE_POINTER_BUTTON_FORWARD;
+        default: return TACT_ROLE_NONE;
     }
 }
 
-static inline tactus_control_role tactus_linux_keycode_to_role(unsigned code) {
+static inline tact_control_role tactus_linux_keycode_to_role(unsigned code) {
     switch (code) {
-        case KEY_A: return TACTUS_ROLE_KEY_A;
-        case KEY_B: return TACTUS_ROLE_KEY_B;
-        case KEY_C: return TACTUS_ROLE_KEY_C;
-        case KEY_D: return TACTUS_ROLE_KEY_D;
-        case KEY_E: return TACTUS_ROLE_KEY_E;
-        case KEY_F: return TACTUS_ROLE_KEY_F;
-        case KEY_G: return TACTUS_ROLE_KEY_G;
-        case KEY_H: return TACTUS_ROLE_KEY_H;
-        case KEY_I: return TACTUS_ROLE_KEY_I;
-        case KEY_J: return TACTUS_ROLE_KEY_J;
-        case KEY_K: return TACTUS_ROLE_KEY_K;
-        case KEY_L: return TACTUS_ROLE_KEY_L;
-        case KEY_M: return TACTUS_ROLE_KEY_M;
-        case KEY_N: return TACTUS_ROLE_KEY_N;
-        case KEY_O: return TACTUS_ROLE_KEY_O;
-        case KEY_P: return TACTUS_ROLE_KEY_P;
-        case KEY_Q: return TACTUS_ROLE_KEY_Q;
-        case KEY_R: return TACTUS_ROLE_KEY_R;
-        case KEY_S: return TACTUS_ROLE_KEY_S;
-        case KEY_T: return TACTUS_ROLE_KEY_T;
-        case KEY_U: return TACTUS_ROLE_KEY_U;
-        case KEY_V: return TACTUS_ROLE_KEY_V;
-        case KEY_W: return TACTUS_ROLE_KEY_W;
-        case KEY_X: return TACTUS_ROLE_KEY_X;
-        case KEY_Y: return TACTUS_ROLE_KEY_Y;
-        case KEY_Z: return TACTUS_ROLE_KEY_Z;
+        case KEY_A: return TACT_ROLE_KEY_A;
+        case KEY_B: return TACT_ROLE_KEY_B;
+        case KEY_C: return TACT_ROLE_KEY_C;
+        case KEY_D: return TACT_ROLE_KEY_D;
+        case KEY_E: return TACT_ROLE_KEY_E;
+        case KEY_F: return TACT_ROLE_KEY_F;
+        case KEY_G: return TACT_ROLE_KEY_G;
+        case KEY_H: return TACT_ROLE_KEY_H;
+        case KEY_I: return TACT_ROLE_KEY_I;
+        case KEY_J: return TACT_ROLE_KEY_J;
+        case KEY_K: return TACT_ROLE_KEY_K;
+        case KEY_L: return TACT_ROLE_KEY_L;
+        case KEY_M: return TACT_ROLE_KEY_M;
+        case KEY_N: return TACT_ROLE_KEY_N;
+        case KEY_O: return TACT_ROLE_KEY_O;
+        case KEY_P: return TACT_ROLE_KEY_P;
+        case KEY_Q: return TACT_ROLE_KEY_Q;
+        case KEY_R: return TACT_ROLE_KEY_R;
+        case KEY_S: return TACT_ROLE_KEY_S;
+        case KEY_T: return TACT_ROLE_KEY_T;
+        case KEY_U: return TACT_ROLE_KEY_U;
+        case KEY_V: return TACT_ROLE_KEY_V;
+        case KEY_W: return TACT_ROLE_KEY_W;
+        case KEY_X: return TACT_ROLE_KEY_X;
+        case KEY_Y: return TACT_ROLE_KEY_Y;
+        case KEY_Z: return TACT_ROLE_KEY_Z;
 
-        case KEY_0: return TACTUS_ROLE_KEY_0;
-        case KEY_1: return TACTUS_ROLE_KEY_1;
-        case KEY_2: return TACTUS_ROLE_KEY_2;
-        case KEY_3: return TACTUS_ROLE_KEY_3;
-        case KEY_4: return TACTUS_ROLE_KEY_4;
-        case KEY_5: return TACTUS_ROLE_KEY_5;
-        case KEY_6: return TACTUS_ROLE_KEY_6;
-        case KEY_7: return TACTUS_ROLE_KEY_7;
-        case KEY_8: return TACTUS_ROLE_KEY_8;
-        case KEY_9: return TACTUS_ROLE_KEY_9;
+        case KEY_0: return TACT_ROLE_KEY_0;
+        case KEY_1: return TACT_ROLE_KEY_1;
+        case KEY_2: return TACT_ROLE_KEY_2;
+        case KEY_3: return TACT_ROLE_KEY_3;
+        case KEY_4: return TACT_ROLE_KEY_4;
+        case KEY_5: return TACT_ROLE_KEY_5;
+        case KEY_6: return TACT_ROLE_KEY_6;
+        case KEY_7: return TACT_ROLE_KEY_7;
+        case KEY_8: return TACT_ROLE_KEY_8;
+        case KEY_9: return TACT_ROLE_KEY_9;
 
-        case KEY_F1: return TACTUS_ROLE_KEY_F1;
-        case KEY_F2: return TACTUS_ROLE_KEY_F2;
-        case KEY_F3: return TACTUS_ROLE_KEY_F3;
-        case KEY_F4: return TACTUS_ROLE_KEY_F4;
-        case KEY_F5: return TACTUS_ROLE_KEY_F5;
-        case KEY_F6: return TACTUS_ROLE_KEY_F6;
-        case KEY_F7: return TACTUS_ROLE_KEY_F7;
-        case KEY_F8: return TACTUS_ROLE_KEY_F8;
-        case KEY_F9: return TACTUS_ROLE_KEY_F9;
-        case KEY_F10: return TACTUS_ROLE_KEY_F10;
-        case KEY_F11: return TACTUS_ROLE_KEY_F11;
-        case KEY_F12: return TACTUS_ROLE_KEY_F12;
+        case KEY_F1: return TACT_ROLE_KEY_F1;
+        case KEY_F2: return TACT_ROLE_KEY_F2;
+        case KEY_F3: return TACT_ROLE_KEY_F3;
+        case KEY_F4: return TACT_ROLE_KEY_F4;
+        case KEY_F5: return TACT_ROLE_KEY_F5;
+        case KEY_F6: return TACT_ROLE_KEY_F6;
+        case KEY_F7: return TACT_ROLE_KEY_F7;
+        case KEY_F8: return TACT_ROLE_KEY_F8;
+        case KEY_F9: return TACT_ROLE_KEY_F9;
+        case KEY_F10: return TACT_ROLE_KEY_F10;
+        case KEY_F11: return TACT_ROLE_KEY_F11;
+        case KEY_F12: return TACT_ROLE_KEY_F12;
 
-        case KEY_ESC: return TACTUS_ROLE_KEY_ESCAPE;
-        case KEY_TAB: return TACTUS_ROLE_KEY_TAB;
-        case KEY_CAPSLOCK: return TACTUS_ROLE_KEY_CAPS_LOCK;
-        case KEY_BACKSPACE: return TACTUS_ROLE_KEY_BACKSPACE;
-        case KEY_ENTER: return TACTUS_ROLE_KEY_ENTER;
-        case KEY_SPACE: return TACTUS_ROLE_KEY_SPACE;
+        case KEY_ESC: return TACT_ROLE_KEY_ESCAPE;
+        case KEY_TAB: return TACT_ROLE_KEY_TAB;
+        case KEY_CAPSLOCK: return TACT_ROLE_KEY_CAPS_LOCK;
+        case KEY_BACKSPACE: return TACT_ROLE_KEY_BACKSPACE;
+        case KEY_ENTER: return TACT_ROLE_KEY_ENTER;
+        case KEY_SPACE: return TACT_ROLE_KEY_SPACE;
 
-        case KEY_LEFTSHIFT: return TACTUS_ROLE_KEY_LEFT_SHIFT;
-        case KEY_RIGHTSHIFT: return TACTUS_ROLE_KEY_RIGHT_SHIFT;
-        case KEY_LEFTCTRL: return TACTUS_ROLE_KEY_LEFT_CONTROL;
-        case KEY_RIGHTCTRL: return TACTUS_ROLE_KEY_RIGHT_CONTROL;
-        case KEY_LEFTALT: return TACTUS_ROLE_KEY_LEFT_ALT;
-        case KEY_RIGHTALT: return TACTUS_ROLE_KEY_RIGHT_ALT;
-        case KEY_LEFTMETA: return TACTUS_ROLE_KEY_LEFT_SUPER;
-        case KEY_RIGHTMETA: return TACTUS_ROLE_KEY_RIGHT_SUPER;
+        case KEY_LEFTSHIFT: return TACT_ROLE_KEY_LEFT_SHIFT;
+        case KEY_RIGHTSHIFT: return TACT_ROLE_KEY_RIGHT_SHIFT;
+        case KEY_LEFTCTRL: return TACT_ROLE_KEY_LEFT_CONTROL;
+        case KEY_RIGHTCTRL: return TACT_ROLE_KEY_RIGHT_CONTROL;
+        case KEY_LEFTALT: return TACT_ROLE_KEY_LEFT_ALT;
+        case KEY_RIGHTALT: return TACT_ROLE_KEY_RIGHT_ALT;
+        case KEY_LEFTMETA: return TACT_ROLE_KEY_LEFT_SUPER;
+        case KEY_RIGHTMETA: return TACT_ROLE_KEY_RIGHT_SUPER;
 
-        case KEY_MINUS: return TACTUS_ROLE_KEY_MINUS;
-        case KEY_EQUAL: return TACTUS_ROLE_KEY_EQUAL;
-        case KEY_LEFTBRACE: return TACTUS_ROLE_KEY_LEFT_BRACKET;
-        case KEY_RIGHTBRACE: return TACTUS_ROLE_KEY_RIGHT_BRACKET;
-        case KEY_BACKSLASH: return TACTUS_ROLE_KEY_BACKSLASH;
-        case KEY_SEMICOLON: return TACTUS_ROLE_KEY_SEMICOLON;
-        case KEY_APOSTROPHE: return TACTUS_ROLE_KEY_APOSTROPHE;
-        case KEY_GRAVE: return TACTUS_ROLE_KEY_GRAVE;
-        case KEY_COMMA: return TACTUS_ROLE_KEY_COMMA;
-        case KEY_DOT: return TACTUS_ROLE_KEY_PERIOD;
-        case KEY_SLASH: return TACTUS_ROLE_KEY_SLASH;
+        case KEY_MINUS: return TACT_ROLE_KEY_MINUS;
+        case KEY_EQUAL: return TACT_ROLE_KEY_EQUAL;
+        case KEY_LEFTBRACE: return TACT_ROLE_KEY_LEFT_BRACKET;
+        case KEY_RIGHTBRACE: return TACT_ROLE_KEY_RIGHT_BRACKET;
+        case KEY_BACKSLASH: return TACT_ROLE_KEY_BACKSLASH;
+        case KEY_SEMICOLON: return TACT_ROLE_KEY_SEMICOLON;
+        case KEY_APOSTROPHE: return TACT_ROLE_KEY_APOSTROPHE;
+        case KEY_GRAVE: return TACT_ROLE_KEY_GRAVE;
+        case KEY_COMMA: return TACT_ROLE_KEY_COMMA;
+        case KEY_DOT: return TACT_ROLE_KEY_PERIOD;
+        case KEY_SLASH: return TACT_ROLE_KEY_SLASH;
 
-        case KEY_INSERT: return TACTUS_ROLE_KEY_INSERT;
-        case KEY_DELETE: return TACTUS_ROLE_KEY_DELETE;
-        case KEY_HOME: return TACTUS_ROLE_KEY_HOME;
-        case KEY_END: return TACTUS_ROLE_KEY_END;
-        case KEY_PAGEUP: return TACTUS_ROLE_KEY_PAGE_UP;
-        case KEY_PAGEDOWN: return TACTUS_ROLE_KEY_PAGE_DOWN;
-        case KEY_UP: return TACTUS_ROLE_KEY_UP;
-        case KEY_DOWN: return TACTUS_ROLE_KEY_DOWN;
-        case KEY_LEFT: return TACTUS_ROLE_KEY_LEFT;
-        case KEY_RIGHT: return TACTUS_ROLE_KEY_RIGHT;
+        case KEY_INSERT: return TACT_ROLE_KEY_INSERT;
+        case KEY_DELETE: return TACT_ROLE_KEY_DELETE;
+        case KEY_HOME: return TACT_ROLE_KEY_HOME;
+        case KEY_END: return TACT_ROLE_KEY_END;
+        case KEY_PAGEUP: return TACT_ROLE_KEY_PAGE_UP;
+        case KEY_PAGEDOWN: return TACT_ROLE_KEY_PAGE_DOWN;
+        case KEY_UP: return TACT_ROLE_KEY_UP;
+        case KEY_DOWN: return TACT_ROLE_KEY_DOWN;
+        case KEY_LEFT: return TACT_ROLE_KEY_LEFT;
+        case KEY_RIGHT: return TACT_ROLE_KEY_RIGHT;
 
-        case KEY_KP0: return TACTUS_ROLE_KEY_KP_0;
-        case KEY_KP1: return TACTUS_ROLE_KEY_KP_1;
-        case KEY_KP2: return TACTUS_ROLE_KEY_KP_2;
-        case KEY_KP3: return TACTUS_ROLE_KEY_KP_3;
-        case KEY_KP4: return TACTUS_ROLE_KEY_KP_4;
-        case KEY_KP5: return TACTUS_ROLE_KEY_KP_5;
-        case KEY_KP6: return TACTUS_ROLE_KEY_KP_6;
-        case KEY_KP7: return TACTUS_ROLE_KEY_KP_7;
-        case KEY_KP8: return TACTUS_ROLE_KEY_KP_8;
-        case KEY_KP9: return TACTUS_ROLE_KEY_KP_9;
+        case KEY_KP0: return TACT_ROLE_KEY_KP_0;
+        case KEY_KP1: return TACT_ROLE_KEY_KP_1;
+        case KEY_KP2: return TACT_ROLE_KEY_KP_2;
+        case KEY_KP3: return TACT_ROLE_KEY_KP_3;
+        case KEY_KP4: return TACT_ROLE_KEY_KP_4;
+        case KEY_KP5: return TACT_ROLE_KEY_KP_5;
+        case KEY_KP6: return TACT_ROLE_KEY_KP_6;
+        case KEY_KP7: return TACT_ROLE_KEY_KP_7;
+        case KEY_KP8: return TACT_ROLE_KEY_KP_8;
+        case KEY_KP9: return TACT_ROLE_KEY_KP_9;
         case KEY_KPDOT:
-        case KEY_KPCOMMA: return TACTUS_ROLE_KEY_KP_DECIMAL;
-        case KEY_KPSLASH: return TACTUS_ROLE_KEY_KP_DIVIDE;
-        case KEY_KPASTERISK: return TACTUS_ROLE_KEY_KP_MULTIPLY;
-        case KEY_KPMINUS: return TACTUS_ROLE_KEY_KP_SUBTRACT;
-        case KEY_KPPLUS: return TACTUS_ROLE_KEY_KP_ADD;
-        case KEY_KPENTER: return TACTUS_ROLE_KEY_KP_ENTER;
-        case KEY_NUMLOCK: return TACTUS_ROLE_KEY_NUM_LOCK;
+        case KEY_KPCOMMA: return TACT_ROLE_KEY_KP_DECIMAL;
+        case KEY_KPSLASH: return TACT_ROLE_KEY_KP_DIVIDE;
+        case KEY_KPASTERISK: return TACT_ROLE_KEY_KP_MULTIPLY;
+        case KEY_KPMINUS: return TACT_ROLE_KEY_KP_SUBTRACT;
+        case KEY_KPPLUS: return TACT_ROLE_KEY_KP_ADD;
+        case KEY_KPENTER: return TACT_ROLE_KEY_KP_ENTER;
+        case KEY_NUMLOCK: return TACT_ROLE_KEY_NUM_LOCK;
 
-        case KEY_SYSRQ: return TACTUS_ROLE_KEY_PRINT_SCREEN;
-        case KEY_SCROLLLOCK: return TACTUS_ROLE_KEY_SCROLL_LOCK;
-        case KEY_PAUSE: return TACTUS_ROLE_KEY_PAUSE;
+        case KEY_SYSRQ: return TACT_ROLE_KEY_PRINT_SCREEN;
+        case KEY_SCROLLLOCK: return TACT_ROLE_KEY_SCROLL_LOCK;
+        case KEY_PAUSE: return TACT_ROLE_KEY_PAUSE;
         case KEY_COMPOSE:
-        case KEY_MENU: return TACTUS_ROLE_KEY_MENU;
+        case KEY_MENU: return TACT_ROLE_KEY_MENU;
 
         /* Media / consumer keys (non-layout physical identity). */
         case KEY_PLAYPAUSE:
         case KEY_PLAYCD:
-        case KEY_PLAY: return TACTUS_ROLE_MEDIA_PLAY_PAUSE;
+        case KEY_PLAY: return TACT_ROLE_MEDIA_PLAY_PAUSE;
         case KEY_STOPCD:
-        case KEY_STOP: return TACTUS_ROLE_MEDIA_STOP;
-        case KEY_NEXTSONG: return TACTUS_ROLE_MEDIA_NEXT;
-        case KEY_PREVIOUSSONG: return TACTUS_ROLE_MEDIA_PREVIOUS;
-        case KEY_VOLUMEUP: return TACTUS_ROLE_MEDIA_VOLUME_UP;
-        case KEY_VOLUMEDOWN: return TACTUS_ROLE_MEDIA_VOLUME_DOWN;
-        case KEY_MUTE: return TACTUS_ROLE_MEDIA_MUTE;
-        default: return TACTUS_ROLE_NONE;
+        case KEY_STOP: return TACT_ROLE_MEDIA_STOP;
+        case KEY_NEXTSONG: return TACT_ROLE_MEDIA_NEXT;
+        case KEY_PREVIOUSSONG: return TACT_ROLE_MEDIA_PREVIOUS;
+        case KEY_VOLUMEUP: return TACT_ROLE_MEDIA_VOLUME_UP;
+        case KEY_VOLUMEDOWN: return TACT_ROLE_MEDIA_VOLUME_DOWN;
+        case KEY_MUTE: return TACT_ROLE_MEDIA_MUTE;
+        default: return TACT_ROLE_NONE;
     }
 }
 
-static inline tactus_control_role tactus_linux_gamepad_button_to_role(
+static inline tact_control_role tactus_linux_gamepad_button_to_role(
     unsigned code) {
     switch (code) {
-        case BTN_SOUTH: return TACTUS_ROLE_GAMEPAD_SOUTH;
-        case BTN_EAST: return TACTUS_ROLE_GAMEPAD_EAST;
-        case BTN_WEST: return TACTUS_ROLE_GAMEPAD_WEST;
-        case BTN_NORTH: return TACTUS_ROLE_GAMEPAD_NORTH;
-        case BTN_DPAD_UP: return TACTUS_ROLE_GAMEPAD_DPAD_UP;
-        case BTN_DPAD_DOWN: return TACTUS_ROLE_GAMEPAD_DPAD_DOWN;
-        case BTN_DPAD_LEFT: return TACTUS_ROLE_GAMEPAD_DPAD_LEFT;
-        case BTN_DPAD_RIGHT: return TACTUS_ROLE_GAMEPAD_DPAD_RIGHT;
-        case BTN_TL: return TACTUS_ROLE_GAMEPAD_LEFT_SHOULDER;
-        case BTN_TR: return TACTUS_ROLE_GAMEPAD_RIGHT_SHOULDER;
-        case BTN_TL2: return TACTUS_ROLE_GAMEPAD_LEFT_TRIGGER;
-        case BTN_TR2: return TACTUS_ROLE_GAMEPAD_RIGHT_TRIGGER;
-        case BTN_THUMBL: return TACTUS_ROLE_GAMEPAD_LEFT_STICK_BUTTON;
-        case BTN_THUMBR: return TACTUS_ROLE_GAMEPAD_RIGHT_STICK_BUTTON;
-        case BTN_START: return TACTUS_ROLE_GAMEPAD_START;
-        case BTN_SELECT: return TACTUS_ROLE_GAMEPAD_SELECT;
-        case BTN_MODE: return TACTUS_ROLE_GAMEPAD_HOME;
-        default: return TACTUS_ROLE_NONE;
+        case BTN_SOUTH: return TACT_ROLE_GAMEPAD_SOUTH;
+        case BTN_EAST: return TACT_ROLE_GAMEPAD_EAST;
+        case BTN_WEST: return TACT_ROLE_GAMEPAD_WEST;
+        case BTN_NORTH: return TACT_ROLE_GAMEPAD_NORTH;
+        case BTN_DPAD_UP: return TACT_ROLE_GAMEPAD_DPAD_UP;
+        case BTN_DPAD_DOWN: return TACT_ROLE_GAMEPAD_DPAD_DOWN;
+        case BTN_DPAD_LEFT: return TACT_ROLE_GAMEPAD_DPAD_LEFT;
+        case BTN_DPAD_RIGHT: return TACT_ROLE_GAMEPAD_DPAD_RIGHT;
+        case BTN_TL: return TACT_ROLE_GAMEPAD_LEFT_SHOULDER;
+        case BTN_TR: return TACT_ROLE_GAMEPAD_RIGHT_SHOULDER;
+        case BTN_TL2: return TACT_ROLE_GAMEPAD_LEFT_TRIGGER;
+        case BTN_TR2: return TACT_ROLE_GAMEPAD_RIGHT_TRIGGER;
+        case BTN_THUMBL: return TACT_ROLE_GAMEPAD_LEFT_STICK_BUTTON;
+        case BTN_THUMBR: return TACT_ROLE_GAMEPAD_RIGHT_STICK_BUTTON;
+        case BTN_START: return TACT_ROLE_GAMEPAD_START;
+        case BTN_SELECT: return TACT_ROLE_GAMEPAD_SELECT;
+        case BTN_MODE: return TACT_ROLE_GAMEPAD_HOME;
+        default: return TACT_ROLE_NONE;
     }
 }
 

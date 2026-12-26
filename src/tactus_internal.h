@@ -41,7 +41,7 @@
  * releases. Capacity is a power of two.
  */
 typedef struct tactus_ring_slot {
-    tactus_event event;
+    tact_event event;
     _Atomic uint64_t stamp; /* write index + 1 once event is published */
 } tactus_ring_slot;
 
@@ -58,9 +58,9 @@ typedef struct tactus_ring {
  * stack-allocated.
  */
 typedef struct tactus_control_desc {
-    tactus_control_kind kind;
-    uint32_t flags; /* static flags such as TACTUS_CONTROL_FLAG_BIPOLAR */
-    tactus_control_role role;
+    tact_control_kind kind;
+    uint32_t flags; /* static flags such as TACT_CONTROL_FLAG_BIPOLAR */
+    tact_control_role role;
     uint32_t usage_page;
     uint32_t usage;
     uint32_t native_type;
@@ -75,7 +75,7 @@ typedef struct tactus_control_desc {
 } tactus_control_desc;
 
 typedef struct tactus_output_desc {
-    tactus_output_kind kind;
+    tact_output_kind kind;
     uint32_t flags;
     uint32_t usage_page;
     uint32_t usage;
@@ -104,7 +104,7 @@ typedef struct tactus_device_desc {
 typedef struct tactus_frame_entry {
     uint32_t control_id;
     int32_t value;
-    uint32_t flags; /* TACTUS_EVENT_FLAG_*; 0 for live OS input */
+    uint32_t flags; /* TACT_EVENT_FLAG_*; 0 for live OS input */
 } tactus_frame_entry;
 
 typedef struct tactus_device_token tactus_device_token;
@@ -114,56 +114,56 @@ typedef struct tactus_device_token tactus_device_token;
  * wake may run on any thread that changes capture state or requests shutdown.
  *
  * Backends own device discovery and native-code-to-control-id maps. They
- * normalize absolute axes to TACTUS_AXIS_FULL_SCALE and submit frames through
+ * normalize absolute axes to TACT_AXIS_FULL_SCALE and submit frames through
  * tactus_core_submit_frame(). Capture gating, state tracking, neutralization,
  * and ring enqueueing stay in the core.
  */
 typedef struct tactus_backend_ops {
     const char *name;
-    uint32_t flags; /* TACTUS_CAP_* */
+    uint32_t flags; /* TACT_CAP_* */
 
     /* Allocate/initialize backend state in core->backend. On failure fill err
      * and return non-zero. */
-    int (*start)(tactus *core, char *err, size_t err_cap);
+    int (*start)(tact *core, char *err, size_t err_cap);
 
     /* Release backend state. Runs on the input thread after wait returns. */
-    void (*stop)(tactus *core);
+    void (*stop)(tact *core);
 
     /* Wake a blocked wait loop without blocking. */
-    void (*wake)(tactus *core);
+    void (*wake)(tact *core);
 
     /* Discard queued stale reports when capture is entered. */
-    void (*flush)(tactus *core);
+    void (*flush)(tact *core);
 
     /* Optional state query. Called on capture entry after flush; submits known
      * current control values as frames whose entries carry RESYNC (the core
      * adds SYNTHETIC), or NULL when the backend cannot query state. */
-    void (*sync_state)(tactus *core);
+    void (*sync_state)(tact *core);
 
     /* Block until an OS event, wake, or stop; must return promptly on
      * wake/stop. */
-    void (*wait)(tactus *core);
+    void (*wait)(tact *core);
 
     /* Device output operations run on the input thread. They return 0 on
      * success and -1 when unsupported, unknown, or rejected. Implementations
      * are optional; omit or return -1 when the backend cannot send output. */
     int (*output_scalar)(
-        tactus *core, uint32_t device_id, uint32_t output_id, int32_t value);
+        tact *core, uint32_t device_id, uint32_t output_id, int32_t value);
     int (*rumble)(
-        tactus *core, uint32_t device_id,
+        tact *core, uint32_t device_id,
         int32_t low, int32_t high, uint32_t duration_ms);
     int (*output_report)(
-        tactus *core, uint32_t device_id, uint32_t output_id,
+        tact *core, uint32_t device_id, uint32_t output_id,
         const uint8_t *data, size_t size);
 } tactus_backend_ops;
 
-struct tactus {
-    tactus_capabilities caps;
+struct tact {
+    tact_capabilities caps;
     char reason[TACTUS_REASON_CAPACITY];
 
     const tactus_backend_ops *ops;
     void *backend;
-    tactus_backend resolved_backend;
+    tact_backend resolved_backend;
 
     tactus_ring ring;
 
@@ -206,9 +206,9 @@ struct tactus {
 /* Ring operations (single producer, single consumer). Push returns 1 when the
  * event was queued and 0 when dropped. */
 void tactus_ring_init(tactus_ring *ring);
-int tactus_ring_push(tactus_ring *ring, const tactus_event *event);
-int tactus_ring_push_critical(tactus_ring *ring, const tactus_event *event);
-size_t tactus_ring_drain(tactus_ring *ring, tactus_event *out, size_t capacity);
+int tactus_ring_push(tactus_ring *ring, const tact_event *event);
+int tactus_ring_push_critical(tactus_ring *ring, const tact_event *event);
+size_t tactus_ring_drain(tactus_ring *ring, tact_event *out, size_t capacity);
 uint64_t tactus_ring_dropped(const tactus_ring *ring);
 
 /* Core registration and input submission (input thread, or fake setup before
@@ -218,36 +218,36 @@ uint64_t tactus_ring_dropped(const tactus_ring *ring);
  * initialization succeeds or discard it silently on failure. Unregistration
  * queues optional synthetic neutralization followed by DEVICE_REMOVED after
  * removing the snapshot entry.
- * submit_frame with timestamp_ns == 0 uses tactus_now_ns() and frame == 0
+ * submit_frame with timestamp_ns == 0 uses tact_now_ns() and frame == 0
  * assigns the next per-device sequence number. */
 tactus_device_token *tactus_core_register_device(
-    tactus *core, const tactus_device_desc *desc);
+    tact *core, const tactus_device_desc *desc);
 tactus_device_token *tactus_core_register_device_deferred(
-    tactus *core, const tactus_device_desc *desc);
+    tact *core, const tactus_device_desc *desc);
 void tactus_core_publish_device_added(
-    tactus *core, tactus_device_token *device);
-int tactus_core_discard_device(tactus *core, tactus_device_token *device);
-int tactus_core_unregister_device(tactus *core, tactus_device_token *device);
+    tact *core, tactus_device_token *device);
+int tactus_core_discard_device(tact *core, tactus_device_token *device);
+int tactus_core_unregister_device(tact *core, tactus_device_token *device);
 void tactus_core_submit_contact(
-    tactus *core,
+    tact *core,
     tactus_device_token *device,
     uint64_t timestamp_ns,
     uint32_t frame,
-    const tactus_contact_event *contact);
+    const tact_contact_event *contact);
 void tactus_core_submit_gesture(
-    tactus *core,
+    tact *core,
     tactus_device_token *device,
     uint64_t timestamp_ns,
     uint32_t frame,
-    const tactus_gesture_event *gesture);
+    const tact_gesture_event *gesture);
 void tactus_core_submit_text(
-    tactus *core,
+    tact *core,
     tactus_device_token *device,
     uint64_t timestamp_ns,
     uint32_t frame,
     uint32_t codepoint);
 void tactus_core_submit_frame(
-    tactus *core,
+    tact *core,
     tactus_device_token *device,
     uint64_t timestamp_ns,
     uint32_t frame,
@@ -255,8 +255,8 @@ void tactus_core_submit_frame(
     size_t count);
 uint32_t tactus_core_device_id(const tactus_device_token *device);
 
-/* Non-zero once tactus_destroy has requested shutdown. */
-int tactus_internal_stopping(const tactus *input);
+/* Non-zero once tact_destroy has requested shutdown. */
+int tactus_internal_stopping(const tact *input);
 
 /*
  * Integer fixed-point axis normalization. Maps raw in [logical_min,
@@ -333,7 +333,7 @@ static inline int tactus_hid_extract_bits(
  * int32. Returns 0 for invalid kinds/ranges/widths without writing *out.
  */
 static inline int tactus_hid_decode_value(
-    tactus_control_kind kind,
+    tact_control_kind kind,
     int32_t logical_min,
     int32_t logical_max,
     int32_t target_min,
@@ -360,26 +360,26 @@ static inline int tactus_hid_decode_value(
 
     int32_t value = 0;
     switch (kind) {
-        case TACTUS_CONTROL_KIND_BUTTON:
+        case TACT_CONTROL_KIND_BUTTON:
             if (!tactus_normalize_axis(
                     raw_value, logical_min, logical_max, 0, 1, &value)) {
                 return 0;
             }
             break;
-        case TACTUS_CONTROL_KIND_HAT:
+        case TACT_CONTROL_KIND_HAT:
             if (!tactus_normalize_axis(
                     raw_value, logical_min, logical_max, 1, 8, &value)) {
                 return 0;
             }
             break;
-        case TACTUS_CONTROL_KIND_ABSOLUTE_AXIS:
+        case TACT_CONTROL_KIND_ABSOLUTE_AXIS:
             if (!tactus_normalize_axis(
                     raw_value, logical_min, logical_max,
                     target_min, target_max, &value)) {
                 return 0;
             }
             break;
-        case TACTUS_CONTROL_KIND_RELATIVE_AXIS:
+        case TACT_CONTROL_KIND_RELATIVE_AXIS:
             if (raw_value > INT32_MAX) raw_value = INT32_MAX;
             if (raw_value < INT32_MIN) raw_value = INT32_MIN;
             value = (int32_t)raw_value;
@@ -398,54 +398,56 @@ static inline int tactus_hid_decode_value(
  * control-role mapping identical across transports.
  */
 uint32_t tactus_hid_device_class(uint32_t page, uint32_t usage);
-tactus_control_role tactus_hid_keyboard_usage_to_role(uint32_t usage);
-uint32_t tactus_hid_keyboard_role_to_usage(tactus_control_role role);
-tactus_control_role tactus_hid_consumer_usage_to_role(uint32_t usage);
-tactus_control_role tactus_hid_gamepad_button_to_role(uint32_t usage);
-tactus_control_role tactus_hid_pointer_button_to_role(uint32_t usage);
-tactus_control_role tactus_hid_control_role(
+tact_control_role tactus_hid_keyboard_usage_to_role(uint32_t usage);
+uint32_t tactus_hid_keyboard_role_to_usage(tact_control_role role);
+tact_control_role tactus_hid_consumer_usage_to_role(uint32_t usage);
+tact_control_role tactus_hid_gamepad_button_to_role(uint32_t usage);
+tact_control_role tactus_hid_pointer_button_to_role(uint32_t usage);
+tact_control_role tactus_hid_control_role(
     uint32_t class_flags, uint32_t page, uint32_t usage, int axis);
 
+#ifdef TACTUS_ENABLE_TEST_HOOKS
 /* Clock override for deterministic C tests. Not thread-safe with live input. */
 void tactus_test_clock_set(uint64_t ns);
 void tactus_test_clock_clear(void);
+#endif
 
-/* Fake backend helpers for deterministic tests (requires TACTUS_BACKEND_FAKE).
+/* Fake backend helpers for deterministic tests (requires TACT_BACKEND_FAKE).
  * add/remove/set_resync wait until the input thread processed the command;
  * submit_frame is asynchronous and ordered before a later barrier. */
 int tactus_fake_add_device(
-    tactus *input, const tactus_device_desc *desc, uint32_t *device_id);
-int tactus_fake_remove_device(tactus *input, uint32_t device_id);
+    tact *input, const tactus_device_desc *desc, uint32_t *device_id);
+int tactus_fake_remove_device(tact *input, uint32_t device_id);
 int tactus_fake_submit_frame(
-    tactus *input,
+    tact *input,
     uint32_t device_id,
     uint64_t timestamp_ns,
     uint32_t frame,
     const tactus_frame_entry *entries,
     size_t count);
 int tactus_fake_set_resync(
-    tactus *input,
+    tact *input,
     uint32_t device_id,
     const tactus_frame_entry *entries,
     size_t count);
 int tactus_fake_submit_contact(
-    tactus *input,
+    tact *input,
     uint32_t device_id,
     uint64_t timestamp_ns,
-    const tactus_contact_event *contact);
+    const tact_contact_event *contact);
 int tactus_fake_submit_gesture(
-    tactus *input,
+    tact *input,
     uint32_t device_id,
     uint64_t timestamp_ns,
-    const tactus_gesture_event *gesture);
+    const tact_gesture_event *gesture);
 int tactus_fake_submit_text(
-    tactus *input,
+    tact *input,
     uint32_t device_id,
     uint64_t timestamp_ns,
     uint32_t codepoint);
-uint32_t tactus_fake_output_count(tactus *input);
+uint32_t tactus_fake_output_count(tact *input);
 int tactus_fake_last_output(
-    tactus *input,
+    tact *input,
     uint32_t *device_id,
     uint32_t *output_id,
     int32_t *value,
@@ -455,17 +457,17 @@ int tactus_fake_last_output(
 /* Wait until every prior command and pending capture transition has been
  * handled by the input thread. timeout_ms == 0 waits forever. Returns 0 on
  * success, -1 on timeout or invalid input. */
-int tactus_fake_barrier(tactus *input, uint32_t timeout_ms);
+int tactus_fake_barrier(tact *input, uint32_t timeout_ms);
 /* Stop the input thread before it handles the next capture transition so a
  * test can publish rapid leave/re-enter transitions deterministically. */
-void tactus_fake_pause(tactus *input);
-void tactus_fake_resume(tactus *input);
+void tactus_fake_pause(tact *input);
+void tactus_fake_resume(tact *input);
 
 /* Platform backend descriptors and mapping helpers (compiled on demand). */
 #ifdef TACTUS_HAS_X11
 extern const tactus_backend_ops tactus_x11_ops;
-tactus_control_role tactus_x11_keycode_to_role(unsigned keycode);
-tactus_control_role tactus_x11_button_to_role(unsigned button);
+tact_control_role tactus_x11_keycode_to_role(unsigned keycode);
+tact_control_role tactus_x11_button_to_role(unsigned button);
 /* Fills vertical/horizontal wheel deltas for buttons 4-7 and returns 1. */
 int tactus_x11_button_to_wheel(
     unsigned button, int32_t *vertical, int32_t *horizontal);
@@ -473,29 +475,29 @@ int tactus_x11_button_to_wheel(
 
 #ifdef TACTUS_HAS_WIN32
 extern const tactus_backend_ops tactus_win32_ops;
-tactus_control_role tactus_win32_raw_key_role(
+tact_control_role tactus_win32_raw_key_role(
     unsigned vkey, unsigned make_code, unsigned flags);
-tactus_control_role tactus_win32_mouse_button_to_role(unsigned flag);
+tact_control_role tactus_win32_mouse_button_to_role(unsigned flag);
 #endif
 
 #ifdef TACTUS_HAS_EVDEV
 extern const tactus_backend_ops tactus_evdev_ops;
-tactus_control_role tactus_evdev_keycode_to_role(unsigned keycode);
-tactus_control_role tactus_evdev_button_to_role(unsigned button);
-tactus_control_role tactus_evdev_gamepad_button_to_role(unsigned button);
+tact_control_role tactus_evdev_keycode_to_role(unsigned keycode);
+tact_control_role tactus_evdev_button_to_role(unsigned button);
+tact_control_role tactus_evdev_gamepad_button_to_role(unsigned button);
 uint32_t tactus_evdev_keycode_to_hid_usage(unsigned keycode);
 uint32_t tactus_evdev_media_keycode_to_hid_usage(unsigned keycode);
 #endif
 
 #ifdef TACTUS_HAS_WAYLAND
 extern const tactus_backend_ops tactus_wayland_ops;
-tactus_control_role tactus_wayland_keycode_to_role(unsigned keycode);
+tact_control_role tactus_wayland_keycode_to_role(unsigned keycode);
 #endif
 
 #ifdef TACTUS_HAS_MACOS
 extern const tactus_backend_ops tactus_macos_ops;
-tactus_control_role tactus_macos_hid_usage_to_role(uint32_t usage);
-tactus_control_role tactus_macos_hid_button_to_role(unsigned usage);
+tact_control_role tactus_macos_hid_usage_to_role(uint32_t usage);
+tact_control_role tactus_macos_hid_button_to_role(unsigned usage);
 #endif
 
 /* Fake backend descriptor (always compiled). */

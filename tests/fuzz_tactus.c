@@ -82,44 +82,44 @@ static int fuzz_once(const uint8_t *data, size_t size) {
             if (extracted != expected) return 1;
         }
 
-        const tactus_control_kind kind =
-            (tactus_control_kind)(1 + (data[variant] % 5u));
+        const tact_control_kind kind =
+            (tact_control_kind)(1 + (data[variant] % 5u));
         int32_t decoded = INT32_C(0x5a5a5a5a);
         const uint32_t decoded_raw = load_u32(data + 12u + variant * 3u);
         const int decoded_ok = tactus_hid_decode_value(
             kind, lmin, lmax, tmin, tmax, width, decoded_raw, &decoded);
         if (decoded_ok) {
-            if (kind == TACTUS_CONTROL_KIND_BUTTON &&
+            if (kind == TACT_CONTROL_KIND_BUTTON &&
                 (decoded < 0 || decoded > 1)) return 1;
-            if (kind == TACTUS_CONTROL_KIND_HAT &&
+            if (kind == TACT_CONTROL_KIND_HAT &&
                 (decoded < 1 || decoded > 8)) return 1;
-            if (kind == TACTUS_CONTROL_KIND_ABSOLUTE_AXIS &&
+            if (kind == TACT_CONTROL_KIND_ABSOLUTE_AXIS &&
                 (decoded < tmin || decoded > tmax)) return 1;
         }
         if (lmin < 0 && (width == 0 || width > 32) &&
-            (kind != TACTUS_CONTROL_KIND_RELATIVE_AXIS) &&
+            (kind != TACT_CONTROL_KIND_RELATIVE_AXIS) &&
             decoded_ok) {
             return 1;
         }
     }
     if (tactus_hid_extract_bits(data, size, 0, 8, NULL) != 0) return 1;
     if (tactus_hid_decode_value(
-            TACTUS_CONTROL_KIND_BUTTON, 0, 1, 0, 1, 1, 0, NULL) != 0) {
+            TACT_CONTROL_KIND_BUTTON, 0, 1, 0, 1, 1, 0, NULL) != 0) {
         return 1;
     }
 
     /* Event helper robustness against arbitrary byte patterns. */
-    tactus_event event;
+    tact_event event;
     memset(&event, 0, sizeof(event));
     const size_t copy = size < sizeof(event) ? size : sizeof(event);
     memcpy(&event, data, copy);
-    (void)tactus_event_is_device_added(&event);
-    (void)tactus_event_is_device_removed(&event);
-    (void)tactus_event_is_control(&event);
-    (void)tactus_event_is_axis(&event);
-    (void)tactus_event_is_synthetic(&event);
-    (void)tactus_event_is_resync(&event);
-    if (tactus_event_is_device_added(NULL) || tactus_event_is_resync(NULL))
+    (void)tact_event_is_device_added(&event);
+    (void)tact_event_is_device_removed(&event);
+    (void)tact_event_is_control(&event);
+    (void)tact_event_is_axis(&event);
+    (void)tact_event_is_synthetic(&event);
+    (void)tact_event_is_resync(&event);
+    if (tact_event_is_device_added(NULL) || tact_event_is_resync(NULL))
         return 1;
 
 #if defined(__linux__)
@@ -127,13 +127,13 @@ static int fuzz_once(const uint8_t *data, size_t size) {
      * valid enum encodings without out-of-bounds mutation. */
     for (size_t i = 0; i + 4 <= size && i < 64; i += 4) {
         const unsigned code = load_u32(data + i);
-        const tactus_control_role role = tactus_linux_keycode_to_role(code);
-        const tactus_control_role button = tactus_linux_button_to_role(code);
-        const tactus_control_role gamepad =
+        const tact_control_role role = tactus_linux_keycode_to_role(code);
+        const tact_control_role button = tactus_linux_button_to_role(code);
+        const tact_control_role gamepad =
             tactus_linux_gamepad_button_to_role(code);
-        if ((unsigned)role > (unsigned)TACTUS_ROLE_SWITCH_TABLET_MODE ||
-            (unsigned)button > (unsigned)TACTUS_ROLE_SWITCH_TABLET_MODE ||
-            (unsigned)gamepad > (unsigned)TACTUS_ROLE_SWITCH_TABLET_MODE)
+        if ((unsigned)role > (unsigned)TACT_ROLE_SWITCH_TABLET_MODE ||
+            (unsigned)button > (unsigned)TACT_ROLE_SWITCH_TABLET_MODE ||
+            (unsigned)gamepad > (unsigned)TACT_ROLE_SWITCH_TABLET_MODE)
             return 1;
         (void)tactus_linux_keycode_to_hid_usage(code);
         (void)tactus_linux_media_keycode_to_hid_usage(code);

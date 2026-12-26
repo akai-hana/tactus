@@ -11,7 +11,7 @@
  * contacts, keyboard LED outputs, and force-feedback rumble. Multi-touch
  * aggregate axes are consumed into normalized contact events instead of
  * being exposed as ordinary controls. Keyboard identity is physical/HID
- * based with no active-layout translation (TACTUS_CAP_TEXT is not offered).
+ * based with no active-layout translation (TACT_CAP_TEXT is not offered).
  */
 #if !defined(_WIN32)
 #define _GNU_SOURCE
@@ -74,8 +74,8 @@ typedef struct evdev_control_map {
     uint32_t id;
     uint32_t native_type;
     uint32_t native_code;
-    tactus_control_kind kind;
-    tactus_control_role role;
+    tact_control_kind kind;
+    tact_control_role role;
 
     /* Absolute axis source logical bounds and target normalized bounds. */
     int32_t logical_min;
@@ -90,7 +90,7 @@ typedef struct evdev_control_map {
 
 typedef struct evdev_output_map {
     uint32_t id;
-    tactus_output_kind kind;
+    tact_output_kind kind;
     uint32_t native_type;
     uint32_t native_code;
     int32_t min_value;
@@ -193,15 +193,15 @@ static int evdev_any_bits(const uint8_t *bits, size_t bits_len) {
     return 0;
 }
 
-tactus_control_role tactus_evdev_button_to_role(unsigned button) {
+tact_control_role tactus_evdev_button_to_role(unsigned button) {
     return tactus_linux_button_to_role(button);
 }
 
-tactus_control_role tactus_evdev_keycode_to_role(unsigned code) {
+tact_control_role tactus_evdev_keycode_to_role(unsigned code) {
     return tactus_linux_keycode_to_role(code);
 }
 
-tactus_control_role tactus_evdev_gamepad_button_to_role(unsigned button) {
+tact_control_role tactus_evdev_gamepad_button_to_role(unsigned button) {
     return tactus_linux_gamepad_button_to_role(button);
 }
 
@@ -252,17 +252,17 @@ enum evdev_key_category {
 };
 
 static enum evdev_key_category evdev_key_kind(
-    unsigned code, tactus_control_role *role_out,
+    unsigned code, tact_control_role *role_out,
     uint32_t *usage_page, uint32_t *usage) {
-    tactus_control_role role = tactus_linux_button_to_role(code);
-    if (role != TACTUS_ROLE_NONE) {
+    tact_control_role role = tactus_linux_button_to_role(code);
+    if (role != TACT_ROLE_NONE) {
         uint32_t usage_value = 0;
         switch (role) {
-            case TACTUS_ROLE_POINTER_BUTTON_LEFT: usage_value = 1; break;
-            case TACTUS_ROLE_POINTER_BUTTON_RIGHT: usage_value = 2; break;
-            case TACTUS_ROLE_POINTER_BUTTON_MIDDLE: usage_value = 3; break;
-            case TACTUS_ROLE_POINTER_BUTTON_BACK: usage_value = 4; break;
-            case TACTUS_ROLE_POINTER_BUTTON_FORWARD: usage_value = 5; break;
+            case TACT_ROLE_POINTER_BUTTON_LEFT: usage_value = 1; break;
+            case TACT_ROLE_POINTER_BUTTON_RIGHT: usage_value = 2; break;
+            case TACT_ROLE_POINTER_BUTTON_MIDDLE: usage_value = 3; break;
+            case TACT_ROLE_POINTER_BUTTON_BACK: usage_value = 4; break;
+            case TACT_ROLE_POINTER_BUTTON_FORWARD: usage_value = 5; break;
             default: break;
         }
         *role_out = role;
@@ -272,7 +272,7 @@ static enum evdev_key_category evdev_key_kind(
     }
 
     role = tactus_linux_gamepad_button_to_role(code);
-    if (role != TACTUS_ROLE_NONE) {
+    if (role != TACT_ROLE_NONE) {
         *role_out = role;
         *usage_page = 0x09;
         *usage = 0;
@@ -281,13 +281,13 @@ static enum evdev_key_category evdev_key_kind(
 
     role = tactus_linux_keycode_to_role(code);
     *role_out = role;
-    if (role >= TACTUS_ROLE_KEY_A && role <= TACTUS_ROLE_KEY_MENU) {
+    if (role >= TACT_ROLE_KEY_A && role <= TACT_ROLE_KEY_MENU) {
         *usage_page = 0x07;
         *usage = tactus_linux_keycode_to_hid_usage(code);
         return EVDEV_KEY_CATEGORY_KEYBOARD;
     }
-    if (role >= TACTUS_ROLE_MEDIA_PLAY_PAUSE &&
-        role <= TACTUS_ROLE_MEDIA_MUTE) {
+    if (role >= TACT_ROLE_MEDIA_PLAY_PAUSE &&
+        role <= TACT_ROLE_MEDIA_MUTE) {
         *usage_page = 0x0c;
         *usage = tactus_linux_media_keycode_to_hid_usage(code);
         return EVDEV_KEY_CATEGORY_MEDIA;
@@ -323,33 +323,33 @@ static uint32_t evdev_abs_hid_usage(unsigned code) {
     }
 }
 
-static tactus_control_role evdev_abs_role(unsigned code, int gamepad,
+static tact_control_role evdev_abs_role(unsigned code, int gamepad,
                                           int joystick) {
     if (gamepad) {
         switch (code) {
-            case ABS_X: return TACTUS_ROLE_GAMEPAD_LEFT_STICK_X;
-            case ABS_Y: return TACTUS_ROLE_GAMEPAD_LEFT_STICK_Y;
-            case ABS_RX: return TACTUS_ROLE_GAMEPAD_RIGHT_STICK_X;
-            case ABS_RY: return TACTUS_ROLE_GAMEPAD_RIGHT_STICK_Y;
-            case ABS_Z: return TACTUS_ROLE_GAMEPAD_LEFT_TRIGGER;
-            case ABS_RZ: return TACTUS_ROLE_GAMEPAD_RIGHT_TRIGGER;
-            default: return TACTUS_ROLE_NONE;
+            case ABS_X: return TACT_ROLE_GAMEPAD_LEFT_STICK_X;
+            case ABS_Y: return TACT_ROLE_GAMEPAD_LEFT_STICK_Y;
+            case ABS_RX: return TACT_ROLE_GAMEPAD_RIGHT_STICK_X;
+            case ABS_RY: return TACT_ROLE_GAMEPAD_RIGHT_STICK_Y;
+            case ABS_Z: return TACT_ROLE_GAMEPAD_LEFT_TRIGGER;
+            case ABS_RZ: return TACT_ROLE_GAMEPAD_RIGHT_TRIGGER;
+            default: return TACT_ROLE_NONE;
         }
     }
     if (joystick) {
         switch (code) {
-            case ABS_X: return TACTUS_ROLE_JOYSTICK_X;
-            case ABS_Y: return TACTUS_ROLE_JOYSTICK_Y;
-            case ABS_Z: return TACTUS_ROLE_JOYSTICK_Z;
-            case ABS_RX: return TACTUS_ROLE_JOYSTICK_RX;
-            case ABS_RY: return TACTUS_ROLE_JOYSTICK_RY;
-            case ABS_RZ: return TACTUS_ROLE_JOYSTICK_RZ;
-            case ABS_THROTTLE: return TACTUS_ROLE_JOYSTICK_SLIDER;
-            case ABS_WHEEL: return TACTUS_ROLE_JOYSTICK_WHEEL;
-            default: return TACTUS_ROLE_NONE;
+            case ABS_X: return TACT_ROLE_JOYSTICK_X;
+            case ABS_Y: return TACT_ROLE_JOYSTICK_Y;
+            case ABS_Z: return TACT_ROLE_JOYSTICK_Z;
+            case ABS_RX: return TACT_ROLE_JOYSTICK_RX;
+            case ABS_RY: return TACT_ROLE_JOYSTICK_RY;
+            case ABS_RZ: return TACT_ROLE_JOYSTICK_RZ;
+            case ABS_THROTTLE: return TACT_ROLE_JOYSTICK_SLIDER;
+            case ABS_WHEEL: return TACT_ROLE_JOYSTICK_WHEEL;
+            default: return TACT_ROLE_NONE;
         }
     }
-    return TACTUS_ROLE_NONE;
+    return TACT_ROLE_NONE;
 }
 
 static void evdev_free_device(evdev_device *dev) {
@@ -495,7 +495,7 @@ static int evdev_abs_to_value(
         control->range_min, control->range_max, out);
 }
 
-static void evdev_submit_frame(tactus *core, evdev_device *dev) {
+static void evdev_submit_frame(tact *core, evdev_device *dev) {
     if (!dev->token) {
         evdev_clear_frame(dev);
         return;
@@ -517,7 +517,7 @@ static void evdev_submit_frame(tactus *core, evdev_device *dev) {
 /* Query current kernel state for all controls on one device and submit a
  * RESYNC frame. Used on capture entry/sync_state and after SYN_DROPPED. */
 static int evdev_submit_sync(
-    tactus *core, evdev_device *dev, uint32_t flags) {
+    tact *core, evdev_device *dev, uint32_t flags) {
     if (!dev->token || dev->fd < 0) return -1;
     evdev_clear_frame(dev);
 
@@ -565,7 +565,7 @@ static int evdev_submit_sync(
                 }
                 break;
             case EV_ABS: {
-                if (control->kind == TACTUS_CONTROL_KIND_HAT) break;
+                if (control->kind == TACT_CONTROL_KIND_HAT) break;
                 struct input_absinfo info;
                 memset(&info, 0, sizeof(info));
                 if (ioctl(dev->fd, EVIOCGABS(control->native_code),
@@ -634,28 +634,28 @@ static int32_t evdev_mt_normalize(
     int32_t raw, const struct input_absinfo *info, int bipolar) {
     if (!info || info->maximum <= info->minimum) return 0;
     int32_t value = 0;
-    const int32_t lo = bipolar ? -TACTUS_AXIS_FULL_SCALE : 0;
+    const int32_t lo = bipolar ? -TACT_AXIS_FULL_SCALE : 0;
     if (!tactus_normalize_axis(
             raw, info->minimum, info->maximum,
-            lo, TACTUS_AXIS_FULL_SCALE, &value)) {
+            lo, TACT_AXIS_FULL_SCALE, &value)) {
         return 0;
     }
     return value;
 }
 
-static tactus_contact_tool evdev_mt_tool(int32_t tool_code) {
+static tact_contact_tool evdev_mt_tool(int32_t tool_code) {
     switch (tool_code) {
-        case MT_TOOL_FINGER: return TACTUS_CONTACT_TOOL_FINGER;
-        case MT_TOOL_PEN: return TACTUS_CONTACT_TOOL_PEN;
-        case MT_TOOL_PALM: return TACTUS_CONTACT_TOOL_PALM;
-        default: return TACTUS_CONTACT_TOOL_FINGER;
+        case MT_TOOL_FINGER: return TACT_CONTACT_TOOL_FINGER;
+        case MT_TOOL_PEN: return TACT_CONTACT_TOOL_PEN;
+        case MT_TOOL_PALM: return TACT_CONTACT_TOOL_PALM;
+        default: return TACT_CONTACT_TOOL_FINGER;
     }
 }
 
-static tactus_contact_event evdev_mt_make_contact(
+static tact_contact_event evdev_mt_make_contact(
     const evdev_device *dev, const evdev_mt_slot *slot,
-    tactus_contact_phase phase) {
-    tactus_contact_event contact;
+    tact_contact_phase phase) {
+    tact_contact_event contact;
     memset(&contact, 0, sizeof(contact));
     contact.contact_id = slot->tracking_id >= 0
         ? (uint32_t)slot->tracking_id
@@ -670,7 +670,7 @@ static tactus_contact_event evdev_mt_make_contact(
     }
     contact.pressure = dev->mt_has_pressure
         ? evdev_mt_normalize(slot->pressure_raw, &dev->mt_pressure_info, 0)
-        : TACTUS_AXIS_FULL_SCALE;
+        : TACT_AXIS_FULL_SCALE;
     if (dev->mt_has_tilt_x) {
         contact.tilt_x = evdev_mt_normalize(
             slot->tilt_x_raw, &dev->mt_tilt_x_info, 1);
@@ -682,17 +682,17 @@ static tactus_contact_event evdev_mt_make_contact(
     return contact;
 }
 
-static void evdev_mt_flush_contacts(tactus *core, evdev_device *dev) {
+static void evdev_mt_flush_contacts(tact *core, evdev_device *dev) {
     if (!dev->has_mt || !dev->token) return;
     for (uint32_t i = 0; i < dev->max_contacts; ++i) {
         evdev_mt_slot *slot = &dev->mt_slots[i];
         if (slot->pending_phase == 0) continue;
-        const tactus_contact_event contact =
-            evdev_mt_make_contact(dev, slot, (tactus_contact_phase)slot->pending_phase);
+        const tact_contact_event contact =
+            evdev_mt_make_contact(dev, slot, (tact_contact_phase)slot->pending_phase);
         tactus_core_submit_contact(core, dev->token, 0, 0, &contact);
         slot->pending_phase = 0;
-        if (contact.phase == TACTUS_CONTACT_PHASE_END ||
-            contact.phase == TACTUS_CONTACT_PHASE_CANCEL) {
+        if (contact.phase == TACT_CONTACT_PHASE_END ||
+            contact.phase == TACT_CONTACT_PHASE_CANCEL) {
             slot->active = 0;
             slot->ending = 0;
             slot->tracking_id = -1;
@@ -701,12 +701,12 @@ static void evdev_mt_flush_contacts(tactus *core, evdev_device *dev) {
 }
 
 static void evdev_mt_update_slot(
-    evdev_device *dev, evdev_mt_slot *slot, tactus_contact_phase phase) {
+    evdev_device *dev, evdev_mt_slot *slot, tact_contact_phase phase) {
     (void)dev;
     if (slot->pending_phase == 0) {
         slot->pending_phase = phase;
-    } else if (slot->pending_phase != TACTUS_CONTACT_PHASE_BEGIN &&
-               slot->pending_phase != TACTUS_CONTACT_PHASE_END) {
+    } else if (slot->pending_phase != TACT_CONTACT_PHASE_BEGIN &&
+               slot->pending_phase != TACT_CONTACT_PHASE_END) {
         slot->pending_phase = phase;
     }
 }
@@ -737,52 +737,52 @@ static void evdev_mt_event(
             if (value >= 0) {
                 if (slot->active && slot->tracking_id == value) {
                     evdev_mt_update_slot(
-                        dev, slot, TACTUS_CONTACT_PHASE_UPDATE);
+                        dev, slot, TACT_CONTACT_PHASE_UPDATE);
                 } else if (slot->active) {
                     /* Replace an orphaned tracking id cleanly. */
-                    slot->pending_phase = TACTUS_CONTACT_PHASE_END;
+                    slot->pending_phase = TACT_CONTACT_PHASE_END;
                     slot->ending = 1;
                 } else {
                     evdev_mt_reset_slot(slot);
                     slot->active = 1;
                     slot->ending = 0;
                     slot->tracking_id = value;
-                    slot->pending_phase = TACTUS_CONTACT_PHASE_BEGIN;
+                    slot->pending_phase = TACT_CONTACT_PHASE_BEGIN;
                 }
             } else if (slot->active) {
-                slot->pending_phase = TACTUS_CONTACT_PHASE_END;
+                slot->pending_phase = TACT_CONTACT_PHASE_END;
                 slot->ending = 1;
             }
             break;
         case ABS_MT_POSITION_X:
             slot->x_raw = value;
             if (slot->active) evdev_mt_update_slot(
-                dev, slot, TACTUS_CONTACT_PHASE_UPDATE);
+                dev, slot, TACT_CONTACT_PHASE_UPDATE);
             break;
         case ABS_MT_POSITION_Y:
             slot->y_raw = value;
             if (slot->active) evdev_mt_update_slot(
-                dev, slot, TACTUS_CONTACT_PHASE_UPDATE);
+                dev, slot, TACT_CONTACT_PHASE_UPDATE);
             break;
         case ABS_MT_PRESSURE:
             slot->pressure_raw = value;
             if (slot->active) evdev_mt_update_slot(
-                dev, slot, TACTUS_CONTACT_PHASE_UPDATE);
+                dev, slot, TACT_CONTACT_PHASE_UPDATE);
             break;
         case ABS_MT_TOOL_TYPE:
             slot->tool_code = value;
             if (slot->active) evdev_mt_update_slot(
-                dev, slot, TACTUS_CONTACT_PHASE_UPDATE);
+                dev, slot, TACT_CONTACT_PHASE_UPDATE);
             break;
         case ABS_TILT_X:
             slot->tilt_x_raw = value;
             if (slot->active) evdev_mt_update_slot(
-                dev, slot, TACTUS_CONTACT_PHASE_UPDATE);
+                dev, slot, TACT_CONTACT_PHASE_UPDATE);
             break;
         case ABS_TILT_Y:
             slot->tilt_y_raw = value;
             if (slot->active) evdev_mt_update_slot(
-                dev, slot, TACTUS_CONTACT_PHASE_UPDATE);
+                dev, slot, TACT_CONTACT_PHASE_UPDATE);
             break;
         default:
             break;
@@ -813,7 +813,7 @@ static int evdev_add_output(
 }
 
 static void evdev_handle_event(
-    tactus *core, evdev_device *dev, const struct input_event *event) {
+    tact *core, evdev_device *dev, const struct input_event *event) {
     if (dev->discard_until_syn) {
         if (event->type == EV_SYN && event->code == SYN_REPORT) {
             dev->discard_until_syn = 0;
@@ -831,8 +831,8 @@ static void evdev_handle_event(
                     for (uint32_t i = 0; i < dev->max_contacts; ++i) {
                         evdev_mt_slot *slot = &dev->mt_slots[i];
                         if (!slot->active) continue;
-                        tactus_contact_event contact = evdev_mt_make_contact(
-                            dev, slot, TACTUS_CONTACT_PHASE_CANCEL);
+                        tact_contact_event contact = evdev_mt_make_contact(
+                            dev, slot, TACT_CONTACT_PHASE_CANCEL);
                         tactus_core_submit_contact(
                             core, dev->token, 0, 0, &contact);
                         slot->active = 0;
@@ -841,7 +841,7 @@ static void evdev_handle_event(
                         slot->tracking_id = -1;
                     }
                 }
-                evdev_submit_sync(core, dev, TACTUS_EVENT_FLAG_RESYNC);
+                evdev_submit_sync(core, dev, TACT_EVENT_FLAG_RESYNC);
             } else if (event->code == SYN_REPORT) {
                 evdev_mt_flush_contacts(core, dev);
                 evdev_submit_frame(core, dev);
@@ -960,7 +960,7 @@ static int evdev_add_control(
     }
 
     tactus_control_desc desc = *src;
-    desc.flags &= ~(uint32_t)TACTUS_CONTROL_FLAG_VALUE_VALID;
+    desc.flags &= ~(uint32_t)TACT_CONTROL_FLAG_VALUE_VALID;
     desc.name = NULL;
     desc.unit = NULL;
     if (src->name) {
@@ -1004,7 +1004,7 @@ static void evdev_free_descs(tactus_control_desc *descs, size_t count) {
     free(descs);
 }
 
-static int evdev_register_device(tactus *core, evdev_device *dev) {
+static int evdev_register_device(tact *core, evdev_device *dev) {
     uint8_t key_bits[EVDEV_KEY_BITS];
     uint8_t rel_bits[EVDEV_REL_BITS];
     uint8_t abs_bits[EVDEV_ABS_BITS];
@@ -1158,7 +1158,7 @@ static int evdev_register_device(tactus *core, evdev_device *dev) {
         if (!evdev_bit_set(key_bits, sizeof(key_bits), code)) continue;
         if (evdev_skip_key(code)) continue;
 
-        tactus_control_role role = TACTUS_ROLE_NONE;
+        tact_control_role role = TACT_ROLE_NONE;
         uint32_t usage_page = 0;
         uint32_t usage = 0;
         const enum evdev_key_category category = evdev_key_kind(
@@ -1168,7 +1168,7 @@ static int evdev_register_device(tactus *core, evdev_device *dev) {
         const char *name;
         switch (category) {
             case EVDEV_KEY_CATEGORY_KEYBOARD:
-                name = role == TACTUS_ROLE_NONE ? "Key" : "Keyboard Key";
+                name = role == TACT_ROLE_NONE ? "Key" : "Keyboard Key";
                 has_keyboard = 1;
                 break;
             case EVDEV_KEY_CATEGORY_MEDIA:
@@ -1200,7 +1200,7 @@ static int evdev_register_device(tactus *core, evdev_device *dev) {
         }
 
         char dynamic_name[48];
-        if (role == TACTUS_ROLE_NONE) {
+        if (role == TACT_ROLE_NONE) {
             snprintf(dynamic_name, sizeof(dynamic_name),
                      "%s 0x%X", name, code);
             name = dynamic_name;
@@ -1213,7 +1213,7 @@ static int evdev_register_device(tactus *core, evdev_device *dev) {
         if (evdev_add_control(
                 dev, &descs, &count, &capacity,
                 &(tactus_control_desc){
-                    .kind = TACTUS_CONTROL_KIND_BUTTON,
+                    .kind = TACT_CONTROL_KIND_BUTTON,
                     .role = role,
                     .usage_page = usage_page,
                     .usage = usage,
@@ -1241,26 +1241,26 @@ static int evdev_register_device(tactus *core, evdev_device *dev) {
         if (code == REL_RESERVED) continue;
 #endif
 
-        tactus_control_role role = TACTUS_ROLE_NONE;
+        tact_control_role role = TACT_ROLE_NONE;
         const char *name = "Relative Axis";
         const char *unit = "count";
         uint32_t usage = 0;
         switch (code) {
             case REL_X:
-                role = TACTUS_ROLE_POINTER_X;
+                role = TACT_ROLE_POINTER_X;
                 name = "Pointer X";
                 usage = 0x30;
                 has_pointer = 1;
                 break;
             case REL_Y:
-                role = TACTUS_ROLE_POINTER_Y;
+                role = TACT_ROLE_POINTER_Y;
                 name = "Pointer Y";
                 usage = 0x31;
                 has_pointer = 1;
                 break;
             case REL_WHEEL:
             case REL_WHEEL_HI_RES:
-                role = TACTUS_ROLE_WHEEL_Y;
+                role = TACT_ROLE_WHEEL_Y;
                 name = "Wheel Y";
                 unit = "120 per detent";
                 usage = 0x38;
@@ -1268,7 +1268,7 @@ static int evdev_register_device(tactus *core, evdev_device *dev) {
                 break;
             case REL_HWHEEL:
             case REL_HWHEEL_HI_RES:
-                role = TACTUS_ROLE_WHEEL_X;
+                role = TACT_ROLE_WHEEL_X;
                 name = "Wheel X";
                 unit = "120 per detent";
                 usage = 0;
@@ -1299,7 +1299,7 @@ static int evdev_register_device(tactus *core, evdev_device *dev) {
                 break;
         }
         char dynamic_name[48];
-        if (role == TACTUS_ROLE_NONE && code != REL_DIAL &&
+        if (role == TACT_ROLE_NONE && code != REL_DIAL &&
             code != REL_Z && code != REL_RX && code != REL_RY &&
             code != REL_RZ && code != REL_MISC) {
             snprintf(dynamic_name, sizeof(dynamic_name),
@@ -1309,7 +1309,7 @@ static int evdev_register_device(tactus *core, evdev_device *dev) {
         if (evdev_add_control(
                 dev, &descs, &count, &capacity,
                 &(tactus_control_desc){
-                    .kind = TACTUS_CONTROL_KIND_RELATIVE_AXIS,
+                    .kind = TACT_CONTROL_KIND_RELATIVE_AXIS,
                     .role = role,
                     .usage_page = 0x01,
                     .usage = usage,
@@ -1360,8 +1360,8 @@ static int evdev_register_device(tactus *core, evdev_device *dev) {
         if (evdev_add_control(
                 dev, &descs, &count, &capacity,
                 &(tactus_control_desc){
-                    .kind = TACTUS_CONTROL_KIND_HAT,
-                    .role = TACTUS_ROLE_NONE,
+                    .kind = TACT_CONTROL_KIND_HAT,
+                    .role = TACT_ROLE_NONE,
                     .usage_page = 0x01,
                     .usage = 0x39,
                     .native_type = EV_ABS,
@@ -1396,9 +1396,9 @@ static int evdev_register_device(tactus *core, evdev_device *dev) {
 
         const int bipolar = info.minimum < 0 && info.maximum > 0;
         const int32_t target_min =
-            bipolar ? -TACTUS_AXIS_FULL_SCALE : 0;
-        const int32_t target_max = TACTUS_AXIS_FULL_SCALE;
-        const tactus_control_role role =
+            bipolar ? -TACT_AXIS_FULL_SCALE : 0;
+        const int32_t target_max = TACT_AXIS_FULL_SCALE;
+        const tact_control_role role =
             evdev_abs_role(code, has_gamepad, has_joystick && !has_gamepad);
         int32_t initial = 0;
         if (!tactus_normalize_axis(
@@ -1409,11 +1409,11 @@ static int evdev_register_device(tactus *core, evdev_device *dev) {
 
         char axis_name[48];
         const char *name = axis_name;
-        if (role >= TACTUS_ROLE_GAMEPAD_SOUTH &&
-            role <= TACTUS_ROLE_GAMEPAD_HOME) {
+        if (role >= TACT_ROLE_GAMEPAD_SOUTH &&
+            role <= TACT_ROLE_GAMEPAD_HOME) {
             name = "Gamepad Axis";
-        } else if (role >= TACTUS_ROLE_JOYSTICK_X &&
-                   role <= TACTUS_ROLE_JOYSTICK_WHEEL) {
+        } else if (role >= TACT_ROLE_JOYSTICK_X &&
+                   role <= TACT_ROLE_JOYSTICK_WHEEL) {
             name = "Joystick Axis";
         } else {
             snprintf(axis_name, sizeof(axis_name), "Absolute Axis 0x%X", code);
@@ -1423,9 +1423,9 @@ static int evdev_register_device(tactus *core, evdev_device *dev) {
         if (evdev_add_control(
                 dev, &descs, &count, &capacity,
                 &(tactus_control_desc){
-                    .kind = TACTUS_CONTROL_KIND_ABSOLUTE_AXIS,
+                    .kind = TACT_CONTROL_KIND_ABSOLUTE_AXIS,
                     .flags = bipolar
-                        ? (uint32_t)TACTUS_CONTROL_FLAG_BIPOLAR
+                        ? (uint32_t)TACT_CONTROL_FLAG_BIPOLAR
                         : 0u,
                     .role = role,
                     .usage_page = 0x01,
@@ -1455,22 +1455,22 @@ static int evdev_register_device(tactus *core, evdev_device *dev) {
     /* EV_SW: persistent switches, never synthetically neutralized. */
     for (unsigned code = 0; code <= SW_MAX; ++code) {
         if (!evdev_bit_set(sw_bits, sizeof(sw_bits), code)) continue;
-        tactus_control_role role = TACTUS_ROLE_NONE;
+        tact_control_role role = TACT_ROLE_NONE;
         const char *name = "Switch";
         switch (code) {
             case SW_LID:
-                role = TACTUS_ROLE_SWITCH_LID;
+                role = TACT_ROLE_SWITCH_LID;
                 name = "Lid Switch";
                 break;
             case SW_TABLET_MODE:
-                role = TACTUS_ROLE_SWITCH_TABLET_MODE;
+                role = TACT_ROLE_SWITCH_TABLET_MODE;
                 name = "Tablet Mode Switch";
                 break;
             default:
                 break;
         }
         char dynamic_name[48];
-        if (role == TACTUS_ROLE_NONE) {
+        if (role == TACT_ROLE_NONE) {
             snprintf(dynamic_name, sizeof(dynamic_name), "Switch 0x%X", code);
             name = dynamic_name;
         }
@@ -1481,7 +1481,7 @@ static int evdev_register_device(tactus *core, evdev_device *dev) {
         if (evdev_add_control(
                 dev, &descs, &count, &capacity,
                 &(tactus_control_desc){
-                    .kind = TACTUS_CONTROL_KIND_SWITCH,
+                    .kind = TACT_CONTROL_KIND_SWITCH,
                     .role = role,
                     .usage_page = 0x01,
                     .usage = 0,
@@ -1500,18 +1500,18 @@ static int evdev_register_device(tactus *core, evdev_device *dev) {
     }
 
     uint32_t class_flags = 0;
-    if (has_keyboard) class_flags |= TACTUS_DEVICE_CLASS_KEYBOARD;
-    if (has_pointer) class_flags |= TACTUS_DEVICE_CLASS_POINTER;
-    if (has_gamepad) class_flags |= TACTUS_DEVICE_CLASS_GAMEPAD;
-    if (has_joystick) class_flags |= TACTUS_DEVICE_CLASS_JOYSTICK;
-    if (has_tablet) class_flags |= TACTUS_DEVICE_CLASS_TABLET;
-    if (has_media) class_flags |= TACTUS_DEVICE_CLASS_MEDIA;
-    if (has_switches) class_flags |= TACTUS_DEVICE_CLASS_SWITCH;
+    if (has_keyboard) class_flags |= TACT_DEVICE_CLASS_KEYBOARD;
+    if (has_pointer) class_flags |= TACT_DEVICE_CLASS_POINTER;
+    if (has_gamepad) class_flags |= TACT_DEVICE_CLASS_GAMEPAD;
+    if (has_joystick) class_flags |= TACT_DEVICE_CLASS_JOYSTICK;
+    if (has_tablet) class_flags |= TACT_DEVICE_CLASS_TABLET;
+    if (has_media) class_flags |= TACT_DEVICE_CLASS_MEDIA;
+    if (has_switches) class_flags |= TACT_DEVICE_CLASS_SWITCH;
     if (has_abs && !has_gamepad && !has_joystick && !has_tablet &&
         !has_pointer) {
-        class_flags |= TACTUS_DEVICE_CLASS_MULTI_AXIS;
+        class_flags |= TACT_DEVICE_CLASS_MULTI_AXIS;
     }
-    if (class_flags == 0) class_flags = TACTUS_DEVICE_CLASS_OTHER;
+    if (class_flags == 0) class_flags = TACT_DEVICE_CLASS_OTHER;
 
     char name[256];
     memset(name, 0, sizeof(name));
@@ -1571,7 +1571,7 @@ static int evdev_register_device(tactus *core, evdev_device *dev) {
             snprintf(out_names[out_count], sizeof(out_names[out_count]),
                      "%s", led_name);
             out_descs[out_count] = (tactus_output_desc){
-                .kind = TACTUS_OUTPUT_KIND_LED,
+                .kind = TACT_OUTPUT_KIND_LED,
                 .usage_page = 0x08,
                 .usage = code + 1u,
                 .native_type = EV_LED,
@@ -1596,7 +1596,7 @@ static int evdev_register_device(tactus *core, evdev_device *dev) {
         snprintf(out_names[out_count], sizeof(out_names[out_count]),
                  "Rumble");
         out_descs[out_count] = (tactus_output_desc){
-            .kind = TACTUS_OUTPUT_KIND_RUMBLE,
+            .kind = TACT_OUTPUT_KIND_RUMBLE,
             .usage_page = 0x09,
             .usage = 0,
             .native_type = EV_FF,
@@ -1653,7 +1653,7 @@ fail:
     return -1;
 }
 
-static int evdev_open_device(tactus *core, const char *path, evdev_device *out) {
+static int evdev_open_device(tact *core, const char *path, evdev_device *out) {
     int writable = 1;
     int fd = open(path, O_RDWR | O_NONBLOCK | O_CLOEXEC);
     if (fd < 0) {
@@ -1713,7 +1713,7 @@ static int evdev_reserve_device(evdev_state *st, size_t needed) {
     return 0;
 }
 
-static void evdev_remove_at(tactus *core, evdev_state *st, size_t index) {
+static void evdev_remove_at(tact *core, evdev_state *st, size_t index) {
     if (index >= st->device_count) return;
     if (st->devices[index].token) {
         tactus_core_unregister_device(core, st->devices[index].token);
@@ -1728,7 +1728,7 @@ static void evdev_remove_at(tactus *core, evdev_state *st, size_t index) {
     st->devices[st->device_count].fd = -1;
 }
 
-static void evdev_remove_missing(tactus *core, evdev_state *st) {
+static void evdev_remove_missing(tact *core, evdev_state *st) {
     for (size_t i = st->device_count; i > 0; --i) {
         const size_t index = i - 1u;
         if (!evdev_same_node(&st->devices[index], st->devices[index].path)) {
@@ -1741,7 +1741,7 @@ static DIR *evdev_open_input_dir(void) {
     return opendir(EVDEV_INPUT_DIR);
 }
 
-static void evdev_scan_dir(tactus *core, evdev_state *st, DIR *dir) {
+static void evdev_scan_dir(tact *core, evdev_state *st, DIR *dir) {
     if (!dir) return;
     struct dirent *entry;
     while ((entry = readdir(dir)) != NULL) {
@@ -1759,7 +1759,7 @@ static void evdev_scan_dir(tactus *core, evdev_state *st, DIR *dir) {
     }
 }
 
-static void evdev_rescan(tactus *core, evdev_state *st) {
+static void evdev_rescan(tact *core, evdev_state *st) {
     evdev_remove_missing(core, st);
     DIR *dir = evdev_open_input_dir();
     if (!dir) return;
@@ -1858,7 +1858,7 @@ static int evdev_reserve_poll(evdev_state *st, size_t needed) {
     return 0;
 }
 
-static int evdev_start(tactus *core, char *err, size_t err_cap) {
+static int evdev_start(tact *core, char *err, size_t err_cap) {
     evdev_state *st = (evdev_state *)calloc(1, sizeof(*st));
     if (!st) {
         snprintf(err, err_cap, "evdev: state allocation failed");
@@ -1919,14 +1919,14 @@ static int evdev_start(tactus *core, char *err, size_t err_cap) {
     return 0;
 }
 
-static void evdev_stop(tactus *core) {
+static void evdev_stop(tact *core) {
     evdev_state *st = (evdev_state *)core->backend;
     if (!st) return;
     evdev_free_state(st);
     core->backend = NULL;
 }
 
-static void evdev_wake(tactus *core) {
+static void evdev_wake(tact *core) {
     evdev_state *st = (evdev_state *)core->backend;
     if (!st || st->wake_pipe[1] < 0) return;
     if (atomic_exchange_explicit(&st->wake_pending, 1, memory_order_acq_rel) != 0) {
@@ -1948,7 +1948,7 @@ static int evdev_drain_fd(int fd) {
     }
 }
 
-static void evdev_flush(tactus *core) {
+static void evdev_flush(tact *core) {
     evdev_state *st = (evdev_state *)core->backend;
     if (!st) return;
 
@@ -1965,16 +1965,16 @@ static void evdev_flush(tactus *core) {
     evdev_rescan(core, st);
 }
 
-static void evdev_sync_state(tactus *core) {
+static void evdev_sync_state(tact *core) {
     evdev_state *st = (evdev_state *)core->backend;
     if (!st) return;
     for (size_t i = 0; i < st->device_count; ++i) {
         evdev_submit_sync(
-            core, &st->devices[i], TACTUS_EVENT_FLAG_RESYNC);
+            core, &st->devices[i], TACT_EVENT_FLAG_RESYNC);
     }
 }
 
-static int evdev_read_device(tactus *core, evdev_device *dev) {
+static int evdev_read_device(tact *core, evdev_device *dev) {
     struct input_event events[64];
     for (;;) {
         const ssize_t n = read(dev->fd, events, sizeof(events));
@@ -1991,7 +1991,7 @@ static int evdev_read_device(tactus *core, evdev_device *dev) {
     }
 }
 
-static void evdev_wait(tactus *core) {
+static void evdev_wait(tact *core) {
     evdev_state *st = (evdev_state *)core->backend;
     if (!st) return;
 
@@ -2105,12 +2105,12 @@ static int evdev_write_event(evdev_device *dev, uint16_t type,
 }
 
 static int evdev_output_scalar(
-    tactus *core, uint32_t device_id, uint32_t output_id, int32_t value) {
+    tact *core, uint32_t device_id, uint32_t output_id, int32_t value) {
     evdev_state *st = core ? (evdev_state *)core->backend : NULL;
     evdev_device *dev = evdev_find_by_device_id(st, device_id);
     if (!dev || output_id == 0 || output_id > dev->output_count) return -1;
     const evdev_output_map *output = &dev->outputs[output_id - 1u];
-    if (output->kind != TACTUS_OUTPUT_KIND_LED ||
+    if (output->kind != TACT_OUTPUT_KIND_LED ||
         output->native_type != EV_LED) {
         return -1;
     }
@@ -2119,14 +2119,14 @@ static int evdev_output_scalar(
 }
 
 static int evdev_rumble(
-    tactus *core, uint32_t device_id,
+    tact *core, uint32_t device_id,
     int32_t low, int32_t high, uint32_t duration_ms) {
     evdev_state *st = core ? (evdev_state *)core->backend : NULL;
     evdev_device *dev = evdev_find_by_device_id(st, device_id);
     if (!dev || dev->fd < 0 || !dev->writable) return -1;
     int have_rumble = 0;
     for (size_t i = 0; i < dev->output_count; ++i) {
-        if (dev->outputs[i].kind == TACTUS_OUTPUT_KIND_RUMBLE &&
+        if (dev->outputs[i].kind == TACT_OUTPUT_KIND_RUMBLE &&
             dev->outputs[i].native_type == EV_FF) {
             have_rumble = 1;
             break;
@@ -2163,8 +2163,8 @@ static int evdev_rumble(
 
 const tactus_backend_ops tactus_evdev_ops = {
     .name = "linux-evdev",
-    .flags = TACTUS_CAP_HOTPLUG | TACTUS_CAP_STATE_QUERY |
-        TACTUS_CAP_CONTACTS | TACTUS_CAP_OUTPUT,
+    .flags = TACT_CAP_HOTPLUG | TACT_CAP_STATE_QUERY |
+        TACT_CAP_CONTACTS | TACT_CAP_OUTPUT,
     .start = evdev_start,
     .stop = evdev_stop,
     .wake = evdev_wake,

@@ -1,0 +1,21 @@
+.TH TACT_RUMBLE 3 "2026-12-25" "Tactus 1.0.0" "Library Functions Manual"
+.SH NAME
+tact_rumble \- queue a best-effort force-feedback/rumble request
+.SH SYNOPSIS
+.nf
+.B #include <tactus.h>
+
+int tact_rumble(
+    tact *input, uint32_t device_id,
+    int32_t low, int32_t high, uint32_t duration_ms);
+.fi
+.SH DESCRIPTION
+Queues a force-feedback rumble command for the input thread.  Low- and
+high-frequency intensities are clamped to 0..65535; a zero duration or zero
+intensities stops an active rumble.  Returns 0 when queued, -1 for an unknown
+device or backend without rumble support.  Output delivery is asynchronous
+and failures after queuing are not reported synchronously.
+.SH SEE ALSO
+.BR tact_output_info (3),
+.BR tact_set_output (3),
+.BR tact_send_output_report (3)

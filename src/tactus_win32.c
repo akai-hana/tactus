@@ -16,7 +16,7 @@
  * reports, HID keyboard usages for HID keyboard collections) and independent
  * of active layout text. Focus/capture gating and synthetic neutralization
  * belong to the core. Raw Input cannot query current HID report state, so the
- * backend does not advertise TACTUS_CAP_STATE_QUERY; capture-entry flush
+ * backend does not advertise TACT_CAP_STATE_QUERY; capture-entry flush
  * discards stale reports and clears cached report deltas so the next report
  * resynchronizes live state naturally.
  *
@@ -27,7 +27,7 @@
  * dynamically loaded adapters expose XInput (xinput1_4/1_3/9_1_0) and WinRT
  * Windows.Gaming.Input Gamepad controllers as ordinary gamepad devices with
  * rumble. Windows raw input has no native gesture recognition protocol, so
- * TACTUS_CAP_GESTURES is not advertised.
+ * TACT_CAP_GESTURES is not advertised.
  *
  * Coverage limits are documented here rather than claimed at runtime:
  *   - Raw Input HID covers HID-exposed controls, not arbitrary vendor
@@ -135,9 +135,9 @@ typedef struct win32_hid_control {
     uint32_t native_code;
     uint32_t usage_page;
     uint32_t usage;
-    tactus_control_kind kind;
+    tact_control_kind kind;
     uint32_t flags;
-    tactus_control_role role;
+    tact_control_role role;
     uint8_t report_id;
     uint16_t link_collection;
     int32_t logical_min;
@@ -163,7 +163,7 @@ typedef struct win32_button_group {
 
 typedef struct win32_output_map {
     uint32_t id;
-    tactus_output_kind kind;
+    tact_output_kind kind;
     uint32_t native_type;
     uint32_t native_code;
     uint8_t report_id;
@@ -353,7 +353,7 @@ typedef struct win32_state {
     HANDLE wake_event;
     HINSTANCE instance;
     ATOM class_atom;
-    tactus *core;
+    tact *core;
     int hid_registered;
     int class_owned;
     tactus_device_token *pointer_token;
@@ -426,159 +426,159 @@ static const win32_button_event win32_button_events[] = {
     { RI_MOUSE_BUTTON_5_UP, WIN32_PTR_BUTTON_FORWARD, 0 },
 };
 
-tactus_control_role tactus_win32_mouse_button_to_role(unsigned flag) {
+tact_control_role tactus_win32_mouse_button_to_role(unsigned flag) {
     switch (flag) {
         case RI_MOUSE_LEFT_BUTTON_DOWN:
         case RI_MOUSE_LEFT_BUTTON_UP:
-            return TACTUS_ROLE_POINTER_BUTTON_LEFT;
+            return TACT_ROLE_POINTER_BUTTON_LEFT;
         case RI_MOUSE_RIGHT_BUTTON_DOWN:
         case RI_MOUSE_RIGHT_BUTTON_UP:
-            return TACTUS_ROLE_POINTER_BUTTON_RIGHT;
+            return TACT_ROLE_POINTER_BUTTON_RIGHT;
         case RI_MOUSE_MIDDLE_BUTTON_DOWN:
         case RI_MOUSE_MIDDLE_BUTTON_UP:
-            return TACTUS_ROLE_POINTER_BUTTON_MIDDLE;
+            return TACT_ROLE_POINTER_BUTTON_MIDDLE;
         case RI_MOUSE_BUTTON_4_DOWN:
         case RI_MOUSE_BUTTON_4_UP:
-            return TACTUS_ROLE_POINTER_BUTTON_BACK;
+            return TACT_ROLE_POINTER_BUTTON_BACK;
         case RI_MOUSE_BUTTON_5_DOWN:
         case RI_MOUSE_BUTTON_5_UP:
-            return TACTUS_ROLE_POINTER_BUTTON_FORWARD;
+            return TACT_ROLE_POINTER_BUTTON_FORWARD;
         default:
-            return TACTUS_ROLE_NONE;
+            return TACT_ROLE_NONE;
     }
 }
 
-static tactus_control_role win32_vkey_to_role(unsigned vkey) {
+static tact_control_role win32_vkey_to_role(unsigned vkey) {
     if (vkey >= 'A' && vkey <= 'Z') {
-        return (tactus_control_role)(TACTUS_ROLE_KEY_A + (vkey - 'A'));
+        return (tact_control_role)(TACT_ROLE_KEY_A + (vkey - 'A'));
     }
     if (vkey >= '0' && vkey <= '9') {
-        return (tactus_control_role)(TACTUS_ROLE_KEY_0 + (vkey - '0'));
+        return (tact_control_role)(TACT_ROLE_KEY_0 + (vkey - '0'));
     }
     if (vkey >= VK_F1 && vkey <= VK_F12) {
-        return (tactus_control_role)(TACTUS_ROLE_KEY_F1 + (vkey - VK_F1));
+        return (tact_control_role)(TACT_ROLE_KEY_F1 + (vkey - VK_F1));
     }
 
     switch (vkey) {
-        case VK_ESCAPE: return TACTUS_ROLE_KEY_ESCAPE;
-        case VK_TAB: return TACTUS_ROLE_KEY_TAB;
-        case VK_CAPITAL: return TACTUS_ROLE_KEY_CAPS_LOCK;
-        case VK_BACK: return TACTUS_ROLE_KEY_BACKSPACE;
-        case VK_RETURN: return TACTUS_ROLE_KEY_ENTER;
-        case VK_SPACE: return TACTUS_ROLE_KEY_SPACE;
+        case VK_ESCAPE: return TACT_ROLE_KEY_ESCAPE;
+        case VK_TAB: return TACT_ROLE_KEY_TAB;
+        case VK_CAPITAL: return TACT_ROLE_KEY_CAPS_LOCK;
+        case VK_BACK: return TACT_ROLE_KEY_BACKSPACE;
+        case VK_RETURN: return TACT_ROLE_KEY_ENTER;
+        case VK_SPACE: return TACT_ROLE_KEY_SPACE;
 
-        case VK_LSHIFT: case VK_SHIFT: return TACTUS_ROLE_KEY_LEFT_SHIFT;
-        case VK_RSHIFT: return TACTUS_ROLE_KEY_RIGHT_SHIFT;
-        case VK_LCONTROL: case VK_CONTROL: return TACTUS_ROLE_KEY_LEFT_CONTROL;
-        case VK_RCONTROL: return TACTUS_ROLE_KEY_RIGHT_CONTROL;
-        case VK_LMENU: case VK_MENU: return TACTUS_ROLE_KEY_LEFT_ALT;
-        case VK_RMENU: return TACTUS_ROLE_KEY_RIGHT_ALT;
-        case VK_LWIN: return TACTUS_ROLE_KEY_LEFT_SUPER;
-        case VK_RWIN: return TACTUS_ROLE_KEY_RIGHT_SUPER;
+        case VK_LSHIFT: case VK_SHIFT: return TACT_ROLE_KEY_LEFT_SHIFT;
+        case VK_RSHIFT: return TACT_ROLE_KEY_RIGHT_SHIFT;
+        case VK_LCONTROL: case VK_CONTROL: return TACT_ROLE_KEY_LEFT_CONTROL;
+        case VK_RCONTROL: return TACT_ROLE_KEY_RIGHT_CONTROL;
+        case VK_LMENU: case VK_MENU: return TACT_ROLE_KEY_LEFT_ALT;
+        case VK_RMENU: return TACT_ROLE_KEY_RIGHT_ALT;
+        case VK_LWIN: return TACT_ROLE_KEY_LEFT_SUPER;
+        case VK_RWIN: return TACT_ROLE_KEY_RIGHT_SUPER;
 
-        case VK_OEM_MINUS: return TACTUS_ROLE_KEY_MINUS;
-        case VK_OEM_PLUS: return TACTUS_ROLE_KEY_EQUAL;
-        case VK_OEM_4: return TACTUS_ROLE_KEY_LEFT_BRACKET;
-        case VK_OEM_6: return TACTUS_ROLE_KEY_RIGHT_BRACKET;
-        case VK_OEM_5: return TACTUS_ROLE_KEY_BACKSLASH;
-        case VK_OEM_102: return TACTUS_ROLE_KEY_BACKSLASH;
-        case VK_OEM_1: return TACTUS_ROLE_KEY_SEMICOLON;
-        case VK_OEM_7: return TACTUS_ROLE_KEY_APOSTROPHE;
-        case VK_OEM_3: return TACTUS_ROLE_KEY_GRAVE;
-        case VK_OEM_COMMA: return TACTUS_ROLE_KEY_COMMA;
-        case VK_OEM_PERIOD: return TACTUS_ROLE_KEY_PERIOD;
-        case VK_OEM_2: return TACTUS_ROLE_KEY_SLASH;
+        case VK_OEM_MINUS: return TACT_ROLE_KEY_MINUS;
+        case VK_OEM_PLUS: return TACT_ROLE_KEY_EQUAL;
+        case VK_OEM_4: return TACT_ROLE_KEY_LEFT_BRACKET;
+        case VK_OEM_6: return TACT_ROLE_KEY_RIGHT_BRACKET;
+        case VK_OEM_5: return TACT_ROLE_KEY_BACKSLASH;
+        case VK_OEM_102: return TACT_ROLE_KEY_BACKSLASH;
+        case VK_OEM_1: return TACT_ROLE_KEY_SEMICOLON;
+        case VK_OEM_7: return TACT_ROLE_KEY_APOSTROPHE;
+        case VK_OEM_3: return TACT_ROLE_KEY_GRAVE;
+        case VK_OEM_COMMA: return TACT_ROLE_KEY_COMMA;
+        case VK_OEM_PERIOD: return TACT_ROLE_KEY_PERIOD;
+        case VK_OEM_2: return TACT_ROLE_KEY_SLASH;
 
-        case VK_INSERT: return TACTUS_ROLE_KEY_INSERT;
-        case VK_DELETE: return TACTUS_ROLE_KEY_DELETE;
-        case VK_HOME: return TACTUS_ROLE_KEY_HOME;
-        case VK_END: return TACTUS_ROLE_KEY_END;
-        case VK_PRIOR: return TACTUS_ROLE_KEY_PAGE_UP;
-        case VK_NEXT: return TACTUS_ROLE_KEY_PAGE_DOWN;
-        case VK_UP: return TACTUS_ROLE_KEY_UP;
-        case VK_DOWN: return TACTUS_ROLE_KEY_DOWN;
-        case VK_LEFT: return TACTUS_ROLE_KEY_LEFT;
-        case VK_RIGHT: return TACTUS_ROLE_KEY_RIGHT;
+        case VK_INSERT: return TACT_ROLE_KEY_INSERT;
+        case VK_DELETE: return TACT_ROLE_KEY_DELETE;
+        case VK_HOME: return TACT_ROLE_KEY_HOME;
+        case VK_END: return TACT_ROLE_KEY_END;
+        case VK_PRIOR: return TACT_ROLE_KEY_PAGE_UP;
+        case VK_NEXT: return TACT_ROLE_KEY_PAGE_DOWN;
+        case VK_UP: return TACT_ROLE_KEY_UP;
+        case VK_DOWN: return TACT_ROLE_KEY_DOWN;
+        case VK_LEFT: return TACT_ROLE_KEY_LEFT;
+        case VK_RIGHT: return TACT_ROLE_KEY_RIGHT;
 
-        case VK_NUMPAD0: return TACTUS_ROLE_KEY_KP_0;
-        case VK_NUMPAD1: return TACTUS_ROLE_KEY_KP_1;
-        case VK_NUMPAD2: return TACTUS_ROLE_KEY_KP_2;
-        case VK_NUMPAD3: return TACTUS_ROLE_KEY_KP_3;
-        case VK_NUMPAD4: return TACTUS_ROLE_KEY_KP_4;
-        case VK_NUMPAD5: return TACTUS_ROLE_KEY_KP_5;
-        case VK_NUMPAD6: return TACTUS_ROLE_KEY_KP_6;
-        case VK_NUMPAD7: return TACTUS_ROLE_KEY_KP_7;
-        case VK_NUMPAD8: return TACTUS_ROLE_KEY_KP_8;
-        case VK_NUMPAD9: return TACTUS_ROLE_KEY_KP_9;
-        case VK_DECIMAL: return TACTUS_ROLE_KEY_KP_DECIMAL;
-        case VK_DIVIDE: return TACTUS_ROLE_KEY_KP_DIVIDE;
-        case VK_MULTIPLY: return TACTUS_ROLE_KEY_KP_MULTIPLY;
-        case VK_SUBTRACT: return TACTUS_ROLE_KEY_KP_SUBTRACT;
-        case VK_ADD: return TACTUS_ROLE_KEY_KP_ADD;
-        case VK_NUMLOCK: return TACTUS_ROLE_KEY_NUM_LOCK;
+        case VK_NUMPAD0: return TACT_ROLE_KEY_KP_0;
+        case VK_NUMPAD1: return TACT_ROLE_KEY_KP_1;
+        case VK_NUMPAD2: return TACT_ROLE_KEY_KP_2;
+        case VK_NUMPAD3: return TACT_ROLE_KEY_KP_3;
+        case VK_NUMPAD4: return TACT_ROLE_KEY_KP_4;
+        case VK_NUMPAD5: return TACT_ROLE_KEY_KP_5;
+        case VK_NUMPAD6: return TACT_ROLE_KEY_KP_6;
+        case VK_NUMPAD7: return TACT_ROLE_KEY_KP_7;
+        case VK_NUMPAD8: return TACT_ROLE_KEY_KP_8;
+        case VK_NUMPAD9: return TACT_ROLE_KEY_KP_9;
+        case VK_DECIMAL: return TACT_ROLE_KEY_KP_DECIMAL;
+        case VK_DIVIDE: return TACT_ROLE_KEY_KP_DIVIDE;
+        case VK_MULTIPLY: return TACT_ROLE_KEY_KP_MULTIPLY;
+        case VK_SUBTRACT: return TACT_ROLE_KEY_KP_SUBTRACT;
+        case VK_ADD: return TACT_ROLE_KEY_KP_ADD;
+        case VK_NUMLOCK: return TACT_ROLE_KEY_NUM_LOCK;
 
-        case VK_SNAPSHOT: return TACTUS_ROLE_KEY_PRINT_SCREEN;
-        case VK_SCROLL: return TACTUS_ROLE_KEY_SCROLL_LOCK;
-        case VK_PAUSE: return TACTUS_ROLE_KEY_PAUSE;
-        case VK_APPS: return TACTUS_ROLE_KEY_MENU;
+        case VK_SNAPSHOT: return TACT_ROLE_KEY_PRINT_SCREEN;
+        case VK_SCROLL: return TACT_ROLE_KEY_SCROLL_LOCK;
+        case VK_PAUSE: return TACT_ROLE_KEY_PAUSE;
+        case VK_APPS: return TACT_ROLE_KEY_MENU;
 
-        case VK_MEDIA_NEXT_TRACK: return TACTUS_ROLE_MEDIA_NEXT;
-        case VK_MEDIA_PREV_TRACK: return TACTUS_ROLE_MEDIA_PREVIOUS;
-        case VK_MEDIA_STOP: return TACTUS_ROLE_MEDIA_STOP;
-        case VK_MEDIA_PLAY_PAUSE: return TACTUS_ROLE_MEDIA_PLAY_PAUSE;
-        case VK_VOLUME_MUTE: return TACTUS_ROLE_MEDIA_MUTE;
-        case VK_VOLUME_UP: return TACTUS_ROLE_MEDIA_VOLUME_UP;
-        case VK_VOLUME_DOWN: return TACTUS_ROLE_MEDIA_VOLUME_DOWN;
-        default: return TACTUS_ROLE_NONE;
+        case VK_MEDIA_NEXT_TRACK: return TACT_ROLE_MEDIA_NEXT;
+        case VK_MEDIA_PREV_TRACK: return TACT_ROLE_MEDIA_PREVIOUS;
+        case VK_MEDIA_STOP: return TACT_ROLE_MEDIA_STOP;
+        case VK_MEDIA_PLAY_PAUSE: return TACT_ROLE_MEDIA_PLAY_PAUSE;
+        case VK_VOLUME_MUTE: return TACT_ROLE_MEDIA_MUTE;
+        case VK_VOLUME_UP: return TACT_ROLE_MEDIA_VOLUME_UP;
+        case VK_VOLUME_DOWN: return TACT_ROLE_MEDIA_VOLUME_DOWN;
+        default: return TACT_ROLE_NONE;
     }
 }
 
-tactus_control_role tactus_win32_raw_key_role(
+tact_control_role tactus_win32_raw_key_role(
     unsigned vkey, unsigned make_code, unsigned flags) {
     const int extended = (flags & RI_KEY_E0) != 0;
 
     /* Numpad Enter is the extended form of VK_RETURN. */
     if (vkey == VK_RETURN) {
-        return extended ? TACTUS_ROLE_KEY_KP_ENTER : TACTUS_ROLE_KEY_ENTER;
+        return extended ? TACT_ROLE_KEY_KP_ENTER : TACT_ROLE_KEY_ENTER;
     }
 
     /* Numpad keys share scan codes with navigation keys when Num Lock is off;
      * navigation keys carry the E0 prefix and fall through to VKey mapping. */
     if (!extended) {
         switch (make_code) {
-            case 0x52: return TACTUS_ROLE_KEY_KP_0;
-            case 0x4F: return TACTUS_ROLE_KEY_KP_1;
-            case 0x50: return TACTUS_ROLE_KEY_KP_2;
-            case 0x51: return TACTUS_ROLE_KEY_KP_3;
-            case 0x4B: return TACTUS_ROLE_KEY_KP_4;
-            case 0x4C: return TACTUS_ROLE_KEY_KP_5;
-            case 0x4D: return TACTUS_ROLE_KEY_KP_6;
-            case 0x47: return TACTUS_ROLE_KEY_KP_7;
-            case 0x48: return TACTUS_ROLE_KEY_KP_8;
-            case 0x49: return TACTUS_ROLE_KEY_KP_9;
-            case 0x53: return TACTUS_ROLE_KEY_KP_DECIMAL;
-            case 0x37: return TACTUS_ROLE_KEY_KP_MULTIPLY;
-            case 0x4A: return TACTUS_ROLE_KEY_KP_SUBTRACT;
-            case 0x4E: return TACTUS_ROLE_KEY_KP_ADD;
+            case 0x52: return TACT_ROLE_KEY_KP_0;
+            case 0x4F: return TACT_ROLE_KEY_KP_1;
+            case 0x50: return TACT_ROLE_KEY_KP_2;
+            case 0x51: return TACT_ROLE_KEY_KP_3;
+            case 0x4B: return TACT_ROLE_KEY_KP_4;
+            case 0x4C: return TACT_ROLE_KEY_KP_5;
+            case 0x4D: return TACT_ROLE_KEY_KP_6;
+            case 0x47: return TACT_ROLE_KEY_KP_7;
+            case 0x48: return TACT_ROLE_KEY_KP_8;
+            case 0x49: return TACT_ROLE_KEY_KP_9;
+            case 0x53: return TACT_ROLE_KEY_KP_DECIMAL;
+            case 0x37: return TACT_ROLE_KEY_KP_MULTIPLY;
+            case 0x4A: return TACT_ROLE_KEY_KP_SUBTRACT;
+            case 0x4E: return TACT_ROLE_KEY_KP_ADD;
             default: break;
         }
     } else if (make_code == 0x35) {
-        return TACTUS_ROLE_KEY_KP_DIVIDE;
+        return TACT_ROLE_KEY_KP_DIVIDE;
     }
 
     switch (vkey) {
         case VK_SHIFT:
             return make_code == 0x36
-                ? TACTUS_ROLE_KEY_RIGHT_SHIFT
-                : TACTUS_ROLE_KEY_LEFT_SHIFT;
+                ? TACT_ROLE_KEY_RIGHT_SHIFT
+                : TACT_ROLE_KEY_LEFT_SHIFT;
         case VK_CONTROL:
             return extended
-                ? TACTUS_ROLE_KEY_RIGHT_CONTROL
-                : TACTUS_ROLE_KEY_LEFT_CONTROL;
+                ? TACT_ROLE_KEY_RIGHT_CONTROL
+                : TACT_ROLE_KEY_LEFT_CONTROL;
         case VK_MENU:
             return extended
-                ? TACTUS_ROLE_KEY_RIGHT_ALT
-                : TACTUS_ROLE_KEY_LEFT_ALT;
+                ? TACT_ROLE_KEY_RIGHT_ALT
+                : TACT_ROLE_KEY_LEFT_ALT;
         default:
             return win32_vkey_to_role(vkey);
     }
@@ -587,15 +587,15 @@ tactus_control_role tactus_win32_raw_key_role(
 /* ------------------------------------------------------------------------- */
 /* HID usage mapping and device classification.                              */
 
-static uint32_t win32_role_to_hid_keyboard_usage(tactus_control_role role) {
+static uint32_t win32_role_to_hid_keyboard_usage(tact_control_role role) {
     return tactus_hid_keyboard_role_to_usage(role);
 }
 
-static tactus_control_role win32_hid_consumer_usage_to_role(uint32_t usage) {
+static tact_control_role win32_hid_consumer_usage_to_role(uint32_t usage) {
     return tactus_hid_consumer_usage_to_role(usage);
 }
 
-static tactus_control_role win32_hid_button_role(
+static tact_control_role win32_hid_button_role(
     uint32_t class_flags, uint32_t usage_page, uint32_t usage) {
     return tactus_hid_control_role(class_flags, usage_page, usage, 0);
 }
@@ -605,22 +605,22 @@ static uint32_t win32_hid_top_level_class(USAGE page, USAGE usage) {
 }
 
 static const char *win32_hid_class_label(uint32_t class_flags) {
-    if ((class_flags & TACTUS_DEVICE_CLASS_GAMEPAD) != 0)
+    if ((class_flags & TACT_DEVICE_CLASS_GAMEPAD) != 0)
         return "Windows HID Gamepad";
-    if ((class_flags & TACTUS_DEVICE_CLASS_JOYSTICK) != 0)
+    if ((class_flags & TACT_DEVICE_CLASS_JOYSTICK) != 0)
         return "Windows HID Joystick";
-    if ((class_flags & TACTUS_DEVICE_CLASS_MULTI_AXIS) != 0)
+    if ((class_flags & TACT_DEVICE_CLASS_MULTI_AXIS) != 0)
         return "Windows HID Multi-Axis Device";
-    if ((class_flags & TACTUS_DEVICE_CLASS_TABLET) != 0)
+    if ((class_flags & TACT_DEVICE_CLASS_TABLET) != 0)
         return "Windows HID Tablet";
-    if ((class_flags & TACTUS_DEVICE_CLASS_MEDIA) != 0)
+    if ((class_flags & TACT_DEVICE_CLASS_MEDIA) != 0)
         return "Windows HID Media Controls";
-    if ((class_flags & TACTUS_DEVICE_CLASS_KEYBOARD) != 0)
+    if ((class_flags & TACT_DEVICE_CLASS_KEYBOARD) != 0)
         return "Windows HID Keypad";
     return "Windows HID Device";
 }
 
-static tactus_control_role win32_hid_axis_role(
+static tact_control_role win32_hid_axis_role(
     uint32_t class_flags, uint32_t usage_page, uint32_t usage) {
     return tactus_hid_control_role(class_flags, usage_page, usage, 1);
 }
@@ -660,7 +660,7 @@ static void win32_hid_note_contact_cap(
     win32_hid_device *dev, uint32_t class_flags,
     uint32_t usage_page, uint32_t usage,
     uint16_t link_collection, uint8_t report_id) {
-    if ((class_flags & TACTUS_DEVICE_CLASS_TABLET) == 0) return;
+    if ((class_flags & TACT_DEVICE_CLASS_TABLET) == 0) return;
     if (usage_page != WIN32_HID_PAGE_DIGITIZER) return;
     if (usage != WIN32_DIGITIZER_TIP_SWITCH &&
         usage != WIN32_DIGITIZER_IN_RANGE &&
@@ -727,7 +727,7 @@ static int win32_hid_parse_button_caps(
                 cap->LinkCollection, cap->ReportID);
             win32_hid_control control;
             memset(&control, 0, sizeof(control));
-            control.kind = TACTUS_CONTROL_KIND_BUTTON;
+            control.kind = TACT_CONTROL_KIND_BUTTON;
             control.role = win32_hid_button_role(
                 class_flags, cap->UsagePage, usage);
             control.usage_page = cap->UsagePage;
@@ -849,45 +849,45 @@ static int win32_hid_add_value_control(
 
     if (cap->UsagePage == WIN32_HID_PAGE_GENERIC &&
         usage == WIN32_GD_HAT_SWITCH) {
-        control.kind = TACTUS_CONTROL_KIND_HAT;
+        control.kind = TACT_CONTROL_KIND_HAT;
         control.target_min = 0;
         control.target_max = 8;
     } else if (cap->UsagePage == WIN32_HID_PAGE_GENERIC &&
                win32_hid_is_generic_axis(usage)) {
         control.kind = cap->IsAbsolute
-            ? TACTUS_CONTROL_KIND_ABSOLUTE_AXIS
-            : TACTUS_CONTROL_KIND_RELATIVE_AXIS;
+            ? TACT_CONTROL_KIND_ABSOLUTE_AXIS
+            : TACT_CONTROL_KIND_RELATIVE_AXIS;
         control.role = win32_hid_axis_role(
             class_flags, cap->UsagePage, usage);
         if (cap->IsAbsolute) {
             const int bipolar = lmin < 0 && lmax > 0;
             control.flags =
-                bipolar ? (uint32_t)TACTUS_CONTROL_FLAG_BIPOLAR : 0u;
+                bipolar ? (uint32_t)TACT_CONTROL_FLAG_BIPOLAR : 0u;
             control.target_min =
-                bipolar ? -TACTUS_AXIS_FULL_SCALE : 0;
-            control.target_max = TACTUS_AXIS_FULL_SCALE;
+                bipolar ? -TACT_AXIS_FULL_SCALE : 0;
+            control.target_max = TACT_AXIS_FULL_SCALE;
         }
     } else if (cap->UsagePage == WIN32_HID_PAGE_DIGITIZER &&
                win32_hid_is_digitizer_axis(usage)) {
         control.kind = cap->IsAbsolute
-            ? TACTUS_CONTROL_KIND_ABSOLUTE_AXIS
-            : TACTUS_CONTROL_KIND_RELATIVE_AXIS;
+            ? TACT_CONTROL_KIND_ABSOLUTE_AXIS
+            : TACT_CONTROL_KIND_RELATIVE_AXIS;
         if (cap->IsAbsolute) {
             const int bipolar = lmin < 0 && lmax > 0;
             control.flags =
-                bipolar ? (uint32_t)TACTUS_CONTROL_FLAG_BIPOLAR : 0u;
+                bipolar ? (uint32_t)TACT_CONTROL_FLAG_BIPOLAR : 0u;
             control.target_min =
-                bipolar ? -TACTUS_AXIS_FULL_SCALE : 0;
-            control.target_max = TACTUS_AXIS_FULL_SCALE;
+                bipolar ? -TACT_AXIS_FULL_SCALE : 0;
+            control.target_max = TACT_AXIS_FULL_SCALE;
         }
     } else if (cap->UsagePage == WIN32_HID_PAGE_DIGITIZER &&
                win32_hid_is_digitizer_button(usage)) {
-        control.kind = TACTUS_CONTROL_KIND_BUTTON;
+        control.kind = TACT_CONTROL_KIND_BUTTON;
         control.target_min = 0;
         control.target_max = 1;
     } else if (cap->UsagePage == WIN32_HID_PAGE_KEYBOARD ||
                cap->UsagePage == WIN32_HID_PAGE_BUTTON) {
-        control.kind = TACTUS_CONTROL_KIND_BUTTON;
+        control.kind = TACT_CONTROL_KIND_BUTTON;
         control.role = win32_hid_button_role(
             class_flags, cap->UsagePage, usage);
         control.target_min = 0;
@@ -895,37 +895,37 @@ static int win32_hid_add_value_control(
     } else if (cap->UsagePage == WIN32_HID_PAGE_CONSUMER) {
         control.role = win32_hid_consumer_usage_to_role(usage);
         if (!cap->IsAbsolute) {
-            control.kind = TACTUS_CONTROL_KIND_RELATIVE_AXIS;
+            control.kind = TACT_CONTROL_KIND_RELATIVE_AXIS;
         } else if (lmax - lmin == 1 || cap->BitSize <= 1) {
-            control.kind = TACTUS_CONTROL_KIND_BUTTON;
+            control.kind = TACT_CONTROL_KIND_BUTTON;
             control.target_min = 0;
             control.target_max = 1;
         } else {
             const int bipolar = lmin < 0 && lmax > 0;
-            control.kind = TACTUS_CONTROL_KIND_ABSOLUTE_AXIS;
+            control.kind = TACT_CONTROL_KIND_ABSOLUTE_AXIS;
             control.flags =
-                bipolar ? (uint32_t)TACTUS_CONTROL_FLAG_BIPOLAR : 0u;
+                bipolar ? (uint32_t)TACT_CONTROL_FLAG_BIPOLAR : 0u;
             control.target_min =
-                bipolar ? -TACTUS_AXIS_FULL_SCALE : 0;
-            control.target_max = TACTUS_AXIS_FULL_SCALE;
+                bipolar ? -TACT_AXIS_FULL_SCALE : 0;
+            control.target_max = TACT_AXIS_FULL_SCALE;
         }
     } else if (!cap->IsAbsolute) {
-        control.kind = TACTUS_CONTROL_KIND_RELATIVE_AXIS;
+        control.kind = TACT_CONTROL_KIND_RELATIVE_AXIS;
     } else if (lmax - lmin == 1 || cap->BitSize <= 1) {
-        control.kind = TACTUS_CONTROL_KIND_BUTTON;
+        control.kind = TACT_CONTROL_KIND_BUTTON;
         control.target_min = 0;
         control.target_max = 1;
     } else {
         const int bipolar = lmin < 0 && lmax > 0;
-        control.kind = TACTUS_CONTROL_KIND_ABSOLUTE_AXIS;
+        control.kind = TACT_CONTROL_KIND_ABSOLUTE_AXIS;
         control.flags =
-            bipolar ? (uint32_t)TACTUS_CONTROL_FLAG_BIPOLAR : 0u;
+            bipolar ? (uint32_t)TACT_CONTROL_FLAG_BIPOLAR : 0u;
         control.target_min =
-            bipolar ? -TACTUS_AXIS_FULL_SCALE : 0;
-        control.target_max = TACTUS_AXIS_FULL_SCALE;
+            bipolar ? -TACT_AXIS_FULL_SCALE : 0;
+        control.target_max = TACT_AXIS_FULL_SCALE;
     }
 
-    if (control.kind == TACTUS_CONTROL_KIND_RELATIVE_AXIS) {
+    if (control.kind == TACT_CONTROL_KIND_RELATIVE_AXIS) {
         control.target_min = 0;
         control.target_max = 0;
     }
@@ -1001,7 +1001,7 @@ static int win32_hid_parse_value_caps(
 }
 
 static int win32_hid_add_output(
-    win32_hid_device *dev, tactus_output_kind kind,
+    win32_hid_device *dev, tact_output_kind kind,
     uint32_t native_type, uint8_t report_id, uint16_t link_collection,
     uint32_t usage_page, uint32_t usage, uint32_t report_size,
     int32_t min_value, int32_t max_value, const char *name) {
@@ -1077,7 +1077,7 @@ static int win32_hid_parse_led_caps(
             snprintf(name, sizeof(name), "HID LED 0x%02X",
                      (unsigned)usage);
             result = win32_hid_add_output(
-                dev, TACTUS_OUTPUT_KIND_LED, native_type,
+                dev, TACT_OUTPUT_KIND_LED, native_type,
                 cap->ReportID, cap->LinkCollection,
                 cap->UsagePage, usage, report_size, 0, 1, name);
             if (result != 0) break;
@@ -1099,14 +1099,14 @@ static int win32_hid_parse_output_caps(
     if (result != 0) return -1;
     if (caps->OutputReportByteLength > 0) {
         result = win32_hid_add_output(
-            dev, TACTUS_OUTPUT_KIND_OUTPUT_REPORT,
+            dev, TACT_OUTPUT_KIND_OUTPUT_REPORT,
             WIN32_NATIVE_HID_OUTPUT_REPORT, 0, 0, 0, 0,
             caps->OutputReportByteLength, 0, 0, "HID Output Report");
         if (result != 0) return -1;
     }
     if (caps->FeatureReportByteLength > 0) {
         result = win32_hid_add_output(
-            dev, TACTUS_OUTPUT_KIND_FEATURE_REPORT,
+            dev, TACT_OUTPUT_KIND_FEATURE_REPORT,
             WIN32_NATIVE_HID_FEATURE_REPORT, 0, 0, 0, 0,
             caps->FeatureReportByteLength, 0, 0, "HID Feature Report");
         if (result != 0) return -1;
@@ -1143,7 +1143,7 @@ static int win32_utf16_to_utf8(
 }
 
 static void win32_hid_free_device(
-    tactus *core, win32_hid_device *dev, int unregister_device) {
+    tact *core, win32_hid_device *dev, int unregister_device) {
     if (!dev) return;
     if (unregister_device && dev->token && core) {
         tactus_core_unregister_device(core, dev->token);
@@ -1162,19 +1162,19 @@ static void win32_hid_free_device(
     memset(dev, 0, sizeof(*dev));
 }
 
-static const char *win32_hid_kind_name(tactus_control_kind kind) {
+static const char *win32_hid_kind_name(tact_control_kind kind) {
     switch (kind) {
-        case TACTUS_CONTROL_KIND_BUTTON: return "HID Button";
-        case TACTUS_CONTROL_KIND_SWITCH: return "HID Switch";
-        case TACTUS_CONTROL_KIND_HAT: return "HID Hat";
-        case TACTUS_CONTROL_KIND_RELATIVE_AXIS: return "HID Relative Axis";
-        case TACTUS_CONTROL_KIND_ABSOLUTE_AXIS: return "HID Absolute Axis";
+        case TACT_CONTROL_KIND_BUTTON: return "HID Button";
+        case TACT_CONTROL_KIND_SWITCH: return "HID Switch";
+        case TACT_CONTROL_KIND_HAT: return "HID Hat";
+        case TACT_CONTROL_KIND_RELATIVE_AXIS: return "HID Relative Axis";
+        case TACT_CONTROL_KIND_ABSOLUTE_AXIS: return "HID Absolute Axis";
         default: return "HID Control";
     }
 }
 
 static int win32_hid_register(
-    tactus *core, win32_hid_device *dev, uint32_t class_flags,
+    tact *core, win32_hid_device *dev, uint32_t class_flags,
     uint32_t vendor_id, uint32_t product_id, const char *name) {
     if (dev->control_count == 0) return -1;
     tactus_control_desc *descs = (tactus_control_desc *)calloc(
@@ -1189,21 +1189,21 @@ static int win32_hid_register(
         int32_t max_value = 0;
         const char *unit = NULL;
         switch (control->kind) {
-            case TACTUS_CONTROL_KIND_BUTTON:
-            case TACTUS_CONTROL_KIND_SWITCH:
+            case TACT_CONTROL_KIND_BUTTON:
+            case TACT_CONTROL_KIND_SWITCH:
                 min_value = 0;
                 max_value = 1;
                 break;
-            case TACTUS_CONTROL_KIND_HAT:
+            case TACT_CONTROL_KIND_HAT:
                 min_value = 0;
                 max_value = 8;
                 break;
-            case TACTUS_CONTROL_KIND_RELATIVE_AXIS:
+            case TACT_CONTROL_KIND_RELATIVE_AXIS:
                 min_value = INT32_MIN;
                 max_value = INT32_MAX;
                 unit = "count";
                 break;
-            case TACTUS_CONTROL_KIND_ABSOLUTE_AXIS:
+            case TACT_CONTROL_KIND_ABSOLUTE_AXIS:
                 min_value = control->target_min;
                 max_value = control->target_max;
                 unit = "normalized";
@@ -1253,7 +1253,7 @@ static int win32_hid_register(
         }
     }
     uint32_t max_contacts = 0;
-    if ((class_flags & TACTUS_DEVICE_CLASS_TABLET) != 0 &&
+    if ((class_flags & TACT_DEVICE_CLASS_TABLET) != 0 &&
         dev->contact_count > 0) {
         max_contacts = (uint32_t)dev->contact_count;
         if (max_contacts > 64u) max_contacts = 64u;
@@ -1277,7 +1277,7 @@ static int win32_hid_register(
 }
 
 static int win32_hid_open(
-    tactus *core, HANDLE raw_handle, const wchar_t *path,
+    tact *core, HANDLE raw_handle, const wchar_t *path,
     win32_hid_device *dev) {
     memset(dev, 0, sizeof(*dev));
     dev->raw_handle = raw_handle;
@@ -1515,11 +1515,11 @@ static int win32_hid_query_contact_flag(
 }
 
 static void win32_hid_submit_contact(
-    tactus *core, win32_hid_device *dev, uint64_t timestamp,
-    uint32_t contact_id, tactus_contact_phase phase,
-    tactus_contact_tool tool, int32_t x, int32_t y,
+    tact *core, win32_hid_device *dev, uint64_t timestamp,
+    uint32_t contact_id, tact_contact_phase phase,
+    tact_contact_tool tool, int32_t x, int32_t y,
     int32_t pressure, int32_t tilt_x, int32_t tilt_y) {
-    const tactus_contact_event contact = {
+    const tact_contact_event contact = {
         .contact_id = contact_id,
         .phase = phase,
         .tool = tool,
@@ -1534,12 +1534,12 @@ static void win32_hid_submit_contact(
 }
 
 static void win32_hid_process_contacts(
-    tactus *core, win32_hid_device *dev, uint8_t report_id,
+    tact *core, win32_hid_device *dev, uint8_t report_id,
     const BYTE *report_data, UINT report_size, uint64_t timestamp) {
     if (dev->contact_count == 0) return;
-    const tactus_contact_tool tool =
+    const tact_contact_tool tool =
         dev->digitizer_usage == WIN32_DIGITIZER_PEN
-            ? TACTUS_CONTACT_TOOL_PEN : TACTUS_CONTACT_TOOL_FINGER;
+            ? TACT_CONTACT_TOOL_PEN : TACT_CONTACT_TOOL_FINGER;
     for (size_t i = 0; i < dev->contact_count; ++i) {
         win32_contact_slot *slot = &dev->contacts[i];
         if (slot->report_id != report_id) continue;
@@ -1598,7 +1598,7 @@ static void win32_hid_process_contacts(
                 }
             }
             if (control && control->logical_min >= 0 && control->target_min >= 0) {
-                tilt = tilt * 2 - TACTUS_AXIS_FULL_SCALE;
+                tilt = tilt * 2 - TACT_AXIS_FULL_SCALE;
             }
             slot->tilt_x = tilt;
         }
@@ -1618,7 +1618,7 @@ static void win32_hid_process_contacts(
                 }
             }
             if (control && control->logical_min >= 0 && control->target_min >= 0) {
-                tilt = tilt * 2 - TACTUS_AXIS_FULL_SCALE;
+                tilt = tilt * 2 - TACT_AXIS_FULL_SCALE;
             }
             slot->tilt_y = tilt;
         }
@@ -1646,7 +1646,7 @@ static void win32_hid_process_contacts(
         if (slot->active && next_id != slot->contact_id) {
             win32_hid_submit_contact(
                 core, dev, timestamp, slot->contact_id,
-                TACTUS_CONTACT_PHASE_CANCEL, tool,
+                TACT_CONTACT_PHASE_CANCEL, tool,
                 slot->x, slot->y, slot->pressure,
                 slot->tilt_x, slot->tilt_y);
             slot->active = 0;
@@ -1657,26 +1657,26 @@ static void win32_hid_process_contacts(
                 slot->active = 1;
                 win32_hid_submit_contact(
                     core, dev, timestamp, slot->contact_id,
-                    TACTUS_CONTACT_PHASE_BEGIN, tool, x, y,
+                    TACT_CONTACT_PHASE_BEGIN, tool, x, y,
                     pressure, slot->tilt_x, slot->tilt_y);
             } else {
                 win32_hid_submit_contact(
                     core, dev, timestamp, slot->contact_id,
-                    TACTUS_CONTACT_PHASE_UPDATE, tool, x, y,
+                    TACT_CONTACT_PHASE_UPDATE, tool, x, y,
                     pressure, slot->tilt_x, slot->tilt_y);
             }
         } else if (slot->active) {
             slot->active = 0;
             win32_hid_submit_contact(
                 core, dev, timestamp, slot->contact_id,
-                TACTUS_CONTACT_PHASE_END, tool, slot->x, slot->y,
+                TACT_CONTACT_PHASE_END, tool, slot->x, slot->y,
                 slot->pressure, slot->tilt_x, slot->tilt_y);
         }
     }
 }
 
 static void win32_hid_process_report(
-    tactus *core, win32_state *st, win32_hid_device *dev,
+    tact *core, win32_state *st, win32_hid_device *dev,
     const BYTE *report_data, UINT report_size, uint64_t timestamp) {
     (void)st;
     if (!core || !dev || !dev->preparsed || !dev->token || !report_data ||
@@ -1702,7 +1702,7 @@ static void win32_hid_process_report(
         if (status != HIDP_STATUS_SUCCESS) continue;
         for (size_t i = 0; i < dev->control_count; ++i) {
             win32_hid_control *control = &dev->controls[i];
-            if (control->kind != TACTUS_CONTROL_KIND_BUTTON ||
+            if (control->kind != TACT_CONTROL_KIND_BUTTON ||
                 control->group_index != (int)g) {
                 continue;
             }
@@ -1720,7 +1720,7 @@ static void win32_hid_process_report(
     /* Value controls (axes, hats, binary value caps, consumer controls). */
     for (size_t i = 0; i < dev->control_count; ++i) {
         win32_hid_control *control = &dev->controls[i];
-        if (control->kind == TACTUS_CONTROL_KIND_BUTTON &&
+        if (control->kind == TACT_CONTROL_KIND_BUTTON &&
             control->group_index >= 0) {
             continue;
         }
@@ -1731,14 +1731,14 @@ static void win32_hid_process_report(
             control->usage, &raw, dev->preparsed, (PCHAR)report_data,
             (ULONG)report_size);
         if (status == HIDP_STATUS_NULL) {
-            if (control->kind == TACTUS_CONTROL_KIND_RELATIVE_AXIS) continue;
+            if (control->kind == TACT_CONTROL_KIND_RELATIVE_AXIS) continue;
             win32_hid_record_stateful(dev, control, 0);
             continue;
         }
         if (status != HIDP_STATUS_SUCCESS) continue;
         int32_t value = 0;
         if (!win32_hid_control_value(control, raw, &value)) continue;
-        if (control->kind == TACTUS_CONTROL_KIND_RELATIVE_AXIS) {
+        if (control->kind == TACT_CONTROL_KIND_RELATIVE_AXIS) {
             if (value != 0) {
                 (void)win32_hid_frame_add(dev, control->id, value);
             }
@@ -1758,16 +1758,16 @@ static void win32_hid_process_report(
 }
 
 static void win32_hid_handle_raw(
-    tactus *core, win32_state *st, win32_hid_device *dev,
+    tact *core, win32_state *st, win32_hid_device *dev,
     const RAWHID *hid) {
     if (!dev || !hid || hid->dwSizeHid == 0 || hid->dwCount == 0) return;
-    uint64_t timestamp = tactus_now_ns();
+    uint64_t timestamp = tact_now_ns();
     for (DWORD i = 0; i < hid->dwCount; ++i) {
         const BYTE *report_data = hid->bRawData +
             (size_t)i * (size_t)hid->dwSizeHid;
         win32_hid_process_report(
             core, st, dev, report_data, (UINT)hid->dwSizeHid, timestamp);
-        timestamp = tactus_now_ns();
+        timestamp = tact_now_ns();
     }
 }
 
@@ -1834,7 +1834,7 @@ static win32_hid_device *win32_find_hid_by_handle(
     return found;
 }
 
-static void win32_hid_rescan(tactus *core, win32_state *st) {
+static void win32_hid_rescan(tact *core, win32_state *st) {
     if (!core || !st) return;
     UINT count = 0;
     const UINT queried = GetRawInputDeviceList(
@@ -1910,7 +1910,7 @@ static void win32_hid_rescan(tactus *core, win32_state *st) {
 /* Canonical raw mouse and keyboard aggregates.                              */
 
 static int win32_register_standard_devices(
-    tactus *core, win32_state *st) {
+    tact *core, win32_state *st) {
     static const struct {
         uint32_t id;
         uint32_t role;
@@ -1918,23 +1918,23 @@ static int win32_register_standard_devices(
         const char *name;
         const char *unit;
     } pointer_specs[9] = {
-        { WIN32_PTR_X, TACTUS_ROLE_POINTER_X, WIN32_GD_X,
+        { WIN32_PTR_X, TACT_ROLE_POINTER_X, WIN32_GD_X,
           "Pointer X", "count" },
-        { WIN32_PTR_Y, TACTUS_ROLE_POINTER_Y, WIN32_GD_Y,
+        { WIN32_PTR_Y, TACT_ROLE_POINTER_Y, WIN32_GD_Y,
           "Pointer Y", "count" },
-        { WIN32_PTR_WHEEL_X, TACTUS_ROLE_WHEEL_X, 0,
+        { WIN32_PTR_WHEEL_X, TACT_ROLE_WHEEL_X, 0,
           "Horizontal Wheel", "120 per detent" },
-        { WIN32_PTR_WHEEL_Y, TACTUS_ROLE_WHEEL_Y, WIN32_GD_WHEEL,
+        { WIN32_PTR_WHEEL_Y, TACT_ROLE_WHEEL_Y, WIN32_GD_WHEEL,
           "Wheel Y", "120 per detent" },
-        { WIN32_PTR_BUTTON_LEFT, TACTUS_ROLE_POINTER_BUTTON_LEFT, 1,
+        { WIN32_PTR_BUTTON_LEFT, TACT_ROLE_POINTER_BUTTON_LEFT, 1,
           "Left Button", NULL },
-        { WIN32_PTR_BUTTON_RIGHT, TACTUS_ROLE_POINTER_BUTTON_RIGHT, 2,
+        { WIN32_PTR_BUTTON_RIGHT, TACT_ROLE_POINTER_BUTTON_RIGHT, 2,
           "Right Button", NULL },
-        { WIN32_PTR_BUTTON_MIDDLE, TACTUS_ROLE_POINTER_BUTTON_MIDDLE, 3,
+        { WIN32_PTR_BUTTON_MIDDLE, TACT_ROLE_POINTER_BUTTON_MIDDLE, 3,
           "Middle Button", NULL },
-        { WIN32_PTR_BUTTON_BACK, TACTUS_ROLE_POINTER_BUTTON_BACK, 4,
+        { WIN32_PTR_BUTTON_BACK, TACT_ROLE_POINTER_BUTTON_BACK, 4,
           "Back Button", NULL },
-        { WIN32_PTR_BUTTON_FORWARD, TACTUS_ROLE_POINTER_BUTTON_FORWARD, 5,
+        { WIN32_PTR_BUTTON_FORWARD, TACT_ROLE_POINTER_BUTTON_FORWARD, 5,
           "Forward Button", NULL },
     };
     tactus_control_desc pointer_controls[9];
@@ -1943,10 +1943,10 @@ static int win32_register_standard_devices(
         const int is_button = i >= 4;
         pointer_controls[i] = (tactus_control_desc){
             .kind = is_button
-                ? TACTUS_CONTROL_KIND_BUTTON
-                : TACTUS_CONTROL_KIND_RELATIVE_AXIS,
+                ? TACT_CONTROL_KIND_BUTTON
+                : TACT_CONTROL_KIND_RELATIVE_AXIS,
             .flags = 0,
-            .role = (tactus_control_role)pointer_specs[i].role,
+            .role = (tact_control_role)pointer_specs[i].role,
             .usage_page = is_button ? WIN32_HID_PAGE_BUTTON : 0x01u,
             .usage = pointer_specs[i].usage,
             .native_type = WIN32_NATIVE_MOUSE,
@@ -1961,7 +1961,7 @@ static int win32_register_standard_devices(
         };
     }
     const tactus_device_desc pointer_device = {
-        .class_flags = TACTUS_DEVICE_CLASS_POINTER,
+        .class_flags = TACT_DEVICE_CLASS_POINTER,
         .vendor_id = 0,
         .product_id = 0,
         .bus = 0,
@@ -1974,7 +1974,7 @@ static int win32_register_standard_devices(
 
     enum {
         KEY_ROLE_COUNT =
-            (int)TACTUS_ROLE_KEY_MENU - (int)TACTUS_ROLE_KEY_A + 1
+            (int)TACT_ROLE_KEY_MENU - (int)TACT_ROLE_KEY_A + 1
     };
     tactus_control_desc key_controls[KEY_ROLE_COUNT];
     char key_names[KEY_ROLE_COUNT][32];
@@ -1982,15 +1982,15 @@ static int win32_register_standard_devices(
     memset(key_names, 0, sizeof(key_names));
     uint32_t key_count = 0;
     for (uint32_t offset = 0; offset < (uint32_t)KEY_ROLE_COUNT; ++offset) {
-        const tactus_control_role role =
-            (tactus_control_role)((int)TACTUS_ROLE_KEY_A + (int)offset);
+        const tact_control_role role =
+            (tact_control_role)((int)TACT_ROLE_KEY_A + (int)offset);
         const uint32_t usage = win32_role_to_hid_keyboard_usage(role);
         if (usage == 0) continue;
         const uint32_t id = key_count + 1u;
         snprintf(key_names[key_count], sizeof(key_names[key_count]),
                  "Keyboard Usage 0x%02X", (unsigned)usage);
         key_controls[key_count] = (tactus_control_desc){
-            .kind = TACTUS_CONTROL_KIND_BUTTON,
+            .kind = TACT_CONTROL_KIND_BUTTON,
             .flags = 0,
             .role = role,
             .usage_page = WIN32_HID_PAGE_KEYBOARD,
@@ -2011,7 +2011,7 @@ static int win32_register_standard_devices(
         ++key_count;
     }
     const tactus_device_desc keyboard_device = {
-        .class_flags = TACTUS_DEVICE_CLASS_KEYBOARD,
+        .class_flags = TACT_DEVICE_CLASS_KEYBOARD,
         .vendor_id = 0,
         .product_id = 0,
         .bus = 0,
@@ -2032,11 +2032,11 @@ static int win32_register_standard_devices(
 /* Raw input handling and Win32 event loop.                                  */
 
 static void win32_handle_mouse(
-    tactus *core, win32_state *st, const RAWMOUSE *mouse) {
+    tact *core, win32_state *st, const RAWMOUSE *mouse) {
     if (!st->pointer_token || !mouse) return;
     tactus_frame_entry entries[16];
     size_t count = 0;
-    const uint64_t timestamp = tactus_now_ns();
+    const uint64_t timestamp = tact_now_ns();
 
     if ((mouse->usFlags & MOUSE_MOVE_ABSOLUTE) == 0) {
         const int32_t dx = (int32_t)mouse->lLastX;
@@ -2088,7 +2088,7 @@ static void win32_handle_mouse(
 }
 
 static void win32_submit_text_scalar(
-    tactus *core, win32_state *st, WCHAR unit, uint64_t timestamp) {
+    tact *core, win32_state *st, WCHAR unit, uint64_t timestamp) {
     if (!core || !st->keyboard_token) return;
     const uint32_t value = (uint32_t)unit;
     if (value >= 0xD800u && value <= 0xDBFFu) {
@@ -2161,12 +2161,12 @@ static void win32_update_key_state(
 }
 
 static void win32_handle_keyboard(
-    tactus *core, win32_state *st, const RAWKEYBOARD *keyboard) {
+    tact *core, win32_state *st, const RAWKEYBOARD *keyboard) {
     if (!st->keyboard_token || !keyboard) return;
     if (keyboard->VKey == 0 || keyboard->VKey == 0xFF) return;
-    const uint64_t timestamp = tactus_now_ns();
+    const uint64_t timestamp = tact_now_ns();
     const int press = (keyboard->Flags & RI_KEY_BREAK) == 0;
-    const tactus_control_role role = tactus_win32_raw_key_role(
+    const tact_control_role role = tactus_win32_raw_key_role(
         (unsigned)keyboard->VKey, (unsigned)keyboard->MakeCode,
         (unsigned)keyboard->Flags);
     win32_update_key_state(st, keyboard, press ? 1 : 0);
@@ -2189,7 +2189,7 @@ static void win32_handle_keyboard(
             st->pending_high_surrogate = 0;
         }
     }
-    if (role == TACTUS_ROLE_NONE || (uint32_t)role >= 256u) return;
+    if (role == TACT_ROLE_NONE || (uint32_t)role >= 256u) return;
     const uint32_t control_id = st->key_role_ids[(uint32_t)role];
     if (control_id == 0) return;
     const tactus_frame_entry entry = {
@@ -2222,7 +2222,7 @@ static const RAWINPUT *win32_read_raw_input(
 }
 
 static void win32_handle_raw_input(
-    tactus *core, win32_state *st, HRAWINPUT raw_handle) {
+    tact *core, win32_state *st, HRAWINPUT raw_handle) {
     const RAWINPUT *raw = win32_read_raw_input(st, raw_handle);
     if (!raw) return;
     if (raw->header.dwType == RIM_TYPEMOUSE) {
@@ -2358,7 +2358,7 @@ static int win32_find_hid_by_device_id(
 }
 
 static int win32_output_scalar(
-    tactus *core, uint32_t device_id, uint32_t output_id, int32_t value) {
+    tact *core, uint32_t device_id, uint32_t output_id, int32_t value) {
     win32_state *st = core ? (win32_state *)core->backend : NULL;
     win32_hid_device *dev = NULL;
     if (win32_find_hid_by_device_id(st, device_id, &dev) != 0) return -1;
@@ -2368,7 +2368,7 @@ static int win32_output_scalar(
     }
     if (output_id == 0 || output_id > dev->output_count) return -1;
     win32_output_map *output = &dev->outputs[output_id - 1u];
-    if (output->kind != TACTUS_OUTPUT_KIND_LED) return -1;
+    if (output->kind != TACT_OUTPUT_KIND_LED) return -1;
     if (output->native_type != WIN32_NATIVE_HID_OUTPUT_LED &&
         output->native_type != WIN32_NATIVE_HID_FEATURE_LED) {
         return -1;
@@ -2398,7 +2398,7 @@ static int win32_output_scalar(
 }
 
 static int win32_output_report(
-    tactus *core, uint32_t device_id, uint32_t output_id,
+    tact *core, uint32_t device_id, uint32_t output_id,
     const uint8_t *data, size_t size) {
     win32_state *st = core ? (win32_state *)core->backend : NULL;
     win32_hid_device *dev = NULL;
@@ -2409,12 +2409,12 @@ static int win32_output_report(
     }
     if (output_id == 0 || output_id > dev->output_count) return -1;
     win32_output_map *output = &dev->outputs[output_id - 1u];
-    if (output->kind != TACTUS_OUTPUT_KIND_OUTPUT_REPORT &&
-        output->kind != TACTUS_OUTPUT_KIND_FEATURE_REPORT) {
+    if (output->kind != TACT_OUTPUT_KIND_OUTPUT_REPORT &&
+        output->kind != TACT_OUTPUT_KIND_FEATURE_REPORT) {
         return -1;
     }
     if (!data || size == 0 || size != output->report_size) return -1;
-    const BOOLEAN ok = output->kind == TACTUS_OUTPUT_KIND_FEATURE_REPORT
+    const BOOLEAN ok = output->kind == TACT_OUTPUT_KIND_FEATURE_REPORT
         ? HidD_SetFeature(dev->file, (PVOID)data, (ULONG)size)
         : HidD_SetOutputReport(dev->file, (PVOID)data, (ULONG)size);
     return ok ? 0 : -1;
@@ -2422,56 +2422,56 @@ static int win32_output_report(
 
 typedef struct win32_xinput_button_spec {
     WORD mask;
-    tactus_control_role role;
+    tact_control_role role;
     const char *name;
 } win32_xinput_button_spec;
 
 static const win32_xinput_button_spec win32_xinput_buttons[14] = {
-    { 0x1000u, TACTUS_ROLE_GAMEPAD_SOUTH, "A" },
-    { 0x2000u, TACTUS_ROLE_GAMEPAD_EAST, "B" },
-    { 0x4000u, TACTUS_ROLE_GAMEPAD_WEST, "X" },
-    { 0x8000u, TACTUS_ROLE_GAMEPAD_NORTH, "Y" },
-    { 0x0001u, TACTUS_ROLE_GAMEPAD_DPAD_UP, "D-Pad Up" },
-    { 0x0002u, TACTUS_ROLE_GAMEPAD_DPAD_DOWN, "D-Pad Down" },
-    { 0x0004u, TACTUS_ROLE_GAMEPAD_DPAD_LEFT, "D-Pad Left" },
-    { 0x0008u, TACTUS_ROLE_GAMEPAD_DPAD_RIGHT, "D-Pad Right" },
-    { 0x0100u, TACTUS_ROLE_GAMEPAD_LEFT_SHOULDER, "Left Shoulder" },
-    { 0x0200u, TACTUS_ROLE_GAMEPAD_RIGHT_SHOULDER, "Right Shoulder" },
-    { 0x0010u, TACTUS_ROLE_GAMEPAD_START, "Start" },
-    { 0x0020u, TACTUS_ROLE_GAMEPAD_SELECT, "Back" },
-    { 0x0040u, TACTUS_ROLE_GAMEPAD_LEFT_STICK_BUTTON, "Left Stick" },
-    { 0x0080u, TACTUS_ROLE_GAMEPAD_RIGHT_STICK_BUTTON, "Right Stick" },
+    { 0x1000u, TACT_ROLE_GAMEPAD_SOUTH, "A" },
+    { 0x2000u, TACT_ROLE_GAMEPAD_EAST, "B" },
+    { 0x4000u, TACT_ROLE_GAMEPAD_WEST, "X" },
+    { 0x8000u, TACT_ROLE_GAMEPAD_NORTH, "Y" },
+    { 0x0001u, TACT_ROLE_GAMEPAD_DPAD_UP, "D-Pad Up" },
+    { 0x0002u, TACT_ROLE_GAMEPAD_DPAD_DOWN, "D-Pad Down" },
+    { 0x0004u, TACT_ROLE_GAMEPAD_DPAD_LEFT, "D-Pad Left" },
+    { 0x0008u, TACT_ROLE_GAMEPAD_DPAD_RIGHT, "D-Pad Right" },
+    { 0x0100u, TACT_ROLE_GAMEPAD_LEFT_SHOULDER, "Left Shoulder" },
+    { 0x0200u, TACT_ROLE_GAMEPAD_RIGHT_SHOULDER, "Right Shoulder" },
+    { 0x0010u, TACT_ROLE_GAMEPAD_START, "Start" },
+    { 0x0020u, TACT_ROLE_GAMEPAD_SELECT, "Back" },
+    { 0x0040u, TACT_ROLE_GAMEPAD_LEFT_STICK_BUTTON, "Left Stick" },
+    { 0x0080u, TACT_ROLE_GAMEPAD_RIGHT_STICK_BUTTON, "Right Stick" },
 };
 
 typedef struct win32_xinput_axis_spec {
-    tactus_control_role role;
+    tact_control_role role;
     const char *name;
     int32_t min;
     int32_t max;
 } win32_xinput_axis_spec;
 
 static const win32_xinput_axis_spec win32_xinput_axes[6] = {
-    { TACTUS_ROLE_GAMEPAD_LEFT_STICK_X, "Left Stick X",
-      -TACTUS_AXIS_FULL_SCALE, TACTUS_AXIS_FULL_SCALE },
-    { TACTUS_ROLE_GAMEPAD_LEFT_STICK_Y, "Left Stick Y",
-      -TACTUS_AXIS_FULL_SCALE, TACTUS_AXIS_FULL_SCALE },
-    { TACTUS_ROLE_GAMEPAD_RIGHT_STICK_X, "Right Stick X",
-      -TACTUS_AXIS_FULL_SCALE, TACTUS_AXIS_FULL_SCALE },
-    { TACTUS_ROLE_GAMEPAD_RIGHT_STICK_Y, "Right Stick Y",
-      -TACTUS_AXIS_FULL_SCALE, TACTUS_AXIS_FULL_SCALE },
-    { TACTUS_ROLE_GAMEPAD_LEFT_TRIGGER, "Left Trigger",
-      0, TACTUS_AXIS_FULL_SCALE },
-    { TACTUS_ROLE_GAMEPAD_RIGHT_TRIGGER, "Right Trigger",
-      0, TACTUS_AXIS_FULL_SCALE },
+    { TACT_ROLE_GAMEPAD_LEFT_STICK_X, "Left Stick X",
+      -TACT_AXIS_FULL_SCALE, TACT_AXIS_FULL_SCALE },
+    { TACT_ROLE_GAMEPAD_LEFT_STICK_Y, "Left Stick Y",
+      -TACT_AXIS_FULL_SCALE, TACT_AXIS_FULL_SCALE },
+    { TACT_ROLE_GAMEPAD_RIGHT_STICK_X, "Right Stick X",
+      -TACT_AXIS_FULL_SCALE, TACT_AXIS_FULL_SCALE },
+    { TACT_ROLE_GAMEPAD_RIGHT_STICK_Y, "Right Stick Y",
+      -TACT_AXIS_FULL_SCALE, TACT_AXIS_FULL_SCALE },
+    { TACT_ROLE_GAMEPAD_LEFT_TRIGGER, "Left Trigger",
+      0, TACT_AXIS_FULL_SCALE },
+    { TACT_ROLE_GAMEPAD_RIGHT_TRIGGER, "Right Trigger",
+      0, TACT_AXIS_FULL_SCALE },
 };
 
 static int win32_xinput_register(
-    tactus *core, win32_xinput_device *dev) {
+    tact *core, win32_xinput_device *dev) {
     tactus_control_desc controls[20];
     memset(controls, 0, sizeof(controls));
     for (size_t i = 0; i < 14; ++i) {
         controls[i] = (tactus_control_desc){
-            .kind = TACTUS_CONTROL_KIND_BUTTON,
+            .kind = TACT_CONTROL_KIND_BUTTON,
             .flags = 0,
             .role = win32_xinput_buttons[i].role,
             .usage_page = WIN32_HID_PAGE_BUTTON,
@@ -2491,8 +2491,8 @@ static int win32_xinput_register(
     for (size_t i = 0; i < 6; ++i) {
         const int bipolar = win32_xinput_axes[i].min < 0;
         controls[14 + i] = (tactus_control_desc){
-            .kind = TACTUS_CONTROL_KIND_ABSOLUTE_AXIS,
-            .flags = bipolar ? (uint32_t)TACTUS_CONTROL_FLAG_BIPOLAR : 0u,
+            .kind = TACT_CONTROL_KIND_ABSOLUTE_AXIS,
+            .flags = bipolar ? (uint32_t)TACT_CONTROL_FLAG_BIPOLAR : 0u,
             .role = win32_xinput_axes[i].role,
             .usage_page = WIN32_HID_PAGE_GENERIC,
             .usage = (uint32_t)(WIN32_GD_X + i),
@@ -2509,7 +2509,7 @@ static int win32_xinput_register(
         dev->axis_ids[i] = 14u + (uint32_t)i + 1u;
     }
     const tactus_output_desc rumble = {
-        .kind = TACTUS_OUTPUT_KIND_RUMBLE,
+        .kind = TACT_OUTPUT_KIND_RUMBLE,
         .flags = 0,
         .usage_page = 0,
         .usage = 0,
@@ -2521,7 +2521,7 @@ static int win32_xinput_register(
         .name = "Rumble",
     };
     const tactus_device_desc device = {
-        .class_flags = TACTUS_DEVICE_CLASS_GAMEPAD,
+        .class_flags = TACT_DEVICE_CLASS_GAMEPAD,
         .vendor_id = 0x045Eu,
         .product_id = 0,
         .bus = 0,
@@ -2537,7 +2537,7 @@ static int win32_xinput_register(
 }
 
 static void win32_xinput_unregister(
-    tactus *core, win32_xinput_device *dev) {
+    tact *core, win32_xinput_device *dev) {
     if (!dev) return;
     if (dev->token && core) {
         tactus_core_unregister_device(core, dev->token);
@@ -2552,16 +2552,16 @@ static void win32_xinput_unregister(
 static int32_t win32_xinput_scale_stick(SHORT value) {
     int32_t v = (int32_t)value;
     if (v >= 0) {
-        v = (int32_t)(((int64_t)v * TACTUS_AXIS_FULL_SCALE + 16383) / 32767);
+        v = (int32_t)(((int64_t)v * TACT_AXIS_FULL_SCALE + 16383) / 32767);
     } else {
-        v = (int32_t)(((int64_t)v * TACTUS_AXIS_FULL_SCALE - 16384) / 32768);
+        v = (int32_t)(((int64_t)v * TACT_AXIS_FULL_SCALE - 16384) / 32768);
     }
-    if (v > TACTUS_AXIS_FULL_SCALE) v = TACTUS_AXIS_FULL_SCALE;
-    if (v < -TACTUS_AXIS_FULL_SCALE) v = -TACTUS_AXIS_FULL_SCALE;
+    if (v > TACT_AXIS_FULL_SCALE) v = TACT_AXIS_FULL_SCALE;
+    if (v < -TACT_AXIS_FULL_SCALE) v = -TACT_AXIS_FULL_SCALE;
     return v;
 }
 
-static int win32_xinput_sync(tactus *core, win32_state *st) {
+static int win32_xinput_sync(tact *core, win32_state *st) {
     if (!core || !st || !st->xinput_get_state) return 0;
     int any_active = 0;
     const uint64_t now_ms = GetTickCount64();
@@ -2624,9 +2624,9 @@ static int win32_xinput_sync(tactus *core, win32_state *st) {
         axes[2] = win32_xinput_scale_stick(state.Gamepad.sThumbRX);
         axes[3] = win32_xinput_scale_stick(state.Gamepad.sThumbRY);
         axes[4] = (int32_t)state.Gamepad.bLeftTrigger *
-            TACTUS_AXIS_FULL_SCALE / 255;
+            TACT_AXIS_FULL_SCALE / 255;
         axes[5] = (int32_t)state.Gamepad.bRightTrigger *
-            TACTUS_AXIS_FULL_SCALE / 255;
+            TACT_AXIS_FULL_SCALE / 255;
         for (size_t a = 0; a < 6; ++a) {
             if (!dev->has_state || axes[a] != dev->last_axes[a]) {
                 if (axes[a] != 0) {
@@ -2647,7 +2647,7 @@ static int win32_xinput_sync(tactus *core, win32_state *st) {
         }
         if (count > 0) {
             (void)tactus_core_submit_frame(
-                core, dev->token, tactus_now_ns(), 0, entries, count);
+                core, dev->token, tact_now_ns(), 0, entries, count);
         }
         dev->has_state = 1;
     }
@@ -2656,51 +2656,51 @@ static int win32_xinput_sync(tactus *core, win32_state *st) {
 
 typedef struct win32_winrt_button_spec {
     uint32_t mask;
-    tactus_control_role role;
+    tact_control_role role;
     const char *name;
 } win32_winrt_button_spec;
 
 static const win32_winrt_button_spec win32_winrt_buttons[18] = {
-    { 0x0004u, TACTUS_ROLE_GAMEPAD_SOUTH, "A" },
-    { 0x0008u, TACTUS_ROLE_GAMEPAD_EAST, "B" },
-    { 0x0010u, TACTUS_ROLE_GAMEPAD_WEST, "X" },
-    { 0x0020u, TACTUS_ROLE_GAMEPAD_NORTH, "Y" },
-    { 0x0040u, TACTUS_ROLE_GAMEPAD_DPAD_UP, "D-Pad Up" },
-    { 0x0080u, TACTUS_ROLE_GAMEPAD_DPAD_DOWN, "D-Pad Down" },
-    { 0x0100u, TACTUS_ROLE_GAMEPAD_DPAD_LEFT, "D-Pad Left" },
-    { 0x0200u, TACTUS_ROLE_GAMEPAD_DPAD_RIGHT, "D-Pad Right" },
-    { 0x0400u, TACTUS_ROLE_GAMEPAD_LEFT_SHOULDER, "Left Shoulder" },
-    { 0x0800u, TACTUS_ROLE_GAMEPAD_RIGHT_SHOULDER, "Right Shoulder" },
-    { 0x0001u, TACTUS_ROLE_GAMEPAD_START, "Menu" },
-    { 0x0002u, TACTUS_ROLE_GAMEPAD_SELECT, "View" },
-    { 0x1000u, TACTUS_ROLE_GAMEPAD_LEFT_STICK_BUTTON, "Left Stick" },
-    { 0x2000u, TACTUS_ROLE_GAMEPAD_RIGHT_STICK_BUTTON, "Right Stick" },
-    { 0x4000u, TACTUS_ROLE_NONE, "Paddle 1" },
-    { 0x8000u, TACTUS_ROLE_NONE, "Paddle 2" },
-    { 0x10000u, TACTUS_ROLE_NONE, "Paddle 3" },
-    { 0x20000u, TACTUS_ROLE_NONE, "Paddle 4" },
+    { 0x0004u, TACT_ROLE_GAMEPAD_SOUTH, "A" },
+    { 0x0008u, TACT_ROLE_GAMEPAD_EAST, "B" },
+    { 0x0010u, TACT_ROLE_GAMEPAD_WEST, "X" },
+    { 0x0020u, TACT_ROLE_GAMEPAD_NORTH, "Y" },
+    { 0x0040u, TACT_ROLE_GAMEPAD_DPAD_UP, "D-Pad Up" },
+    { 0x0080u, TACT_ROLE_GAMEPAD_DPAD_DOWN, "D-Pad Down" },
+    { 0x0100u, TACT_ROLE_GAMEPAD_DPAD_LEFT, "D-Pad Left" },
+    { 0x0200u, TACT_ROLE_GAMEPAD_DPAD_RIGHT, "D-Pad Right" },
+    { 0x0400u, TACT_ROLE_GAMEPAD_LEFT_SHOULDER, "Left Shoulder" },
+    { 0x0800u, TACT_ROLE_GAMEPAD_RIGHT_SHOULDER, "Right Shoulder" },
+    { 0x0001u, TACT_ROLE_GAMEPAD_START, "Menu" },
+    { 0x0002u, TACT_ROLE_GAMEPAD_SELECT, "View" },
+    { 0x1000u, TACT_ROLE_GAMEPAD_LEFT_STICK_BUTTON, "Left Stick" },
+    { 0x2000u, TACT_ROLE_GAMEPAD_RIGHT_STICK_BUTTON, "Right Stick" },
+    { 0x4000u, TACT_ROLE_NONE, "Paddle 1" },
+    { 0x8000u, TACT_ROLE_NONE, "Paddle 2" },
+    { 0x10000u, TACT_ROLE_NONE, "Paddle 3" },
+    { 0x20000u, TACT_ROLE_NONE, "Paddle 4" },
 };
 
 typedef struct win32_winrt_axis_spec {
-    tactus_control_role role;
+    tact_control_role role;
     const char *name;
     int32_t min;
     int32_t max;
 } win32_winrt_axis_spec;
 
 static const win32_winrt_axis_spec win32_winrt_axes[6] = {
-    { TACTUS_ROLE_GAMEPAD_LEFT_STICK_X, "Left Stick X",
-      -TACTUS_AXIS_FULL_SCALE, TACTUS_AXIS_FULL_SCALE },
-    { TACTUS_ROLE_GAMEPAD_LEFT_STICK_Y, "Left Stick Y",
-      -TACTUS_AXIS_FULL_SCALE, TACTUS_AXIS_FULL_SCALE },
-    { TACTUS_ROLE_GAMEPAD_RIGHT_STICK_X, "Right Stick X",
-      -TACTUS_AXIS_FULL_SCALE, TACTUS_AXIS_FULL_SCALE },
-    { TACTUS_ROLE_GAMEPAD_RIGHT_STICK_Y, "Right Stick Y",
-      -TACTUS_AXIS_FULL_SCALE, TACTUS_AXIS_FULL_SCALE },
-    { TACTUS_ROLE_GAMEPAD_LEFT_TRIGGER, "Left Trigger",
-      0, TACTUS_AXIS_FULL_SCALE },
-    { TACTUS_ROLE_GAMEPAD_RIGHT_TRIGGER, "Right Trigger",
-      0, TACTUS_AXIS_FULL_SCALE },
+    { TACT_ROLE_GAMEPAD_LEFT_STICK_X, "Left Stick X",
+      -TACT_AXIS_FULL_SCALE, TACT_AXIS_FULL_SCALE },
+    { TACT_ROLE_GAMEPAD_LEFT_STICK_Y, "Left Stick Y",
+      -TACT_AXIS_FULL_SCALE, TACT_AXIS_FULL_SCALE },
+    { TACT_ROLE_GAMEPAD_RIGHT_STICK_X, "Right Stick X",
+      -TACT_AXIS_FULL_SCALE, TACT_AXIS_FULL_SCALE },
+    { TACT_ROLE_GAMEPAD_RIGHT_STICK_Y, "Right Stick Y",
+      -TACT_AXIS_FULL_SCALE, TACT_AXIS_FULL_SCALE },
+    { TACT_ROLE_GAMEPAD_LEFT_TRIGGER, "Left Trigger",
+      0, TACT_AXIS_FULL_SCALE },
+    { TACT_ROLE_GAMEPAD_RIGHT_TRIGGER, "Right Trigger",
+      0, TACT_AXIS_FULL_SCALE },
 };
 
 static void *win32_winrt_vtbl(void *object) {
@@ -2738,23 +2738,23 @@ static HRESULT win32_winrt_put_vibration(
 static int32_t win32_winrt_scale_stick(double value) {
     if (value > 1.0) value = 1.0;
     if (value < -1.0) value = -1.0;
-    const double scaled = value * (double)TACTUS_AXIS_FULL_SCALE;
+    const double scaled = value * (double)TACT_AXIS_FULL_SCALE;
     return (int32_t)(scaled >= 0.0 ? scaled + 0.5 : scaled - 0.5);
 }
 
 static int32_t win32_winrt_scale_trigger(double value) {
     if (value < 0.0) value = 0.0;
     if (value > 1.0) value = 1.0;
-    return (int32_t)(value * (double)TACTUS_AXIS_FULL_SCALE + 0.5);
+    return (int32_t)(value * (double)TACT_AXIS_FULL_SCALE + 0.5);
 }
 
 static int win32_winrt_register(
-    tactus *core, win32_winrt_device *dev) {
+    tact *core, win32_winrt_device *dev) {
     tactus_control_desc controls[24];
     memset(controls, 0, sizeof(controls));
     for (size_t i = 0; i < 18; ++i) {
         controls[i] = (tactus_control_desc){
-            .kind = TACTUS_CONTROL_KIND_BUTTON,
+            .kind = TACT_CONTROL_KIND_BUTTON,
             .flags = 0,
             .role = win32_winrt_buttons[i].role,
             .usage_page = WIN32_HID_PAGE_BUTTON,
@@ -2774,8 +2774,8 @@ static int win32_winrt_register(
     for (size_t i = 0; i < 6; ++i) {
         const int bipolar = win32_winrt_axes[i].min < 0;
         controls[18 + i] = (tactus_control_desc){
-            .kind = TACTUS_CONTROL_KIND_ABSOLUTE_AXIS,
-            .flags = bipolar ? (uint32_t)TACTUS_CONTROL_FLAG_BIPOLAR : 0u,
+            .kind = TACT_CONTROL_KIND_ABSOLUTE_AXIS,
+            .flags = bipolar ? (uint32_t)TACT_CONTROL_FLAG_BIPOLAR : 0u,
             .role = win32_winrt_axes[i].role,
             .usage_page = WIN32_HID_PAGE_GENERIC,
             .usage = (uint32_t)(WIN32_GD_X + i),
@@ -2792,7 +2792,7 @@ static int win32_winrt_register(
         dev->axis_ids[i] = 18u + (uint32_t)i + 1u;
     }
     const tactus_output_desc rumble = {
-        .kind = TACTUS_OUTPUT_KIND_RUMBLE,
+        .kind = TACT_OUTPUT_KIND_RUMBLE,
         .flags = 0,
         .usage_page = 0,
         .usage = 0,
@@ -2804,7 +2804,7 @@ static int win32_winrt_register(
         .name = "Rumble",
     };
     const tactus_device_desc device = {
-        .class_flags = TACTUS_DEVICE_CLASS_GAMEPAD,
+        .class_flags = TACT_DEVICE_CLASS_GAMEPAD,
         .vendor_id = 0,
         .product_id = 0,
         .bus = 0,
@@ -2820,7 +2820,7 @@ static int win32_winrt_register(
 }
 
 static void win32_winrt_clear_device(
-    tactus *core, win32_winrt_device *dev) {
+    tact *core, win32_winrt_device *dev) {
     if (!dev) return;
     if (dev->token && core) {
         tactus_core_unregister_device(core, dev->token);
@@ -2832,7 +2832,7 @@ static void win32_winrt_clear_device(
     memset(dev, 0, sizeof(*dev));
 }
 
-static int win32_winrt_sync(tactus *core, win32_state *st) {
+static int win32_winrt_sync(tact *core, win32_state *st) {
     if (!core || !st || !st->winrt_factory) return 0;
     void *factory_vtbl = win32_winrt_vtbl(st->winrt_factory);
     if (!factory_vtbl) return 0;
@@ -2983,7 +2983,7 @@ static int win32_winrt_sync(tactus *core, win32_state *st) {
         }
         if (count > 0) {
             (void)tactus_core_submit_frame(
-                core, dev->token, tactus_now_ns(), 0, entries, count);
+                core, dev->token, tact_now_ns(), 0, entries, count);
         }
         dev->has_state = 1;
     }
@@ -3051,7 +3051,7 @@ static void win32_winrt_load(win32_state *st) {
 }
 
 static int win32_rumble(
-    tactus *core, uint32_t device_id,
+    tact *core, uint32_t device_id,
     int32_t low, int32_t high, uint32_t duration_ms) {
     win32_state *st = core ? (win32_state *)core->backend : NULL;
     if (!st) return -1;
@@ -3146,7 +3146,7 @@ static int win32_any_xinput_rumble(win32_state *st) {
     return 0;
 }
 
-static void win32_stop(tactus *core) {
+static void win32_stop(tact *core) {
     if (!core) return;
     win32_state *st = (win32_state *)core->backend;
     if (!st) return;
@@ -3211,13 +3211,13 @@ static void win32_stop(tactus *core) {
     core->backend = NULL;
 }
 
-static void win32_wake(tactus *core) {
+static void win32_wake(tact *core) {
     if (!core) return;
     win32_state *st = (win32_state *)core->backend;
     if (st && st->wake_event) SetEvent(st->wake_event);
 }
 
-static void win32_flush(tactus *core) {
+static void win32_flush(tact *core) {
     if (!core) return;
     win32_state *st = (win32_state *)core->backend;
     if (!st) return;
@@ -3266,7 +3266,7 @@ static void win32_flush(tactus *core) {
     memset(st->key_state, 0, sizeof(st->key_state));
 }
 
-static void win32_wait(tactus *core) {
+static void win32_wait(tact *core) {
     if (!core) return;
     win32_state *st = (win32_state *)core->backend;
     if (!st || !st->wake_event) return;
@@ -3310,7 +3310,7 @@ static void win32_wait(tactus *core) {
     }
 }
 
-static int win32_start(tactus *core, char *err, size_t err_cap) {
+static int win32_start(tact *core, char *err, size_t err_cap) {
     win32_state *st = (win32_state *)calloc(1, sizeof(*st));
     if (!st) {
         if (err && err_cap) snprintf(err, err_cap, "Win32: out of memory");
@@ -3376,8 +3376,8 @@ fail:
 
 const tactus_backend_ops tactus_win32_ops = {
     .name = "win32-raw-input",
-    .flags = TACTUS_CAP_HOTPLUG | TACTUS_CAP_CONTACTS |
-        TACTUS_CAP_TEXT | TACTUS_CAP_OUTPUT,
+    .flags = TACT_CAP_HOTPLUG | TACT_CAP_CONTACTS |
+        TACT_CAP_TEXT | TACT_CAP_OUTPUT,
     .start = win32_start,
     .stop = win32_stop,
     .wake = win32_wake,

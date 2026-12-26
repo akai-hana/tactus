@@ -1,0 +1,234 @@
+.TH TACT_DEVICE_INFO 3 "2026-12-24" "Tactus 1.0.0" "Library Functions Manual"
+.SH NAME
+tact_device_info, tact_device_list, tact_device_class,
+TACT_DEVICE_CLASS_NONE, TACT_DEVICE_CLASS_KEYBOARD,
+TACT_DEVICE_CLASS_POINTER, TACT_DEVICE_CLASS_GAMEPAD,
+TACT_DEVICE_CLASS_JOYSTICK, TACT_DEVICE_CLASS_MULTI_AXIS,
+TACT_DEVICE_CLASS_TABLET, TACT_DEVICE_CLASS_MEDIA,
+TACT_DEVICE_CLASS_SWITCH, TACT_DEVICE_CLASS_OTHER \- device metadata,
+class flags, and device-list snapshots
+.SH SYNOPSIS
+.nf
+.B #include <tactus.h>
+
+typedef enum tact_device_class {
+    TACT_DEVICE_CLASS_NONE = 0,
+    TACT_DEVICE_CLASS_KEYBOARD = 1u << 0,
+    TACT_DEVICE_CLASS_POINTER = 1u << 1,
+    TACT_DEVICE_CLASS_GAMEPAD = 1u << 2,
+    TACT_DEVICE_CLASS_JOYSTICK = 1u << 3,
+    TACT_DEVICE_CLASS_MULTI_AXIS = 1u << 4,
+    TACT_DEVICE_CLASS_TABLET = 1u << 5,
+    TACT_DEVICE_CLASS_MEDIA = 1u << 6,
+    TACT_DEVICE_CLASS_SWITCH = 1u << 7,
+    TACT_DEVICE_CLASS_OTHER = 1u << 8
+} tact_device_class;
+
+typedef struct tact_device_info {
+    uint32_t id;
+    uint32_t class_flags;
+    uint32_t vendor_id;
+    uint32_t product_id;
+    uint32_t bus;
+    uint32_t control_count;
+    uint32_t max_contacts;
+    uint32_t output_count;
+    const char *name;
+    const tact_control_info *controls;
+    const tact_output_info *outputs;
+} tact_device_info;
+
+typedef struct tact_device_list {
+    uint32_t count;
+    tact_device_info *items;
+} tact_device_list;
+.fi
+.SH DESCRIPTION
+.I tact_device_info
+describes one logical input device in a snapshot returned by
+.BR tact_load_devices (3).
+A device is a backend-exposed logical unit, not necessarily one physical
+product: composite or OS devices may appear separately and virtual devices may
+be included.  Fields are:
+.TP
+.I id
+Non-zero session-scoped device identifier matching
+.I tact_event.device_id
+on events and usable with
+.BR tact_find_device (3).
+IDs are assigned monotonically for the handle, are not product identities, and
+must not be assumed stable across sessions or processes.
+.TP
+.I class_flags
+Bitmask of
+.I tact_device_class
+values describing the backend's class hints for the device.  It may combine
+multiple bits.  Class flags are hints only; the control list is the source of
+truth for what the device can emit and future/unknown bits must be ignored
+safely.
+.TP
+.I vendor_id
+Backend-native vendor identifier when available, or zero when unavailable or
+unknown.  It does not create a stable cross-session device identity.
+.TP
+.I product_id
+Backend-native product identifier when available, or zero when unavailable or
+unknown.
+.TP
+.I bus
+Backend-native bus identifier when available, or zero when unavailable or
+unknown.
+.TP
+.I control_count
+Number of entries in the
+.I controls
+array.
+.TP
+.I max_contacts
+Maximum simultaneous normalized contact IDs accepted for this device, or zero
+when contacts are not exposed.
+.TP
+.I output_count
+Number of entries in
+.IR outputs .
+.TP
+.I name
+NUL-terminated human-readable device name owned by the snapshot, or
+.B NULL
+if the backend supplied none.  Do not free it separately.
+.TP
+.I controls
+Pointer to an array of
+.I control_count
+.I tact_control_info
+entries in control order, or
+.B NULL
+when
+.I control_count
+is zero.  Each entry's
+.I id
+is its dense one-based device-local control identifier.  The array and its
+strings are owned by the snapshot and valid until
+.BR tact_unload_devices (3).
+.PP
+.I tact_device_list
+holds a complete device snapshot:
+.TP
+.I count
+Number of devices in
+.IR items .
+.TP
+.I items
+Pointer to
+.I count
+.I tact_device_info
+entries, or
+.B NULL
+when
+.I count
+is zero.  The array is owned by the snapshot; free it only with
+.BR tact_unload_devices (3).
+.PP
+The
+.I tact_device_class
+enumeration defines bit values for
+.IR class_flags :
+.TP
+.B TACT_DEVICE_CLASS_NONE
+Value 0.  No class bit set.
+.TP
+.B TACT_DEVICE_CLASS_KEYBOARD
+Value
+.BR "1u << 0" .
+Keyboard-like controls.
+.TP
+.B TACT_DEVICE_CLASS_POINTER
+Value
+.BR "1u << 1" .
+Pointer, mouse, or relative pointer-axis controls.
+.TP
+.B TACT_DEVICE_CLASS_GAMEPAD
+Value
+.BR "1u << 2" .
+Gamepad buttons, hats, or triggers/sticks.
+.TP
+.B TACT_DEVICE_CLASS_JOYSTICK
+Value
+.BR "1u << 3" .
+Joystick buttons or axes.
+.TP
+.B TACT_DEVICE_CLASS_MULTI_AXIS
+Value
+.BR "1u << 4" .
+Generic device with multiple absolute/relative axes.
+.TP
+.B TACT_DEVICE_CLASS_TABLET
+Value
+.BR "1u << 5" .
+Tablet/digitizer-like controls.
+.TP
+.B TACT_DEVICE_CLASS_MEDIA
+Value
+.BR "1u << 6" .
+Media/consumer keys.
+.TP
+.B TACT_DEVICE_CLASS_SWITCH
+Value
+.BR "1u << 7" .
+Persistent switch controls such as lid or tablet mode.
+.TP
+.B TACT_DEVICE_CLASS_OTHER
+Value
+.BR "1u << 8" .
+Other or unclassified device.
+.TP
+.I outputs
+Pointer to
+.I output_count
+.I tact_output_info
+entries describing writable LEDs, rumble, feature reports, or output reports,
+or
+.B NULL
+when no outputs are advertised.
+.SH RETURN VALUE
+These are data types, not functions.  Snapshot fields are populated by
+.BR tact_load_devices (3);
+validity of optional identifiers is indicated by zero values, and optional
+strings/arrays may be
+.BR NULL .
+.SH ERRORS
+There are no function return codes on these types.  Allocation failure while
+creating a snapshot is reported by
+.BR tact_load_devices (3)
+returning
+.BR NULL .
+Passing invalid or out-of-range IDs to
+.BR tact_find_device (3)
+returns
+.BR NULL .
+.SH BEHAVIOR
+Device metadata is a snapshot copy independent of the handle.  It remains
+valid after hotplug changes and after
+.BR tact_destroy (3),
+until the snapshot is unloaded with
+.BR tact_unload_devices (3).
+Device identifiers are aliases for the session-scoped
+.I device_id
+used by events; they are not cross-session handles.  Backend coverage and
+hotplug capability flags determine whether devices arrive or disappear after
+creation.  Controls are the authoritative description of available inputs;
+do not infer supported controls solely from
+.I class_flags
+or the device name.
+.SH THREADING
+A snapshot may be loaded from any thread while the handle is alive and is
+then owned by the caller.  Read-only access from multiple threads is safe only
+while no thread unloads or mutates the snapshot.  Pointers into the snapshot
+remain valid until
+.BR tact_unload_devices (3),
+which must not race with readers.
+.SH SEE ALSO
+.BR tact (3),
+.BR tact_load_devices (3),
+.BR tact_control_info (3),
+.BR tact_event (3)

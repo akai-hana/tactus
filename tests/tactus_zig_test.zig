@@ -155,10 +155,10 @@ test "AUTO returns a handle whether or not a backend initializes" {
 }
 
 test "version constants, events, and helpers are exposed" {
-    try expectValue(@as(u32, 0), tactus.version_major);
-    try expectValue(@as(u32, 3), tactus.version_minor);
+    try expectValue(@as(u32, 1), tactus.version_major);
+    try expectValue(@as(u32, 0), tactus.version_minor);
     try expectValue(@as(u32, 0), tactus.version_patch);
-    try std.testing.expectEqualStrings("0.3.0", tactus.version_string);
+    try std.testing.expectEqualStrings("1.0.0", tactus.version_string);
 
     try expectValue(@as(u32, 1), asU32(tactus.event_device_added));
     try expectValue(@as(u32, 2), asU32(tactus.event_device_removed));

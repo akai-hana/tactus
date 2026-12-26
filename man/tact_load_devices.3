@@ -1,0 +1,202 @@
+.TH TACT_LOAD_DEVICES 3 "2026-12-24" "Tactus 1.0.0" "Library Functions Manual"
+.SH NAME
+tact_load_devices, tact_unload_devices, tact_find_device,
+tact_find_control, tact_find_control_by_role \- load, unload, and search
+device/control metadata snapshots
+.SH SYNOPSIS
+.nf
+.B #include <tactus.h>
+
+.BI "tact_device_list *tact_load_devices(const tact *" input );
+.BI "void tact_unload_devices(tact_device_list *" devices );
+.BI "const tact_device_info *tact_find_device("
+.BI "    const tact_device_list *" devices ", uint32_t " device_id );
+.BI "const tact_control_info *tact_find_control("
+.BI "    const tact_device_info *" device ", uint32_t " control_id );
+.BI "const tact_control_info *tact_find_control_by_role("
+.BI "    const tact_device_info *" device ", tact_control_role " role );
+.fi
+.SH DESCRIPTION
+.BR tact_load_devices ()
+takes a point-in-time snapshot of all devices currently registered in
+.IR input
+and returns a newly allocated, caller-owned
+.I tact_device_list
+containing deep copies of device metadata, control metadata, names, and
+units.  If there are no registered devices, it returns a non-NULL list with
+.I count
+zero and
+.I items
+.BR NULL .
+The snapshot does not drain the event ring and is independent of the handle's
+future device registry and lifetime.
+.PP
+The snapshot captures each control's current
+.I value
+and
+.B TACT_CONTROL_FLAG_VALUE_VALID
+flag as of the snapshot instant.  Accepted input updates registry values when
+it enters the core, even if its ring event is still queued or later dropped;
+loading devices therefore reflects current state, not an event replay.
+.PP
+.BR tact_unload_devices ()
+frees a snapshot returned by
+.BR tact_load_devices (),
+including every device array, control array, and copied string.  Passing
+.B NULL
+is a no-op.  Do not use the list, its items, its controls, or any borrowed
+pointer returned by the search functions after unloading it, and unload each
+list exactly once.
+.PP
+.BR tact_find_device ()
+searches
+.I devices
+for the device whose
+.I id
+equals
+.I device_id
+and returns a borrowed pointer to that device, or
+.B NULL
+when
+.I devices
+is
+.BR NULL ,
+.I device_id
+is zero, no matching device exists, or the ID is out of range.
+.PP
+.BR tact_find_control ()
+searches
+.I device
+for the control whose
+.I id
+equals
+.I control_id
+and returns a borrowed pointer to that control, or
+.B NULL
+when
+.I device
+is
+.BR NULL ,
+.I control_id
+is zero, the device has no controls, or the ID is out of range.  Control IDs
+are local to the device and assigned densely from one; an ID from one device
+is never valid for another device.
+.PP
+.BR tact_find_control_by_role ()
+returns a borrowed pointer to the first control in
+.IR device ,
+in control order, whose
+.I role
+equals
+.IR role ,
+or
+.B NULL
+when
+.I device
+is
+.BR NULL ,
+has no controls, or no control matches.  Role comparison includes
+.B TACT_ROLE_NONE
+literally, so searching for
+.B TACT_ROLE_NONE
+returns the first control that also has no standard role if one exists;
+applications normally search for a standard
+.B TACT_ROLE_*
+value from
+.BR tact_control_info (3).
+.SH RETURN VALUE
+.BR tact_load_devices ()
+returns a new owned snapshot, or
+.B NULL
+when
+.I input
+is
+.BR NULL
+or allocation of the list, device array, control array, or copied string
+fails.  On allocation failure all partially allocated snapshot storage is
+released before returning
+.BR NULL .
+.PP
+.BR tact_unload_devices ()
+has no return value.
+.PP
+The three search functions return a borrowed pointer owned by the snapshot, or
+.B NULL
+when no matching entry exists or an input argument is
+.BR NULL
+or invalid.
+.SH ERRORS
+No errno values are set as part of the public contract.
+.BR tact_load_devices ()
+reports invalid input or allocation failure with
+.BR NULL ;
+callers must not assume an empty snapshot when
+.B NULL
+is returned.  Out-of-range or zero IDs are reported by
+.B NULL
+from the find functions, as is a
+.B NULL
+list/device pointer.  Passing
+.B NULL
+to
+.BR tact_unload_devices ()
+is safe and does nothing.
+.SH BEHAVIOR
+Snapshots are deep copies: strings and control arrays belong to the returned
+list and remain readable after new hotplug events, after the handle's registry
+changes, and even after
+.BR tact_destroy (3)
+destroys the handle, until
+.BR tact_unload_devices ()
+is called.  Multiple snapshots loaded at different times are independent and
+may be unloaded in any order.  Search functions return pointers into the
+snapshot; those pointers are valid only until that snapshot is unloaded.
+.PP
+Device IDs are session-scoped identifiers for the handle and match
+.I event.device_id
+on events.  They are not stable across sessions or processes and do not
+identify a product;
+.I vendor_id
+,
+.I product_id
+, and
+.I bus
+hold backend-native identifiers when available, while control
+.I usage_page
+/
+.I usage
+and
+.I native_type
+/
+.I native_code
+hold optional HID and backend metadata.  Controls are the source of truth
+even when device class flags are present.
+.PP
+For hotplug, the core publishes a new device to snapshots before emitting
+.B TACT_EVENT_DEVICE_ADDED
+and removes a device from snapshots before emitting
+.B TACT_EVENT_DEVICE_REMOVED
+(with synthetic neutralization enqueued before the removal event while
+capture is active).  A snapshot loaded later therefore may include a device
+whose addition event is still queued, or may omit a device whose removal
+event is still queued.  Events themselves remain in production order in the
+ring and are drained with
+.BR tact_drain (3).
+.SH THREADING
+.BR tact_load_devices ()
+may be called from any thread while the handle is alive; internally it locks
+the device registry only for the snapshot copy.  It must not race with
+.BR tact_destroy ().
+.PP
+The returned snapshot has no shared ownership with the handle and should be
+owned by one caller at a time.  Searching a snapshot is read-only and safe
+from any thread as long as the snapshot is not unloaded or mutated
+concurrently.  A thread unloading a snapshot must ensure no other thread is
+using that snapshot or any pointer borrowed from it.
+.SH SEE ALSO
+.BR tact (3),
+.BR tact_create (3),
+.BR tact_drain (3),
+.BR tact_event (3),
+.BR tact_device_info (3),
+.BR tact_control_info (3)

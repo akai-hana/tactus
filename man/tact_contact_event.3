@@ -1,0 +1,51 @@
+.TH TACT_CONTACT_EVENT 3 "2026-12-25" "Tactus 1.0.0" "Library Functions Manual"
+.SH NAME
+tact_contact_event, tact_contact_phase, tact_contact_tool,
+TACT_CONTACT_PHASE_BEGIN, TACT_CONTACT_PHASE_UPDATE,
+TACT_CONTACT_PHASE_END, TACT_CONTACT_PHASE_CANCEL,
+TACT_CONTACT_TOOL_UNKNOWN, TACT_CONTACT_TOOL_FINGER,
+TACT_CONTACT_TOOL_PEN, TACT_CONTACT_TOOL_ERASER,
+TACT_CONTACT_TOOL_PALM, contact_id, phase, x, y, pressure, tilt_x,
+tilt_y \- touch and pen contact events
+.SH SYNOPSIS
+.nf
+.B #include <tactus.h>
+
+typedef struct tact_contact_event {
+    uint32_t contact_id;
+    tact_contact_phase phase;
+    tact_contact_tool tool;
+    int32_t x;
+    int32_t y;
+    int32_t pressure;
+    int32_t tilt_x;
+    int32_t tilt_y;
+} tact_contact_event;
+.fi
+.SH DESCRIPTION
+Contact events deliver normalized touch/pen lifecycle data in
+.IR tact_event.data.contact .
+.I contact_id
+identifies an active contact while it is down; a contact must begin before
+it can update or end.  Phases are BEGIN, UPDATE, END, and CANCEL.  CANCEL is
+also emitted synthetically with
+.B TACT_EVENT_FLAG_SYNTHETIC
+when capture is lost or the device is removed.
+.PP
+Coordinates
+.I x
+and
+.I y
+are fixed-point from 0 through
+.BR TACT_AXIS_FULL_SCALE .
+Pressure uses the same unilateral range.  Tilt fields are signed from
+.BR \-TACT_AXIS_FULL_SCALE " through " TACT_AXIS_FULL_SCALE .
+.I tool
+is finger, pen, eraser, palm, or unknown.  A backend advertises contact
+support only when it maps its native contacts and sets the device
+.I max_contacts
+limit.
+.SH SEE ALSO
+.BR tact_event (3),
+.BR tact_device_info (3),
+.BR tact_create (3)

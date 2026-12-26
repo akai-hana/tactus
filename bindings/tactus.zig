@@ -8,392 +8,392 @@ const std = @import("std");
 
 pub const c = @import("tactus_c");
 
-pub const Handle = c.tactus;
-pub const Backend = c.tactus_backend;
-pub const EventType = c.tactus_event_type;
-pub const Event = c.tactus_event;
-pub const EventData = c.tactus_event_data;
-pub const ContactPhase = c.tactus_contact_phase;
-pub const ContactTool = c.tactus_contact_tool;
-pub const ContactEvent = c.tactus_contact_event;
-pub const GestureKind = c.tactus_gesture_kind;
-pub const GesturePhase = c.tactus_gesture_phase;
-pub const GestureEvent = c.tactus_gesture_event;
-pub const OutputKind = c.tactus_output_kind;
-pub const OutputInfo = c.tactus_output_info;
-pub const GamepadLayout = c.tactus_gamepad_layout;
-pub const Capabilities = c.tactus_capabilities;
-pub const DeviceClass = c.tactus_device_class;
-pub const ControlKind = c.tactus_control_kind;
-pub const ControlRole = c.tactus_control_role;
-pub const ControlInfo = c.tactus_control_info;
-pub const DeviceInfo = c.tactus_device_info;
-pub const DeviceList = c.tactus_device_list;
+pub const Handle = c.tact;
+pub const Backend = c.tact_backend;
+pub const EventType = c.tact_event_type;
+pub const Event = c.tact_event;
+pub const EventData = c.tact_event_data;
+pub const ContactPhase = c.tact_contact_phase;
+pub const ContactTool = c.tact_contact_tool;
+pub const ContactEvent = c.tact_contact_event;
+pub const GestureKind = c.tact_gesture_kind;
+pub const GesturePhase = c.tact_gesture_phase;
+pub const GestureEvent = c.tact_gesture_event;
+pub const OutputKind = c.tact_output_kind;
+pub const OutputInfo = c.tact_output_info;
+pub const GamepadLayout = c.tact_gamepad_layout;
+pub const Capabilities = c.tact_capabilities;
+pub const DeviceClass = c.tact_device_class;
+pub const ControlKind = c.tact_control_kind;
+pub const ControlRole = c.tact_control_role;
+pub const ControlInfo = c.tact_control_info;
+pub const DeviceInfo = c.tact_device_info;
+pub const DeviceList = c.tact_device_list;
 
-pub const backend_none: Backend = c.TACTUS_BACKEND_NONE;
-pub const backend_auto: Backend = c.TACTUS_BACKEND_AUTO;
-pub const backend_x11_xi2: Backend = c.TACTUS_BACKEND_X11_XI2;
-pub const backend_evdev: Backend = c.TACTUS_BACKEND_EVDEV;
-pub const backend_win32: Backend = c.TACTUS_BACKEND_WIN32;
-pub const backend_macos_hid: Backend = c.TACTUS_BACKEND_MACOS_HID;
-pub const backend_fake: Backend = c.TACTUS_BACKEND_FAKE;
-pub const backend_wayland: Backend = c.TACTUS_BACKEND_WAYLAND;
+pub const backend_none: Backend = c.TACT_BACKEND_NONE;
+pub const backend_auto: Backend = c.TACT_BACKEND_AUTO;
+pub const backend_x11_xi2: Backend = c.TACT_BACKEND_X11_XI2;
+pub const backend_evdev: Backend = c.TACT_BACKEND_EVDEV;
+pub const backend_win32: Backend = c.TACT_BACKEND_WIN32;
+pub const backend_macos_hid: Backend = c.TACT_BACKEND_MACOS_HID;
+pub const backend_fake: Backend = c.TACT_BACKEND_FAKE;
+pub const backend_wayland: Backend = c.TACT_BACKEND_WAYLAND;
 
-pub const event_device_added: EventType = c.TACTUS_EVENT_DEVICE_ADDED;
-pub const event_device_removed: EventType = c.TACTUS_EVENT_DEVICE_REMOVED;
-pub const event_control: EventType = c.TACTUS_EVENT_CONTROL;
-pub const event_axis: EventType = c.TACTUS_EVENT_AXIS;
-pub const event_contact: EventType = c.TACTUS_EVENT_CONTACT;
-pub const event_gesture: EventType = c.TACTUS_EVENT_GESTURE;
-pub const event_text: EventType = c.TACTUS_EVENT_TEXT;
+pub const event_device_added: EventType = c.TACT_EVENT_DEVICE_ADDED;
+pub const event_device_removed: EventType = c.TACT_EVENT_DEVICE_REMOVED;
+pub const event_control: EventType = c.TACT_EVENT_CONTROL;
+pub const event_axis: EventType = c.TACT_EVENT_AXIS;
+pub const event_contact: EventType = c.TACT_EVENT_CONTACT;
+pub const event_gesture: EventType = c.TACT_EVENT_GESTURE;
+pub const event_text: EventType = c.TACT_EVENT_TEXT;
 
-pub const event_flag_synthetic = c.TACTUS_EVENT_FLAG_SYNTHETIC;
-pub const event_flag_resync = c.TACTUS_EVENT_FLAG_RESYNC;
+pub const event_flag_synthetic = c.TACT_EVENT_FLAG_SYNTHETIC;
+pub const event_flag_resync = c.TACT_EVENT_FLAG_RESYNC;
 
-pub const cap_hotplug = c.TACTUS_CAP_HOTPLUG;
-pub const cap_state_query = c.TACTUS_CAP_STATE_QUERY;
-pub const cap_contacts = c.TACTUS_CAP_CONTACTS;
-pub const cap_gestures = c.TACTUS_CAP_GESTURES;
-pub const cap_text = c.TACTUS_CAP_TEXT;
-pub const cap_output = c.TACTUS_CAP_OUTPUT;
+pub const cap_hotplug = c.TACT_CAP_HOTPLUG;
+pub const cap_state_query = c.TACT_CAP_STATE_QUERY;
+pub const cap_contacts = c.TACT_CAP_CONTACTS;
+pub const cap_gestures = c.TACT_CAP_GESTURES;
+pub const cap_text = c.TACT_CAP_TEXT;
+pub const cap_output = c.TACT_CAP_OUTPUT;
 
-pub const version_major: u32 = c.TACTUS_VERSION_MAJOR;
-pub const version_minor: u32 = c.TACTUS_VERSION_MINOR;
-pub const version_patch: u32 = c.TACTUS_VERSION_PATCH;
-pub const version_string: []const u8 = c.TACTUS_VERSION_STRING;
+pub const version_major: u32 = c.TACT_VERSION_MAJOR;
+pub const version_minor: u32 = c.TACT_VERSION_MINOR;
+pub const version_patch: u32 = c.TACT_VERSION_PATCH;
+pub const version_string: []const u8 = c.TACT_VERSION_STRING;
 
-pub const device_class_none: DeviceClass = c.TACTUS_DEVICE_CLASS_NONE;
-pub const device_class_keyboard = c.TACTUS_DEVICE_CLASS_KEYBOARD;
-pub const device_class_pointer = c.TACTUS_DEVICE_CLASS_POINTER;
-pub const device_class_gamepad = c.TACTUS_DEVICE_CLASS_GAMEPAD;
-pub const device_class_joystick = c.TACTUS_DEVICE_CLASS_JOYSTICK;
-pub const device_class_multi_axis = c.TACTUS_DEVICE_CLASS_MULTI_AXIS;
-pub const device_class_tablet = c.TACTUS_DEVICE_CLASS_TABLET;
-pub const device_class_media = c.TACTUS_DEVICE_CLASS_MEDIA;
-pub const device_class_switch = c.TACTUS_DEVICE_CLASS_SWITCH;
-pub const device_class_other = c.TACTUS_DEVICE_CLASS_OTHER;
+pub const device_class_none: DeviceClass = c.TACT_DEVICE_CLASS_NONE;
+pub const device_class_keyboard = c.TACT_DEVICE_CLASS_KEYBOARD;
+pub const device_class_pointer = c.TACT_DEVICE_CLASS_POINTER;
+pub const device_class_gamepad = c.TACT_DEVICE_CLASS_GAMEPAD;
+pub const device_class_joystick = c.TACT_DEVICE_CLASS_JOYSTICK;
+pub const device_class_multi_axis = c.TACT_DEVICE_CLASS_MULTI_AXIS;
+pub const device_class_tablet = c.TACT_DEVICE_CLASS_TABLET;
+pub const device_class_media = c.TACT_DEVICE_CLASS_MEDIA;
+pub const device_class_switch = c.TACT_DEVICE_CLASS_SWITCH;
+pub const device_class_other = c.TACT_DEVICE_CLASS_OTHER;
 
-pub const control_kind_button: ControlKind = c.TACTUS_CONTROL_KIND_BUTTON;
-pub const control_kind_switch: ControlKind = c.TACTUS_CONTROL_KIND_SWITCH;
-pub const control_kind_hat: ControlKind = c.TACTUS_CONTROL_KIND_HAT;
-pub const control_kind_relative_axis = c.TACTUS_CONTROL_KIND_RELATIVE_AXIS;
-pub const control_kind_absolute_axis = c.TACTUS_CONTROL_KIND_ABSOLUTE_AXIS;
+pub const control_kind_button: ControlKind = c.TACT_CONTROL_KIND_BUTTON;
+pub const control_kind_switch: ControlKind = c.TACT_CONTROL_KIND_SWITCH;
+pub const control_kind_hat: ControlKind = c.TACT_CONTROL_KIND_HAT;
+pub const control_kind_relative_axis = c.TACT_CONTROL_KIND_RELATIVE_AXIS;
+pub const control_kind_absolute_axis = c.TACT_CONTROL_KIND_ABSOLUTE_AXIS;
 
-pub const control_flag_value_valid = c.TACTUS_CONTROL_FLAG_VALUE_VALID;
-pub const control_flag_bipolar = c.TACTUS_CONTROL_FLAG_BIPOLAR;
-pub const axis_full_scale: i32 = c.TACTUS_AXIS_FULL_SCALE;
+pub const control_flag_value_valid = c.TACT_CONTROL_FLAG_VALUE_VALID;
+pub const control_flag_bipolar = c.TACT_CONTROL_FLAG_BIPOLAR;
+pub const axis_full_scale: i32 = c.TACT_AXIS_FULL_SCALE;
 
-pub const role_none: ControlRole = c.TACTUS_ROLE_NONE;
+pub const role_none: ControlRole = c.TACT_ROLE_NONE;
 
-pub const role_pointer_button_left: ControlRole = c.TACTUS_ROLE_POINTER_BUTTON_LEFT;
-pub const role_pointer_button_right: ControlRole = c.TACTUS_ROLE_POINTER_BUTTON_RIGHT;
-pub const role_pointer_button_middle: ControlRole = c.TACTUS_ROLE_POINTER_BUTTON_MIDDLE;
-pub const role_pointer_button_back: ControlRole = c.TACTUS_ROLE_POINTER_BUTTON_BACK;
-pub const role_pointer_button_forward: ControlRole = c.TACTUS_ROLE_POINTER_BUTTON_FORWARD;
-pub const role_pointer_x: ControlRole = c.TACTUS_ROLE_POINTER_X;
-pub const role_pointer_y: ControlRole = c.TACTUS_ROLE_POINTER_Y;
-pub const role_wheel_x: ControlRole = c.TACTUS_ROLE_WHEEL_X;
-pub const role_wheel_y: ControlRole = c.TACTUS_ROLE_WHEEL_Y;
+pub const role_pointer_button_left: ControlRole = c.TACT_ROLE_POINTER_BUTTON_LEFT;
+pub const role_pointer_button_right: ControlRole = c.TACT_ROLE_POINTER_BUTTON_RIGHT;
+pub const role_pointer_button_middle: ControlRole = c.TACT_ROLE_POINTER_BUTTON_MIDDLE;
+pub const role_pointer_button_back: ControlRole = c.TACT_ROLE_POINTER_BUTTON_BACK;
+pub const role_pointer_button_forward: ControlRole = c.TACT_ROLE_POINTER_BUTTON_FORWARD;
+pub const role_pointer_x: ControlRole = c.TACT_ROLE_POINTER_X;
+pub const role_pointer_y: ControlRole = c.TACT_ROLE_POINTER_Y;
+pub const role_wheel_x: ControlRole = c.TACT_ROLE_WHEEL_X;
+pub const role_wheel_y: ControlRole = c.TACT_ROLE_WHEEL_Y;
 
-pub const role_key_a: ControlRole = c.TACTUS_ROLE_KEY_A;
-pub const role_key_b: ControlRole = c.TACTUS_ROLE_KEY_B;
-pub const role_key_c: ControlRole = c.TACTUS_ROLE_KEY_C;
-pub const role_key_d: ControlRole = c.TACTUS_ROLE_KEY_D;
-pub const role_key_e: ControlRole = c.TACTUS_ROLE_KEY_E;
-pub const role_key_f: ControlRole = c.TACTUS_ROLE_KEY_F;
-pub const role_key_g: ControlRole = c.TACTUS_ROLE_KEY_G;
-pub const role_key_h: ControlRole = c.TACTUS_ROLE_KEY_H;
-pub const role_key_i: ControlRole = c.TACTUS_ROLE_KEY_I;
-pub const role_key_j: ControlRole = c.TACTUS_ROLE_KEY_J;
-pub const role_key_k: ControlRole = c.TACTUS_ROLE_KEY_K;
-pub const role_key_l: ControlRole = c.TACTUS_ROLE_KEY_L;
-pub const role_key_m: ControlRole = c.TACTUS_ROLE_KEY_M;
-pub const role_key_n: ControlRole = c.TACTUS_ROLE_KEY_N;
-pub const role_key_o: ControlRole = c.TACTUS_ROLE_KEY_O;
-pub const role_key_p: ControlRole = c.TACTUS_ROLE_KEY_P;
-pub const role_key_q: ControlRole = c.TACTUS_ROLE_KEY_Q;
-pub const role_key_r: ControlRole = c.TACTUS_ROLE_KEY_R;
-pub const role_key_s: ControlRole = c.TACTUS_ROLE_KEY_S;
-pub const role_key_t: ControlRole = c.TACTUS_ROLE_KEY_T;
-pub const role_key_u: ControlRole = c.TACTUS_ROLE_KEY_U;
-pub const role_key_v: ControlRole = c.TACTUS_ROLE_KEY_V;
-pub const role_key_w: ControlRole = c.TACTUS_ROLE_KEY_W;
-pub const role_key_x: ControlRole = c.TACTUS_ROLE_KEY_X;
-pub const role_key_y: ControlRole = c.TACTUS_ROLE_KEY_Y;
-pub const role_key_z: ControlRole = c.TACTUS_ROLE_KEY_Z;
+pub const role_key_a: ControlRole = c.TACT_ROLE_KEY_A;
+pub const role_key_b: ControlRole = c.TACT_ROLE_KEY_B;
+pub const role_key_c: ControlRole = c.TACT_ROLE_KEY_C;
+pub const role_key_d: ControlRole = c.TACT_ROLE_KEY_D;
+pub const role_key_e: ControlRole = c.TACT_ROLE_KEY_E;
+pub const role_key_f: ControlRole = c.TACT_ROLE_KEY_F;
+pub const role_key_g: ControlRole = c.TACT_ROLE_KEY_G;
+pub const role_key_h: ControlRole = c.TACT_ROLE_KEY_H;
+pub const role_key_i: ControlRole = c.TACT_ROLE_KEY_I;
+pub const role_key_j: ControlRole = c.TACT_ROLE_KEY_J;
+pub const role_key_k: ControlRole = c.TACT_ROLE_KEY_K;
+pub const role_key_l: ControlRole = c.TACT_ROLE_KEY_L;
+pub const role_key_m: ControlRole = c.TACT_ROLE_KEY_M;
+pub const role_key_n: ControlRole = c.TACT_ROLE_KEY_N;
+pub const role_key_o: ControlRole = c.TACT_ROLE_KEY_O;
+pub const role_key_p: ControlRole = c.TACT_ROLE_KEY_P;
+pub const role_key_q: ControlRole = c.TACT_ROLE_KEY_Q;
+pub const role_key_r: ControlRole = c.TACT_ROLE_KEY_R;
+pub const role_key_s: ControlRole = c.TACT_ROLE_KEY_S;
+pub const role_key_t: ControlRole = c.TACT_ROLE_KEY_T;
+pub const role_key_u: ControlRole = c.TACT_ROLE_KEY_U;
+pub const role_key_v: ControlRole = c.TACT_ROLE_KEY_V;
+pub const role_key_w: ControlRole = c.TACT_ROLE_KEY_W;
+pub const role_key_x: ControlRole = c.TACT_ROLE_KEY_X;
+pub const role_key_y: ControlRole = c.TACT_ROLE_KEY_Y;
+pub const role_key_z: ControlRole = c.TACT_ROLE_KEY_Z;
 
-pub const role_key_0: ControlRole = c.TACTUS_ROLE_KEY_0;
-pub const role_key_1: ControlRole = c.TACTUS_ROLE_KEY_1;
-pub const role_key_2: ControlRole = c.TACTUS_ROLE_KEY_2;
-pub const role_key_3: ControlRole = c.TACTUS_ROLE_KEY_3;
-pub const role_key_4: ControlRole = c.TACTUS_ROLE_KEY_4;
-pub const role_key_5: ControlRole = c.TACTUS_ROLE_KEY_5;
-pub const role_key_6: ControlRole = c.TACTUS_ROLE_KEY_6;
-pub const role_key_7: ControlRole = c.TACTUS_ROLE_KEY_7;
-pub const role_key_8: ControlRole = c.TACTUS_ROLE_KEY_8;
-pub const role_key_9: ControlRole = c.TACTUS_ROLE_KEY_9;
+pub const role_key_0: ControlRole = c.TACT_ROLE_KEY_0;
+pub const role_key_1: ControlRole = c.TACT_ROLE_KEY_1;
+pub const role_key_2: ControlRole = c.TACT_ROLE_KEY_2;
+pub const role_key_3: ControlRole = c.TACT_ROLE_KEY_3;
+pub const role_key_4: ControlRole = c.TACT_ROLE_KEY_4;
+pub const role_key_5: ControlRole = c.TACT_ROLE_KEY_5;
+pub const role_key_6: ControlRole = c.TACT_ROLE_KEY_6;
+pub const role_key_7: ControlRole = c.TACT_ROLE_KEY_7;
+pub const role_key_8: ControlRole = c.TACT_ROLE_KEY_8;
+pub const role_key_9: ControlRole = c.TACT_ROLE_KEY_9;
 
-pub const role_key_f1: ControlRole = c.TACTUS_ROLE_KEY_F1;
-pub const role_key_f2: ControlRole = c.TACTUS_ROLE_KEY_F2;
-pub const role_key_f3: ControlRole = c.TACTUS_ROLE_KEY_F3;
-pub const role_key_f4: ControlRole = c.TACTUS_ROLE_KEY_F4;
-pub const role_key_f5: ControlRole = c.TACTUS_ROLE_KEY_F5;
-pub const role_key_f6: ControlRole = c.TACTUS_ROLE_KEY_F6;
-pub const role_key_f7: ControlRole = c.TACTUS_ROLE_KEY_F7;
-pub const role_key_f8: ControlRole = c.TACTUS_ROLE_KEY_F8;
-pub const role_key_f9: ControlRole = c.TACTUS_ROLE_KEY_F9;
-pub const role_key_f10: ControlRole = c.TACTUS_ROLE_KEY_F10;
-pub const role_key_f11: ControlRole = c.TACTUS_ROLE_KEY_F11;
-pub const role_key_f12: ControlRole = c.TACTUS_ROLE_KEY_F12;
+pub const role_key_f1: ControlRole = c.TACT_ROLE_KEY_F1;
+pub const role_key_f2: ControlRole = c.TACT_ROLE_KEY_F2;
+pub const role_key_f3: ControlRole = c.TACT_ROLE_KEY_F3;
+pub const role_key_f4: ControlRole = c.TACT_ROLE_KEY_F4;
+pub const role_key_f5: ControlRole = c.TACT_ROLE_KEY_F5;
+pub const role_key_f6: ControlRole = c.TACT_ROLE_KEY_F6;
+pub const role_key_f7: ControlRole = c.TACT_ROLE_KEY_F7;
+pub const role_key_f8: ControlRole = c.TACT_ROLE_KEY_F8;
+pub const role_key_f9: ControlRole = c.TACT_ROLE_KEY_F9;
+pub const role_key_f10: ControlRole = c.TACT_ROLE_KEY_F10;
+pub const role_key_f11: ControlRole = c.TACT_ROLE_KEY_F11;
+pub const role_key_f12: ControlRole = c.TACT_ROLE_KEY_F12;
 
-pub const role_key_escape: ControlRole = c.TACTUS_ROLE_KEY_ESCAPE;
-pub const role_key_tab: ControlRole = c.TACTUS_ROLE_KEY_TAB;
-pub const role_key_caps_lock: ControlRole = c.TACTUS_ROLE_KEY_CAPS_LOCK;
-pub const role_key_backspace: ControlRole = c.TACTUS_ROLE_KEY_BACKSPACE;
-pub const role_key_enter: ControlRole = c.TACTUS_ROLE_KEY_ENTER;
-pub const role_key_space: ControlRole = c.TACTUS_ROLE_KEY_SPACE;
-pub const role_key_left_shift: ControlRole = c.TACTUS_ROLE_KEY_LEFT_SHIFT;
-pub const role_key_right_shift: ControlRole = c.TACTUS_ROLE_KEY_RIGHT_SHIFT;
-pub const role_key_left_control: ControlRole = c.TACTUS_ROLE_KEY_LEFT_CONTROL;
-pub const role_key_right_control: ControlRole = c.TACTUS_ROLE_KEY_RIGHT_CONTROL;
-pub const role_key_left_alt: ControlRole = c.TACTUS_ROLE_KEY_LEFT_ALT;
-pub const role_key_right_alt: ControlRole = c.TACTUS_ROLE_KEY_RIGHT_ALT;
-pub const role_key_left_super: ControlRole = c.TACTUS_ROLE_KEY_LEFT_SUPER;
-pub const role_key_right_super: ControlRole = c.TACTUS_ROLE_KEY_RIGHT_SUPER;
-pub const role_key_minus: ControlRole = c.TACTUS_ROLE_KEY_MINUS;
-pub const role_key_equal: ControlRole = c.TACTUS_ROLE_KEY_EQUAL;
-pub const role_key_left_bracket: ControlRole = c.TACTUS_ROLE_KEY_LEFT_BRACKET;
-pub const role_key_right_bracket: ControlRole = c.TACTUS_ROLE_KEY_RIGHT_BRACKET;
-pub const role_key_backslash: ControlRole = c.TACTUS_ROLE_KEY_BACKSLASH;
-pub const role_key_semicolon: ControlRole = c.TACTUS_ROLE_KEY_SEMICOLON;
-pub const role_key_apostrophe: ControlRole = c.TACTUS_ROLE_KEY_APOSTROPHE;
-pub const role_key_grave: ControlRole = c.TACTUS_ROLE_KEY_GRAVE;
-pub const role_key_comma: ControlRole = c.TACTUS_ROLE_KEY_COMMA;
-pub const role_key_period: ControlRole = c.TACTUS_ROLE_KEY_PERIOD;
-pub const role_key_slash: ControlRole = c.TACTUS_ROLE_KEY_SLASH;
-pub const role_key_insert: ControlRole = c.TACTUS_ROLE_KEY_INSERT;
-pub const role_key_delete: ControlRole = c.TACTUS_ROLE_KEY_DELETE;
-pub const role_key_home: ControlRole = c.TACTUS_ROLE_KEY_HOME;
-pub const role_key_end: ControlRole = c.TACTUS_ROLE_KEY_END;
-pub const role_key_page_up: ControlRole = c.TACTUS_ROLE_KEY_PAGE_UP;
-pub const role_key_page_down: ControlRole = c.TACTUS_ROLE_KEY_PAGE_DOWN;
-pub const role_key_up: ControlRole = c.TACTUS_ROLE_KEY_UP;
-pub const role_key_down: ControlRole = c.TACTUS_ROLE_KEY_DOWN;
-pub const role_key_left: ControlRole = c.TACTUS_ROLE_KEY_LEFT;
-pub const role_key_right: ControlRole = c.TACTUS_ROLE_KEY_RIGHT;
+pub const role_key_escape: ControlRole = c.TACT_ROLE_KEY_ESCAPE;
+pub const role_key_tab: ControlRole = c.TACT_ROLE_KEY_TAB;
+pub const role_key_caps_lock: ControlRole = c.TACT_ROLE_KEY_CAPS_LOCK;
+pub const role_key_backspace: ControlRole = c.TACT_ROLE_KEY_BACKSPACE;
+pub const role_key_enter: ControlRole = c.TACT_ROLE_KEY_ENTER;
+pub const role_key_space: ControlRole = c.TACT_ROLE_KEY_SPACE;
+pub const role_key_left_shift: ControlRole = c.TACT_ROLE_KEY_LEFT_SHIFT;
+pub const role_key_right_shift: ControlRole = c.TACT_ROLE_KEY_RIGHT_SHIFT;
+pub const role_key_left_control: ControlRole = c.TACT_ROLE_KEY_LEFT_CONTROL;
+pub const role_key_right_control: ControlRole = c.TACT_ROLE_KEY_RIGHT_CONTROL;
+pub const role_key_left_alt: ControlRole = c.TACT_ROLE_KEY_LEFT_ALT;
+pub const role_key_right_alt: ControlRole = c.TACT_ROLE_KEY_RIGHT_ALT;
+pub const role_key_left_super: ControlRole = c.TACT_ROLE_KEY_LEFT_SUPER;
+pub const role_key_right_super: ControlRole = c.TACT_ROLE_KEY_RIGHT_SUPER;
+pub const role_key_minus: ControlRole = c.TACT_ROLE_KEY_MINUS;
+pub const role_key_equal: ControlRole = c.TACT_ROLE_KEY_EQUAL;
+pub const role_key_left_bracket: ControlRole = c.TACT_ROLE_KEY_LEFT_BRACKET;
+pub const role_key_right_bracket: ControlRole = c.TACT_ROLE_KEY_RIGHT_BRACKET;
+pub const role_key_backslash: ControlRole = c.TACT_ROLE_KEY_BACKSLASH;
+pub const role_key_semicolon: ControlRole = c.TACT_ROLE_KEY_SEMICOLON;
+pub const role_key_apostrophe: ControlRole = c.TACT_ROLE_KEY_APOSTROPHE;
+pub const role_key_grave: ControlRole = c.TACT_ROLE_KEY_GRAVE;
+pub const role_key_comma: ControlRole = c.TACT_ROLE_KEY_COMMA;
+pub const role_key_period: ControlRole = c.TACT_ROLE_KEY_PERIOD;
+pub const role_key_slash: ControlRole = c.TACT_ROLE_KEY_SLASH;
+pub const role_key_insert: ControlRole = c.TACT_ROLE_KEY_INSERT;
+pub const role_key_delete: ControlRole = c.TACT_ROLE_KEY_DELETE;
+pub const role_key_home: ControlRole = c.TACT_ROLE_KEY_HOME;
+pub const role_key_end: ControlRole = c.TACT_ROLE_KEY_END;
+pub const role_key_page_up: ControlRole = c.TACT_ROLE_KEY_PAGE_UP;
+pub const role_key_page_down: ControlRole = c.TACT_ROLE_KEY_PAGE_DOWN;
+pub const role_key_up: ControlRole = c.TACT_ROLE_KEY_UP;
+pub const role_key_down: ControlRole = c.TACT_ROLE_KEY_DOWN;
+pub const role_key_left: ControlRole = c.TACT_ROLE_KEY_LEFT;
+pub const role_key_right: ControlRole = c.TACT_ROLE_KEY_RIGHT;
 
-pub const role_key_kp_0: ControlRole = c.TACTUS_ROLE_KEY_KP_0;
-pub const role_key_kp_1: ControlRole = c.TACTUS_ROLE_KEY_KP_1;
-pub const role_key_kp_2: ControlRole = c.TACTUS_ROLE_KEY_KP_2;
-pub const role_key_kp_3: ControlRole = c.TACTUS_ROLE_KEY_KP_3;
-pub const role_key_kp_4: ControlRole = c.TACTUS_ROLE_KEY_KP_4;
-pub const role_key_kp_5: ControlRole = c.TACTUS_ROLE_KEY_KP_5;
-pub const role_key_kp_6: ControlRole = c.TACTUS_ROLE_KEY_KP_6;
-pub const role_key_kp_7: ControlRole = c.TACTUS_ROLE_KEY_KP_7;
-pub const role_key_kp_8: ControlRole = c.TACTUS_ROLE_KEY_KP_8;
-pub const role_key_kp_9: ControlRole = c.TACTUS_ROLE_KEY_KP_9;
-pub const role_key_kp_decimal: ControlRole = c.TACTUS_ROLE_KEY_KP_DECIMAL;
-pub const role_key_kp_divide: ControlRole = c.TACTUS_ROLE_KEY_KP_DIVIDE;
-pub const role_key_kp_multiply: ControlRole = c.TACTUS_ROLE_KEY_KP_MULTIPLY;
-pub const role_key_kp_subtract: ControlRole = c.TACTUS_ROLE_KEY_KP_SUBTRACT;
-pub const role_key_kp_add: ControlRole = c.TACTUS_ROLE_KEY_KP_ADD;
-pub const role_key_kp_enter: ControlRole = c.TACTUS_ROLE_KEY_KP_ENTER;
-pub const role_key_num_lock: ControlRole = c.TACTUS_ROLE_KEY_NUM_LOCK;
-pub const role_key_print_screen: ControlRole = c.TACTUS_ROLE_KEY_PRINT_SCREEN;
-pub const role_key_scroll_lock: ControlRole = c.TACTUS_ROLE_KEY_SCROLL_LOCK;
-pub const role_key_pause: ControlRole = c.TACTUS_ROLE_KEY_PAUSE;
-pub const role_key_menu: ControlRole = c.TACTUS_ROLE_KEY_MENU;
+pub const role_key_kp_0: ControlRole = c.TACT_ROLE_KEY_KP_0;
+pub const role_key_kp_1: ControlRole = c.TACT_ROLE_KEY_KP_1;
+pub const role_key_kp_2: ControlRole = c.TACT_ROLE_KEY_KP_2;
+pub const role_key_kp_3: ControlRole = c.TACT_ROLE_KEY_KP_3;
+pub const role_key_kp_4: ControlRole = c.TACT_ROLE_KEY_KP_4;
+pub const role_key_kp_5: ControlRole = c.TACT_ROLE_KEY_KP_5;
+pub const role_key_kp_6: ControlRole = c.TACT_ROLE_KEY_KP_6;
+pub const role_key_kp_7: ControlRole = c.TACT_ROLE_KEY_KP_7;
+pub const role_key_kp_8: ControlRole = c.TACT_ROLE_KEY_KP_8;
+pub const role_key_kp_9: ControlRole = c.TACT_ROLE_KEY_KP_9;
+pub const role_key_kp_decimal: ControlRole = c.TACT_ROLE_KEY_KP_DECIMAL;
+pub const role_key_kp_divide: ControlRole = c.TACT_ROLE_KEY_KP_DIVIDE;
+pub const role_key_kp_multiply: ControlRole = c.TACT_ROLE_KEY_KP_MULTIPLY;
+pub const role_key_kp_subtract: ControlRole = c.TACT_ROLE_KEY_KP_SUBTRACT;
+pub const role_key_kp_add: ControlRole = c.TACT_ROLE_KEY_KP_ADD;
+pub const role_key_kp_enter: ControlRole = c.TACT_ROLE_KEY_KP_ENTER;
+pub const role_key_num_lock: ControlRole = c.TACT_ROLE_KEY_NUM_LOCK;
+pub const role_key_print_screen: ControlRole = c.TACT_ROLE_KEY_PRINT_SCREEN;
+pub const role_key_scroll_lock: ControlRole = c.TACT_ROLE_KEY_SCROLL_LOCK;
+pub const role_key_pause: ControlRole = c.TACT_ROLE_KEY_PAUSE;
+pub const role_key_menu: ControlRole = c.TACT_ROLE_KEY_MENU;
 
-pub const role_gamepad_south: ControlRole = c.TACTUS_ROLE_GAMEPAD_SOUTH;
-pub const role_gamepad_east: ControlRole = c.TACTUS_ROLE_GAMEPAD_EAST;
-pub const role_gamepad_west: ControlRole = c.TACTUS_ROLE_GAMEPAD_WEST;
-pub const role_gamepad_north: ControlRole = c.TACTUS_ROLE_GAMEPAD_NORTH;
-pub const role_gamepad_dpad_up: ControlRole = c.TACTUS_ROLE_GAMEPAD_DPAD_UP;
-pub const role_gamepad_dpad_down: ControlRole = c.TACTUS_ROLE_GAMEPAD_DPAD_DOWN;
-pub const role_gamepad_dpad_left: ControlRole = c.TACTUS_ROLE_GAMEPAD_DPAD_LEFT;
-pub const role_gamepad_dpad_right: ControlRole = c.TACTUS_ROLE_GAMEPAD_DPAD_RIGHT;
-pub const role_gamepad_left_shoulder: ControlRole = c.TACTUS_ROLE_GAMEPAD_LEFT_SHOULDER;
-pub const role_gamepad_right_shoulder: ControlRole = c.TACTUS_ROLE_GAMEPAD_RIGHT_SHOULDER;
-pub const role_gamepad_left_trigger: ControlRole = c.TACTUS_ROLE_GAMEPAD_LEFT_TRIGGER;
-pub const role_gamepad_right_trigger: ControlRole = c.TACTUS_ROLE_GAMEPAD_RIGHT_TRIGGER;
-pub const role_gamepad_left_stick_x: ControlRole = c.TACTUS_ROLE_GAMEPAD_LEFT_STICK_X;
-pub const role_gamepad_left_stick_y: ControlRole = c.TACTUS_ROLE_GAMEPAD_LEFT_STICK_Y;
-pub const role_gamepad_left_stick_button: ControlRole = c.TACTUS_ROLE_GAMEPAD_LEFT_STICK_BUTTON;
-pub const role_gamepad_right_stick_x: ControlRole = c.TACTUS_ROLE_GAMEPAD_RIGHT_STICK_X;
-pub const role_gamepad_right_stick_y: ControlRole = c.TACTUS_ROLE_GAMEPAD_RIGHT_STICK_Y;
-pub const role_gamepad_right_stick_button: ControlRole = c.TACTUS_ROLE_GAMEPAD_RIGHT_STICK_BUTTON;
-pub const role_gamepad_start: ControlRole = c.TACTUS_ROLE_GAMEPAD_START;
-pub const role_gamepad_select: ControlRole = c.TACTUS_ROLE_GAMEPAD_SELECT;
-pub const role_gamepad_home: ControlRole = c.TACTUS_ROLE_GAMEPAD_HOME;
+pub const role_gamepad_south: ControlRole = c.TACT_ROLE_GAMEPAD_SOUTH;
+pub const role_gamepad_east: ControlRole = c.TACT_ROLE_GAMEPAD_EAST;
+pub const role_gamepad_west: ControlRole = c.TACT_ROLE_GAMEPAD_WEST;
+pub const role_gamepad_north: ControlRole = c.TACT_ROLE_GAMEPAD_NORTH;
+pub const role_gamepad_dpad_up: ControlRole = c.TACT_ROLE_GAMEPAD_DPAD_UP;
+pub const role_gamepad_dpad_down: ControlRole = c.TACT_ROLE_GAMEPAD_DPAD_DOWN;
+pub const role_gamepad_dpad_left: ControlRole = c.TACT_ROLE_GAMEPAD_DPAD_LEFT;
+pub const role_gamepad_dpad_right: ControlRole = c.TACT_ROLE_GAMEPAD_DPAD_RIGHT;
+pub const role_gamepad_left_shoulder: ControlRole = c.TACT_ROLE_GAMEPAD_LEFT_SHOULDER;
+pub const role_gamepad_right_shoulder: ControlRole = c.TACT_ROLE_GAMEPAD_RIGHT_SHOULDER;
+pub const role_gamepad_left_trigger: ControlRole = c.TACT_ROLE_GAMEPAD_LEFT_TRIGGER;
+pub const role_gamepad_right_trigger: ControlRole = c.TACT_ROLE_GAMEPAD_RIGHT_TRIGGER;
+pub const role_gamepad_left_stick_x: ControlRole = c.TACT_ROLE_GAMEPAD_LEFT_STICK_X;
+pub const role_gamepad_left_stick_y: ControlRole = c.TACT_ROLE_GAMEPAD_LEFT_STICK_Y;
+pub const role_gamepad_left_stick_button: ControlRole = c.TACT_ROLE_GAMEPAD_LEFT_STICK_BUTTON;
+pub const role_gamepad_right_stick_x: ControlRole = c.TACT_ROLE_GAMEPAD_RIGHT_STICK_X;
+pub const role_gamepad_right_stick_y: ControlRole = c.TACT_ROLE_GAMEPAD_RIGHT_STICK_Y;
+pub const role_gamepad_right_stick_button: ControlRole = c.TACT_ROLE_GAMEPAD_RIGHT_STICK_BUTTON;
+pub const role_gamepad_start: ControlRole = c.TACT_ROLE_GAMEPAD_START;
+pub const role_gamepad_select: ControlRole = c.TACT_ROLE_GAMEPAD_SELECT;
+pub const role_gamepad_home: ControlRole = c.TACT_ROLE_GAMEPAD_HOME;
 
-pub const role_joystick_x: ControlRole = c.TACTUS_ROLE_JOYSTICK_X;
-pub const role_joystick_y: ControlRole = c.TACTUS_ROLE_JOYSTICK_Y;
-pub const role_joystick_z: ControlRole = c.TACTUS_ROLE_JOYSTICK_Z;
-pub const role_joystick_rx: ControlRole = c.TACTUS_ROLE_JOYSTICK_RX;
-pub const role_joystick_ry: ControlRole = c.TACTUS_ROLE_JOYSTICK_RY;
-pub const role_joystick_rz: ControlRole = c.TACTUS_ROLE_JOYSTICK_RZ;
-pub const role_joystick_slider: ControlRole = c.TACTUS_ROLE_JOYSTICK_SLIDER;
-pub const role_joystick_dial: ControlRole = c.TACTUS_ROLE_JOYSTICK_DIAL;
-pub const role_joystick_wheel: ControlRole = c.TACTUS_ROLE_JOYSTICK_WHEEL;
+pub const role_joystick_x: ControlRole = c.TACT_ROLE_JOYSTICK_X;
+pub const role_joystick_y: ControlRole = c.TACT_ROLE_JOYSTICK_Y;
+pub const role_joystick_z: ControlRole = c.TACT_ROLE_JOYSTICK_Z;
+pub const role_joystick_rx: ControlRole = c.TACT_ROLE_JOYSTICK_RX;
+pub const role_joystick_ry: ControlRole = c.TACT_ROLE_JOYSTICK_RY;
+pub const role_joystick_rz: ControlRole = c.TACT_ROLE_JOYSTICK_RZ;
+pub const role_joystick_slider: ControlRole = c.TACT_ROLE_JOYSTICK_SLIDER;
+pub const role_joystick_dial: ControlRole = c.TACT_ROLE_JOYSTICK_DIAL;
+pub const role_joystick_wheel: ControlRole = c.TACT_ROLE_JOYSTICK_WHEEL;
 
-pub const role_media_play_pause: ControlRole = c.TACTUS_ROLE_MEDIA_PLAY_PAUSE;
-pub const role_media_stop: ControlRole = c.TACTUS_ROLE_MEDIA_STOP;
-pub const role_media_next: ControlRole = c.TACTUS_ROLE_MEDIA_NEXT;
-pub const role_media_previous: ControlRole = c.TACTUS_ROLE_MEDIA_PREVIOUS;
-pub const role_media_volume_up: ControlRole = c.TACTUS_ROLE_MEDIA_VOLUME_UP;
-pub const role_media_volume_down: ControlRole = c.TACTUS_ROLE_MEDIA_VOLUME_DOWN;
-pub const role_media_mute: ControlRole = c.TACTUS_ROLE_MEDIA_MUTE;
+pub const role_media_play_pause: ControlRole = c.TACT_ROLE_MEDIA_PLAY_PAUSE;
+pub const role_media_stop: ControlRole = c.TACT_ROLE_MEDIA_STOP;
+pub const role_media_next: ControlRole = c.TACT_ROLE_MEDIA_NEXT;
+pub const role_media_previous: ControlRole = c.TACT_ROLE_MEDIA_PREVIOUS;
+pub const role_media_volume_up: ControlRole = c.TACT_ROLE_MEDIA_VOLUME_UP;
+pub const role_media_volume_down: ControlRole = c.TACT_ROLE_MEDIA_VOLUME_DOWN;
+pub const role_media_mute: ControlRole = c.TACT_ROLE_MEDIA_MUTE;
 
-pub const role_switch_lid: ControlRole = c.TACTUS_ROLE_SWITCH_LID;
-pub const role_switch_tablet_mode: ControlRole = c.TACTUS_ROLE_SWITCH_TABLET_MODE;
+pub const role_switch_lid: ControlRole = c.TACT_ROLE_SWITCH_LID;
+pub const role_switch_tablet_mode: ControlRole = c.TACT_ROLE_SWITCH_TABLET_MODE;
 
-pub const contact_phase_begin: ContactPhase = c.TACTUS_CONTACT_PHASE_BEGIN;
-pub const contact_phase_update: ContactPhase = c.TACTUS_CONTACT_PHASE_UPDATE;
-pub const contact_phase_end: ContactPhase = c.TACTUS_CONTACT_PHASE_END;
-pub const contact_phase_cancel: ContactPhase = c.TACTUS_CONTACT_PHASE_CANCEL;
+pub const contact_phase_begin: ContactPhase = c.TACT_CONTACT_PHASE_BEGIN;
+pub const contact_phase_update: ContactPhase = c.TACT_CONTACT_PHASE_UPDATE;
+pub const contact_phase_end: ContactPhase = c.TACT_CONTACT_PHASE_END;
+pub const contact_phase_cancel: ContactPhase = c.TACT_CONTACT_PHASE_CANCEL;
 
-pub const contact_tool_unknown: ContactTool = c.TACTUS_CONTACT_TOOL_UNKNOWN;
-pub const contact_tool_finger: ContactTool = c.TACTUS_CONTACT_TOOL_FINGER;
-pub const contact_tool_pen: ContactTool = c.TACTUS_CONTACT_TOOL_PEN;
-pub const contact_tool_eraser: ContactTool = c.TACTUS_CONTACT_TOOL_ERASER;
-pub const contact_tool_palm: ContactTool = c.TACTUS_CONTACT_TOOL_PALM;
+pub const contact_tool_unknown: ContactTool = c.TACT_CONTACT_TOOL_UNKNOWN;
+pub const contact_tool_finger: ContactTool = c.TACT_CONTACT_TOOL_FINGER;
+pub const contact_tool_pen: ContactTool = c.TACT_CONTACT_TOOL_PEN;
+pub const contact_tool_eraser: ContactTool = c.TACT_CONTACT_TOOL_ERASER;
+pub const contact_tool_palm: ContactTool = c.TACT_CONTACT_TOOL_PALM;
 
-pub const gesture_none: GestureKind = c.TACTUS_GESTURE_NONE;
-pub const gesture_tap: GestureKind = c.TACTUS_GESTURE_TAP;
-pub const gesture_double_tap: GestureKind = c.TACTUS_GESTURE_DOUBLE_TAP;
-pub const gesture_hold: GestureKind = c.TACTUS_GESTURE_HOLD;
-pub const gesture_swipe: GestureKind = c.TACTUS_GESTURE_SWIPE;
-pub const gesture_pinch: GestureKind = c.TACTUS_GESTURE_PINCH;
-pub const gesture_rotate: GestureKind = c.TACTUS_GESTURE_ROTATE;
+pub const gesture_none: GestureKind = c.TACT_GESTURE_NONE;
+pub const gesture_tap: GestureKind = c.TACT_GESTURE_TAP;
+pub const gesture_double_tap: GestureKind = c.TACT_GESTURE_DOUBLE_TAP;
+pub const gesture_hold: GestureKind = c.TACT_GESTURE_HOLD;
+pub const gesture_swipe: GestureKind = c.TACT_GESTURE_SWIPE;
+pub const gesture_pinch: GestureKind = c.TACT_GESTURE_PINCH;
+pub const gesture_rotate: GestureKind = c.TACT_GESTURE_ROTATE;
 
-pub const gesture_phase_begin: GesturePhase = c.TACTUS_GESTURE_PHASE_BEGIN;
-pub const gesture_phase_update: GesturePhase = c.TACTUS_GESTURE_PHASE_UPDATE;
-pub const gesture_phase_end: GesturePhase = c.TACTUS_GESTURE_PHASE_END;
-pub const gesture_phase_cancel: GesturePhase = c.TACTUS_GESTURE_PHASE_CANCEL;
+pub const gesture_phase_begin: GesturePhase = c.TACT_GESTURE_PHASE_BEGIN;
+pub const gesture_phase_update: GesturePhase = c.TACT_GESTURE_PHASE_UPDATE;
+pub const gesture_phase_end: GesturePhase = c.TACT_GESTURE_PHASE_END;
+pub const gesture_phase_cancel: GesturePhase = c.TACT_GESTURE_PHASE_CANCEL;
 
-pub const output_kind_none: OutputKind = c.TACTUS_OUTPUT_KIND_NONE;
-pub const output_kind_rumble: OutputKind = c.TACTUS_OUTPUT_KIND_RUMBLE;
-pub const output_kind_led: OutputKind = c.TACTUS_OUTPUT_KIND_LED;
-pub const output_kind_feature_report: OutputKind = c.TACTUS_OUTPUT_KIND_FEATURE_REPORT;
-pub const output_kind_output_report: OutputKind = c.TACTUS_OUTPUT_KIND_OUTPUT_REPORT;
+pub const output_kind_none: OutputKind = c.TACT_OUTPUT_KIND_NONE;
+pub const output_kind_rumble: OutputKind = c.TACT_OUTPUT_KIND_RUMBLE;
+pub const output_kind_led: OutputKind = c.TACT_OUTPUT_KIND_LED;
+pub const output_kind_feature_report: OutputKind = c.TACT_OUTPUT_KIND_FEATURE_REPORT;
+pub const output_kind_output_report: OutputKind = c.TACT_OUTPUT_KIND_OUTPUT_REPORT;
 
-pub const gamepad_layout_generic: GamepadLayout = c.TACTUS_GAMEPAD_LAYOUT_GENERIC;
-pub const gamepad_layout_xbox: GamepadLayout = c.TACTUS_GAMEPAD_LAYOUT_XBOX;
-pub const gamepad_layout_playstation: GamepadLayout = c.TACTUS_GAMEPAD_LAYOUT_PLAYSTATION;
-pub const gamepad_layout_nintendo: GamepadLayout = c.TACTUS_GAMEPAD_LAYOUT_NINTENDO;
+pub const gamepad_layout_generic: GamepadLayout = c.TACT_GAMEPAD_LAYOUT_GENERIC;
+pub const gamepad_layout_xbox: GamepadLayout = c.TACT_GAMEPAD_LAYOUT_XBOX;
+pub const gamepad_layout_playstation: GamepadLayout = c.TACT_GAMEPAD_LAYOUT_PLAYSTATION;
+pub const gamepad_layout_nintendo: GamepadLayout = c.TACT_GAMEPAD_LAYOUT_NINTENDO;
 
 pub fn eventIsDeviceAdded(event: *const Event) bool {
-    return c.tactus_event_is_device_added(event) != 0;
+    return c.tact_event_is_device_added(event) != 0;
 }
 
 pub fn eventIsDeviceRemoved(event: *const Event) bool {
-    return c.tactus_event_is_device_removed(event) != 0;
+    return c.tact_event_is_device_removed(event) != 0;
 }
 
 pub fn eventIsControl(event: *const Event) bool {
-    return c.tactus_event_is_control(event) != 0;
+    return c.tact_event_is_control(event) != 0;
 }
 
 pub fn eventIsAxis(event: *const Event) bool {
-    return c.tactus_event_is_axis(event) != 0;
+    return c.tact_event_is_axis(event) != 0;
 }
 
 pub fn eventIsSynthetic(event: *const Event) bool {
-    return c.tactus_event_is_synthetic(event) != 0;
+    return c.tact_event_is_synthetic(event) != 0;
 }
 
 pub fn eventIsResync(event: *const Event) bool {
-    return c.tactus_event_is_resync(event) != 0;
+    return c.tact_event_is_resync(event) != 0;
 }
 
 pub fn eventIsContact(event: *const Event) bool {
-    return c.tactus_event_is_contact(event) != 0;
+    return c.tact_event_is_contact(event) != 0;
 }
 
 pub fn eventIsGesture(event: *const Event) bool {
-    return c.tactus_event_is_gesture(event) != 0;
+    return c.tact_event_is_gesture(event) != 0;
 }
 
 pub fn eventIsText(event: *const Event) bool {
-    return c.tactus_event_is_text(event) != 0;
+    return c.tact_event_is_text(event) != 0;
 }
 
 /// Create and start an input handle. Returns null for invalid/unsupported
 /// explicit backend requests or allocation/thread-start failure.
 pub fn create(requested: Backend) ?*Handle {
-    return c.tactus_create(requested);
+    return c.tact_create(requested);
 }
 
 pub fn destroy(input: *Handle) void {
-    c.tactus_destroy(input);
+    c.tact_destroy(input);
 }
 
 /// Immutable capabilities; valid until `destroy`.
 pub fn capabilities(input: *const Handle) *const Capabilities {
-    return c.tactus_capabilities_get(input).?;
+    return c.tact_capabilities_get(input).?;
 }
 
 /// Update focus/capture gating from the main/window thread.
 pub fn setCapture(input: *Handle, focused: bool, captured: bool) bool {
-    return c.tactus_set_capture(input, @intFromBool(focused), @intFromBool(captured)) == 0;
+    return c.tact_set_capture(input, @intFromBool(focused), @intFromBool(captured)) == 0;
 }
 
 /// Drain queued events in timestamp order. Single consumer only.
 pub fn drain(input: *Handle, out: []Event) usize {
     if (out.len == 0) return 0;
-    return c.tactus_drain(input, out.ptr, out.len);
+    return c.tact_drain(input, out.ptr, out.len);
 }
 
 pub fn droppedCount(input: *const Handle) u64 {
-    return c.tactus_dropped_count(input);
+    return c.tact_dropped_count(input);
 }
 
 /// Monotonic nanosecond clock shared by all event timestamps.
 pub fn nowNs() u64 {
-    return c.tactus_now_ns();
+    return c.tact_now_ns();
 }
 
 /// Load an owned snapshot of connected devices and their metadata.
 pub fn loadDevices(input: *const Handle) ?*DeviceList {
-    return c.tactus_load_devices(input);
+    return c.tact_load_devices(input);
 }
 
 pub fn unloadDevices(devices: *DeviceList) void {
-    c.tactus_unload_devices(devices);
+    c.tact_unload_devices(devices);
 }
 
 pub fn findDevice(devices: *const DeviceList, device_id: u32) ?*const DeviceInfo {
-    return c.tactus_find_device(devices, device_id);
+    return c.tact_find_device(devices, device_id);
 }
 
 pub fn findControl(device: *const DeviceInfo, control_id: u32) ?*const ControlInfo {
-    return c.tactus_find_control(device, control_id);
+    return c.tact_find_control(device, control_id);
 }
 
 pub fn findControlByRole(device: *const DeviceInfo, role: ControlRole) ?*const ControlInfo {
-    return c.tactus_find_control_by_role(device, role);
+    return c.tact_find_control_by_role(device, role);
 }
 
 /// Platform-specific face/button label for a physical gamepad role.
 pub fn gamepadButtonLabel(role: ControlRole, layout: GamepadLayout) ?[]const u8 {
-    const label = c.tactus_gamepad_button_label(role, layout) orelse return null;
+    const label = c.tact_gamepad_button_label(role, layout) orelse return null;
     return std.mem.span(label);
 }
 
 /// Asynchronous LED value change. Returns false if unsupported/rejected.
 pub fn setOutput(input: *Handle, device_id: u32, output_id: u32, value: i32) bool {
-    return c.tactus_set_output(input, device_id, output_id, value) == 0;
+    return c.tact_set_output(input, device_id, output_id, value) == 0;
 }
 
 /// Asynchronous best-effort rumble request.
 pub fn rumble(input: *Handle, device_id: u32, low: i32, high: i32, duration_ms: u32) bool {
-    return c.tactus_rumble(input, device_id, low, high, duration_ms) == 0;
+    return c.tact_rumble(input, device_id, low, high, duration_ms) == 0;
 }
 
 /// Send an output or feature report matching the declared size.
 pub fn sendOutputReport(input: *Handle, device_id: u32, output_id: u32, data: []const u8) bool {
     if (data.len == 0) return false;
-    return c.tactus_send_output_report(input, device_id, output_id, @ptrCast(data.ptr), data.len) == 0;
+    return c.tact_send_output_report(input, device_id, output_id, @ptrCast(data.ptr), data.len) == 0;
 }
 
 /// Null-terminated device/control diagnostic strings from C metadata.

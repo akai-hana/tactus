@@ -14,8 +14,8 @@
  * using an XIM input context (including dead-key composition where the
  * active input method supports it) with an XLookupString fallback when XIM/XIC
  * creation is unavailable. XI2 has no native gesture protocol and X11 raw
- * input has no generic device output, so TACTUS_CAP_GESTURES and
- * TACTUS_CAP_OUTPUT are not advertised.
+ * input has no generic device output, so TACT_CAP_GESTURES and
+ * TACT_CAP_OUTPUT are not advertised.
  *
  * Focus/capture gating and synthetic neutralization belong to the core.
  */
@@ -68,8 +68,8 @@ typedef struct x11_control_map {
     uint32_t id;
     uint32_t native_type;
     uint32_t native_code;
-    tactus_control_kind kind;
-    tactus_control_role role;
+    tact_control_kind kind;
+    tact_control_role role;
     double logical_min;
     double logical_max;
     int32_t target_min;
@@ -107,19 +107,19 @@ static int32_t round_to_i32(double value) {
     return (int32_t)(value >= 0.0 ? value + 0.5 : value - 0.5);
 }
 
-tactus_control_role tactus_x11_button_to_role(unsigned button) {
+tact_control_role tactus_x11_button_to_role(unsigned button) {
     switch (button) {
-        case 1: return TACTUS_ROLE_POINTER_BUTTON_LEFT;
-        case 2: return TACTUS_ROLE_POINTER_BUTTON_MIDDLE;
-        case 3: return TACTUS_ROLE_POINTER_BUTTON_RIGHT;
-        case 8: return TACTUS_ROLE_POINTER_BUTTON_BACK;
-        case 9: return TACTUS_ROLE_POINTER_BUTTON_FORWARD;
-        default: return TACTUS_ROLE_NONE;
+        case 1: return TACT_ROLE_POINTER_BUTTON_LEFT;
+        case 2: return TACT_ROLE_POINTER_BUTTON_MIDDLE;
+        case 3: return TACT_ROLE_POINTER_BUTTON_RIGHT;
+        case 8: return TACT_ROLE_POINTER_BUTTON_BACK;
+        case 9: return TACT_ROLE_POINTER_BUTTON_FORWARD;
+        default: return TACT_ROLE_NONE;
     }
 }
 
-tactus_control_role tactus_x11_keycode_to_role(unsigned keycode) {
-    if (keycode < 8u) return TACTUS_ROLE_NONE;
+tact_control_role tactus_x11_keycode_to_role(unsigned keycode) {
+    if (keycode < 8u) return TACT_ROLE_NONE;
     return tactus_linux_keycode_to_role(keycode - 8u);
 }
 
@@ -187,8 +187,8 @@ static x11_control_map *x11_find_control(
 }
 
 static x11_control_map *x11_find_control_role(
-    x11_device *dev, tactus_control_role role) {
-    if (!dev || role == TACTUS_ROLE_NONE) return NULL;
+    x11_device *dev, tact_control_role role) {
+    if (!dev || role == TACT_ROLE_NONE) return NULL;
     for (size_t i = 0; i < dev->control_count; ++i) {
         if (dev->controls[i].role == role) return &dev->controls[i];
     }
@@ -226,7 +226,7 @@ static int x11_add_control(
     x11_control_map map = *map_src;
     map.id = (uint32_t)(*count) + 1;
     tactus_control_desc desc = *src;
-    desc.flags &= ~(uint32_t)TACTUS_CONTROL_FLAG_VALUE_VALID;
+    desc.flags &= ~(uint32_t)TACT_CONTROL_FLAG_VALUE_VALID;
     (*descs)[*count] = desc;
     (*maps)[*count] = map;
     ++*count;
@@ -247,7 +247,7 @@ static int x11_find_scroll_class(
 }
 
 static int x11_register_info(
-    tactus *core, x11_state *st, const XIDeviceInfo *info, int deferred) {
+    tact *core, x11_state *st, const XIDeviceInfo *info, int deferred) {
     if (!info || !info->enabled) return 0;
     if (info->use != XISlavePointer && info->use != XISlaveKeyboard &&
         info->use != XIFloatingSlave) {
@@ -312,11 +312,11 @@ static int x11_register_info(
         }
         for (unsigned keycode = 8; keycode < X11_KEYCODE_MAX; ++keycode) {
             if (!keycodes[keycode]) continue;
-            const tactus_control_role role =
+            const tact_control_role role =
                 tactus_x11_keycode_to_role(keycode);
-            if (role == TACTUS_ROLE_NONE) continue;
+            if (role == TACT_ROLE_NONE) continue;
             const tactus_control_desc desc = {
-                .kind = TACTUS_CONTROL_KIND_BUTTON,
+                .kind = TACT_CONTROL_KIND_BUTTON,
                 .role = role,
                 .usage_page = 0x07,
                 .native_type = X11_NATIVE_KEYCODE,
@@ -329,7 +329,7 @@ static int x11_register_info(
             const x11_control_map map = {
                 .native_type = X11_NATIVE_KEYCODE,
                 .native_code = keycode,
-                .kind = TACTUS_CONTROL_KIND_BUTTON,
+                .kind = TACT_CONTROL_KIND_BUTTON,
                 .role = role,
             };
             if (x11_add_control(
@@ -340,24 +340,24 @@ static int x11_register_info(
 
     for (int button = 1; button <= button_count; ++button) {
         if (button >= 4 && button <= 7) continue;
-        const tactus_control_role role =
+        const tact_control_role role =
             tactus_x11_button_to_role((unsigned)button);
         const tactus_control_desc desc = {
-            .kind = TACTUS_CONTROL_KIND_BUTTON,
+            .kind = TACT_CONTROL_KIND_BUTTON,
             .role = role,
-            .usage_page = role != TACTUS_ROLE_NONE ? 0x09 : 0,
+            .usage_page = role != TACT_ROLE_NONE ? 0x09 : 0,
             .native_type = X11_NATIVE_BUTTON,
             .native_code = (uint32_t)button,
             .min_value = 0,
             .max_value = 1,
             .neutral_value = 0,
-            .name = role != TACTUS_ROLE_NONE ? "X11 Pointer Button"
+            .name = role != TACT_ROLE_NONE ? "X11 Pointer Button"
                                              : "X11 Button",
         };
         const x11_control_map map = {
             .native_type = X11_NATIVE_BUTTON,
             .native_code = (uint32_t)button,
-            .kind = TACTUS_CONTROL_KIND_BUTTON,
+            .kind = TACT_CONTROL_KIND_BUTTON,
             .role = role,
         };
         if (x11_add_control(
@@ -374,21 +374,21 @@ static int x11_register_info(
 
         const XIScrollClassInfo *scroll = NULL;
         if (x11_find_scroll_class(info, val->number, &scroll)) {
-            tactus_control_role role = TACTUS_ROLE_NONE;
+            tact_control_role role = TACT_ROLE_NONE;
             const char *name = "Wheel Axis";
             if (scroll->scroll_type == XIScrollTypeVertical) {
-                role = TACTUS_ROLE_WHEEL_Y;
+                role = TACT_ROLE_WHEEL_Y;
                 name = "Wheel Y";
             } else if (scroll->scroll_type == XIScrollTypeHorizontal) {
-                role = TACTUS_ROLE_WHEEL_X;
+                role = TACT_ROLE_WHEEL_X;
                 name = "Wheel X";
             }
-            if (role == TACTUS_ROLE_NONE) continue;
+            if (role == TACT_ROLE_NONE) continue;
             const double scale = scroll->increment > 0.0
                 ? 120.0 / scroll->increment
                 : 1.0;
             const tactus_control_desc desc = {
-                .kind = TACTUS_CONTROL_KIND_RELATIVE_AXIS,
+                .kind = TACT_CONTROL_KIND_RELATIVE_AXIS,
                 .role = role,
                 .native_type = X11_NATIVE_VALUATOR,
                 .native_code = (uint32_t)val->number,
@@ -401,7 +401,7 @@ static int x11_register_info(
             const x11_control_map map = {
                 .native_type = X11_NATIVE_VALUATOR,
                 .native_code = (uint32_t)val->number,
-                .kind = TACTUS_CONTROL_KIND_RELATIVE_AXIS,
+                .kind = TACT_CONTROL_KIND_RELATIVE_AXIS,
                 .role = role,
                 .scale = scale,
             };
@@ -413,36 +413,36 @@ static int x11_register_info(
         }
 
         if (val->mode == XIModeRelative) {
-            tactus_control_role role = TACTUS_ROLE_NONE;
+            tact_control_role role = TACT_ROLE_NONE;
             const char *name = "X11 Relative Axis";
             if (val->label) {
                 char *label = XGetAtomName(st->dpy, val->label);
                 if (label) {
                     if (strcmp(label, "Rel X") == 0 ||
                         strcmp(label, "Pointer X") == 0) {
-                        role = TACTUS_ROLE_POINTER_X;
+                        role = TACT_ROLE_POINTER_X;
                         name = "Pointer X";
                     } else if (strcmp(label, "Rel Y") == 0 ||
                                strcmp(label, "Pointer Y") == 0) {
-                        role = TACTUS_ROLE_POINTER_Y;
+                        role = TACT_ROLE_POINTER_Y;
                         name = "Pointer Y";
                     }
                     XFree(label);
                 }
             }
-            if (role == TACTUS_ROLE_NONE &&
+            if (role == TACT_ROLE_NONE &&
                 (info->use == XISlavePointer ||
                  info->use == XIFloatingSlave)) {
                 if (val->number == 0) {
-                    role = TACTUS_ROLE_POINTER_X;
+                    role = TACT_ROLE_POINTER_X;
                     name = "Pointer X";
                 } else if (val->number == 1) {
-                    role = TACTUS_ROLE_POINTER_Y;
+                    role = TACT_ROLE_POINTER_Y;
                     name = "Pointer Y";
                 }
             }
             const tactus_control_desc desc = {
-                .kind = TACTUS_CONTROL_KIND_RELATIVE_AXIS,
+                .kind = TACT_CONTROL_KIND_RELATIVE_AXIS,
                 .role = role,
                 .native_type = X11_NATIVE_VALUATOR,
                 .native_code = (uint32_t)val->number,
@@ -455,15 +455,15 @@ static int x11_register_info(
             const x11_control_map map = {
                 .native_type = X11_NATIVE_VALUATOR,
                 .native_code = (uint32_t)val->number,
-                .kind = TACTUS_CONTROL_KIND_RELATIVE_AXIS,
+                .kind = TACT_CONTROL_KIND_RELATIVE_AXIS,
                 .role = role,
                 .scale = 1.0,
             };
             if (x11_add_control(
                     &descs, &maps, &count, &capacity,
                     &desc, &map) != 0) goto fail;
-            if (role == TACTUS_ROLE_POINTER_X ||
-                role == TACTUS_ROLE_POINTER_Y) {
+            if (role == TACT_ROLE_POINTER_X ||
+                role == TACT_ROLE_POINTER_Y) {
                 has_pointer_controls = 1;
             }
             continue;
@@ -472,11 +472,11 @@ static int x11_register_info(
         if (val->max <= val->min) continue;
         const int bipolar = val->min < 0.0 && val->max > 0.0;
         const int32_t target_min =
-            bipolar ? -TACTUS_AXIS_FULL_SCALE : 0;
-        const int32_t target_max = TACTUS_AXIS_FULL_SCALE;
+            bipolar ? -TACT_AXIS_FULL_SCALE : 0;
+        const int32_t target_max = TACT_AXIS_FULL_SCALE;
         const tactus_control_desc desc = {
-            .kind = TACTUS_CONTROL_KIND_ABSOLUTE_AXIS,
-            .flags = bipolar ? TACTUS_CONTROL_FLAG_BIPOLAR : 0,
+            .kind = TACT_CONTROL_KIND_ABSOLUTE_AXIS,
+            .flags = bipolar ? TACT_CONTROL_FLAG_BIPOLAR : 0,
             .native_type = X11_NATIVE_VALUATOR,
             .native_code = (uint32_t)val->number,
             .min_value = target_min,
@@ -488,7 +488,7 @@ static int x11_register_info(
         const x11_control_map map = {
             .native_type = X11_NATIVE_VALUATOR,
             .native_code = (uint32_t)val->number,
-            .kind = TACTUS_CONTROL_KIND_ABSOLUTE_AXIS,
+            .kind = TACT_CONTROL_KIND_ABSOLUTE_AXIS,
             .logical_min = val->min,
             .logical_max = val->max,
             .target_min = target_min,
@@ -504,8 +504,8 @@ static int x11_register_info(
 
     if (!has_scroll_v && button_count >= 4) {
         const tactus_control_desc desc = {
-            .kind = TACTUS_CONTROL_KIND_RELATIVE_AXIS,
-            .role = TACTUS_ROLE_WHEEL_Y,
+            .kind = TACT_CONTROL_KIND_RELATIVE_AXIS,
+            .role = TACT_ROLE_WHEEL_Y,
             .native_type = X11_NATIVE_BUTTON,
             .native_code = 4,
             .min_value = INT32_MIN,
@@ -517,8 +517,8 @@ static int x11_register_info(
         const x11_control_map map = {
             .native_type = X11_NATIVE_BUTTON,
             .native_code = 4,
-            .kind = TACTUS_CONTROL_KIND_RELATIVE_AXIS,
-            .role = TACTUS_ROLE_WHEEL_Y,
+            .kind = TACT_CONTROL_KIND_RELATIVE_AXIS,
+            .role = TACT_ROLE_WHEEL_Y,
             .scale = 1.0,
         };
         if (x11_add_control(
@@ -527,8 +527,8 @@ static int x11_register_info(
     }
     if (!has_scroll_h && button_count >= 6) {
         const tactus_control_desc desc = {
-            .kind = TACTUS_CONTROL_KIND_RELATIVE_AXIS,
-            .role = TACTUS_ROLE_WHEEL_X,
+            .kind = TACT_CONTROL_KIND_RELATIVE_AXIS,
+            .role = TACT_ROLE_WHEEL_X,
             .native_type = X11_NATIVE_BUTTON,
             .native_code = 6,
             .min_value = INT32_MIN,
@@ -540,8 +540,8 @@ static int x11_register_info(
         const x11_control_map map = {
             .native_type = X11_NATIVE_BUTTON,
             .native_code = 6,
-            .kind = TACTUS_CONTROL_KIND_RELATIVE_AXIS,
-            .role = TACTUS_ROLE_WHEEL_X,
+            .kind = TACT_CONTROL_KIND_RELATIVE_AXIS,
+            .role = TACT_ROLE_WHEEL_X,
             .scale = 1.0,
         };
         if (x11_add_control(
@@ -556,10 +556,10 @@ static int x11_register_info(
     }
 
     uint32_t class_flags = 0;
-    if (has_key_class) class_flags |= TACTUS_DEVICE_CLASS_KEYBOARD;
-    if (has_pointer_controls) class_flags |= TACTUS_DEVICE_CLASS_POINTER;
-    if (has_abs || has_touch) class_flags |= TACTUS_DEVICE_CLASS_TABLET;
-    if (class_flags == 0) class_flags = TACTUS_DEVICE_CLASS_OTHER;
+    if (has_key_class) class_flags |= TACT_DEVICE_CLASS_KEYBOARD;
+    if (has_pointer_controls) class_flags |= TACT_DEVICE_CLASS_POINTER;
+    if (has_abs || has_touch) class_flags |= TACT_DEVICE_CLASS_TABLET;
+    if (class_flags == 0) class_flags = TACT_DEVICE_CLASS_OTHER;
 
     uint32_t max_contacts = 0;
     if (has_touch) {
@@ -613,7 +613,7 @@ fail:
 }
 
 static void x11_remove_device_at(
-    tactus *core, x11_state *st, size_t index, int unregister) {
+    tact *core, x11_state *st, size_t index, int unregister) {
     if (index >= st->device_count) return;
     x11_device *dev = &st->devices[index];
     if (unregister && dev->token) {
@@ -629,7 +629,7 @@ static void x11_remove_device_at(
 }
 
 static int x11_rescan(
-    tactus *core, x11_state *st, int rebuild_all, int deferred) {
+    tact *core, x11_state *st, int rebuild_all, int deferred) {
     int count = 0;
     XIDeviceInfo *infos = XIQueryDevice(st->dpy, XIAllDevices, &count);
     if (!infos) return -1;
@@ -698,7 +698,7 @@ static void x11_init_input_method(x11_state *st) {
     XSetICFocus(st->xic);
 }
 
-static int x11_start(tactus *core, char *err, size_t err_cap) {
+static int x11_start(tact *core, char *err, size_t err_cap) {
     Display *dpy = XOpenDisplay(NULL);
     if (!dpy) {
         snprintf(err, err_cap, "X11: cannot open display (%s)", XDisplayName(NULL));
@@ -819,7 +819,7 @@ static int x11_start(tactus *core, char *err, size_t err_cap) {
     return 0;
 }
 
-static void x11_stop(tactus *core) {
+static void x11_stop(tact *core) {
     x11_state *st = (x11_state *)core->backend;
     if (!st) return;
     for (size_t i = 0; i < st->device_count; ++i) {
@@ -831,7 +831,7 @@ static void x11_stop(tactus *core) {
     core->backend = NULL;
 }
 
-static void x11_wake(tactus *core) {
+static void x11_wake(tact *core) {
     x11_state *st = (x11_state *)core->backend;
     if (!st || st->wake_pipe[1] < 0) return;
     if (atomic_exchange_explicit(&st->wake_pending, 1, memory_order_acq_rel) != 0) {
@@ -862,9 +862,9 @@ static void x11_drain_wake(x11_state *st) {
     x11_drain_pipe(st);
 }
 
-static void handle_xevent(tactus *core, x11_state *st, XEvent *event);
+static void handle_xevent(tact *core, x11_state *st, XEvent *event);
 
-static void x11_flush(tactus *core) {
+static void x11_flush(tact *core) {
     x11_state *st = (x11_state *)core->backend;
     if (!st || !st->dpy) return;
 
@@ -957,7 +957,7 @@ static unsigned int x11_modifier_state(x11_state *st) {
 }
 
 static void x11_emit_utf8(
-    tactus *core, tactus_device_token *token,
+    tact *core, tactus_device_token *token,
     const unsigned char *text, int length) {
     int i = 0;
     while (i < length) {
@@ -1019,7 +1019,7 @@ static uint32_t x11_keysym_to_unicode(KeySym keysym) {
 }
 
 static void x11_emit_key_text(
-    tactus *core, x11_state *st, x11_device *dev, const XIRawEvent *raw) {
+    tact *core, x11_state *st, x11_device *dev, const XIRawEvent *raw) {
     if (!dev || !dev->token) return;
     const unsigned keycode = ((unsigned)raw->detail) & (X11_KEYCODE_MAX - 1u);
     if (keycode == 0) return;
@@ -1095,22 +1095,22 @@ static void x11_emit_key_text(
 static int32_t x11_normalize_touch_coord(double value, int extent) {
     if (!(value == value) || extent <= 1) return 0;
     if (value <= 0.0) return 0;
-    if (value >= (double)extent) return TACTUS_AXIS_FULL_SCALE;
+    if (value >= (double)extent) return TACT_AXIS_FULL_SCALE;
     const double unit = value / (double)extent;
-    return round_to_i32(unit * (double)TACTUS_AXIS_FULL_SCALE);
+    return round_to_i32(unit * (double)TACT_AXIS_FULL_SCALE);
 }
 
 static void x11_handle_touch(
-    tactus *core, x11_state *st, int evtype, const XIDeviceEvent *event) {
+    tact *core, x11_state *st, int evtype, const XIDeviceEvent *event) {
     if (!event || event->detail < 0) return;
     x11_device *dev = x11_resolve_device(st, event->sourceid, event->deviceid);
     if (!dev || !dev->token) return;
 
-    tactus_contact_phase phase = TACTUS_CONTACT_PHASE_UPDATE;
+    tact_contact_phase phase = TACT_CONTACT_PHASE_UPDATE;
     if (evtype == XI_TouchBegin) {
-        phase = TACTUS_CONTACT_PHASE_BEGIN;
+        phase = TACT_CONTACT_PHASE_BEGIN;
     } else if (evtype == XI_TouchEnd) {
-        phase = TACTUS_CONTACT_PHASE_END;
+        phase = TACT_CONTACT_PHASE_END;
     }
 
     double x = event->root_x;
@@ -1124,20 +1124,20 @@ static void x11_handle_touch(
     const int screen = DefaultScreen(st->dpy);
     const int width = DisplayWidth(st->dpy, screen);
     const int height = DisplayHeight(st->dpy, screen);
-    const tactus_contact_event contact = {
+    const tact_contact_event contact = {
         .contact_id = (uint32_t)event->detail,
         .phase = phase,
-        .tool = TACTUS_CONTACT_TOOL_FINGER,
+        .tool = TACT_CONTACT_TOOL_FINGER,
         .x = x11_normalize_touch_coord(x, width),
         .y = x11_normalize_touch_coord(y, height),
-        .pressure = TACTUS_AXIS_FULL_SCALE,
+        .pressure = TACT_AXIS_FULL_SCALE,
         .tilt_x = 0,
         .tilt_y = 0,
     };
     tactus_core_submit_contact(core, dev->token, 0, 0, &contact);
 }
 
-static void handle_xevent(tactus *core, x11_state *st, XEvent *event) {
+static void handle_xevent(tact *core, x11_state *st, XEvent *event) {
     if (event->type != GenericEvent) return;
     if (event->xcookie.extension != st->xi_opcode) return;
     if (!XGetEventData(st->dpy, &event->xcookie)) return;
@@ -1191,14 +1191,14 @@ static void handle_xevent(tactus *core, x11_state *st, XEvent *event) {
                         if (control) {
                             int32_t normalized = 0;
                             if (control->kind ==
-                                TACTUS_CONTROL_KIND_ABSOLUTE_AXIS) {
+                                TACT_CONTROL_KIND_ABSOLUTE_AXIS) {
                                 normalized = x11_normalize_absolute(
                                     value, control);
                                 x11_append_entry(
                                     entries, &count, capacity,
                                     control->id, normalized);
                             } else if (control->kind ==
-                                       TACTUS_CONTROL_KIND_RELATIVE_AXIS) {
+                                       TACT_CONTROL_KIND_RELATIVE_AXIS) {
                                 normalized = round_to_i32(
                                     value * control->scale);
                                 if (normalized != 0) {
@@ -1235,7 +1235,7 @@ static void handle_xevent(tactus *core, x11_state *st, XEvent *event) {
                 size_t count = 0;
                 if (horizontal != 0) {
                     x11_control_map *wheel = x11_find_control_role(
-                        dev, TACTUS_ROLE_WHEEL_X);
+                        dev, TACT_ROLE_WHEEL_X);
                     if (wheel &&
                         wheel->native_type == X11_NATIVE_BUTTON) {
                         x11_append_entry(
@@ -1244,7 +1244,7 @@ static void handle_xevent(tactus *core, x11_state *st, XEvent *event) {
                 }
                 if (vertical != 0) {
                     x11_control_map *wheel = x11_find_control_role(
-                        dev, TACTUS_ROLE_WHEEL_Y);
+                        dev, TACT_ROLE_WHEEL_Y);
                     if (wheel &&
                         wheel->native_type == X11_NATIVE_BUTTON) {
                         x11_append_entry(
@@ -1312,7 +1312,7 @@ static void handle_xevent(tactus *core, x11_state *st, XEvent *event) {
     XFreeEventData(st->dpy, &event->xcookie);
 }
 
-static void x11_wait(tactus *core) {
+static void x11_wait(tact *core) {
     x11_state *st = (x11_state *)core->backend;
     if (!st) return;
 
@@ -1364,7 +1364,7 @@ const tactus_backend_ops tactus_x11_ops = {
     /* XI2 2.2 touch contacts and XIM/XLookupString text are implemented;
      * XI2 has no native gesture protocol here, and raw X11 input provides no
      * generic device output. */
-    .flags = TACTUS_CAP_HOTPLUG | TACTUS_CAP_CONTACTS | TACTUS_CAP_TEXT,
+    .flags = TACT_CAP_HOTPLUG | TACT_CAP_CONTACTS | TACT_CAP_TEXT,
     .start = x11_start,
     .stop = x11_stop,
     .wake = x11_wake,

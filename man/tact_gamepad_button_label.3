@@ -1,0 +1,26 @@
+.TH TACT_GAMEPAD_BUTTON_LABEL 3 "2026-12-25" "Tactus 1.0.0" "Library Functions Manual"
+.SH NAME
+tact_gamepad_button_label, tact_gamepad_layout,
+TACT_GAMEPAD_LAYOUT_GENERIC, TACT_GAMEPAD_LAYOUT_XBOX,
+TACT_GAMEPAD_LAYOUT_PLAYSTATION, TACT_GAMEPAD_LAYOUT_NINTENDO
+\- layout-specific labels for physical gamepad roles
+.SH SYNOPSIS
+.nf
+.B #include <tactus.h>
+
+const char *tact_gamepad_button_label(
+    tact_control_role role, tact_gamepad_layout layout);
+.fi
+.SH DESCRIPTION
+Returns a static, human-readable label for a physical gamepad role under a
+chosen layout (generic, Xbox, PlayStation, or Nintendo).  For example the
+south face button is A on Xbox, Cross on PlayStation, and B on Nintendo.
+Returns
+.B NULL
+for roles without a label or unknown layouts.  Labels are for display and
+binding hints only; applications should compare semantic physical roles for
+logic.  Backends may expose vendor-specific controls through metadata/HID
+rather than this helper.
+.SH SEE ALSO
+.BR tact_control_info (3),
+.BR tact_device_info (3)

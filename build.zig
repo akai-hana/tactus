@@ -180,6 +180,7 @@ pub fn build(b: *std.Build) void {
         }),
     });
     c_tests.root_module.addIncludePath(b.path("include"));
+    c_tests.root_module.addCMacro("TACTUS_ENABLE_TEST_HOOKS", "1");
     c_tests.root_module.addCSourceFiles(.{
         .files = &.{ "src/tactus.c", "src/tactus_fake.c", "src/tactus_hid.c", "tests/test_tactus.c" },
         .flags = c_flags,
@@ -216,6 +217,7 @@ pub fn build(b: *std.Build) void {
             }),
         });
         uinput_tests.root_module.addIncludePath(b.path("include"));
+        uinput_tests.root_module.addCMacro("TACTUS_ENABLE_TEST_HOOKS", "1");
         uinput_tests.root_module.addCSourceFiles(.{
             .files = &.{ "src/tactus.c", "src/tactus_fake.c", "src/tactus_hid.c", "tests/test_uinput.c" },
             .flags = c_flags,

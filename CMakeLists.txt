@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-project(tactus VERSION 0.3.0 LANGUAGES C)
+project(tactus VERSION 1.0.0 LANGUAGES C)
 
 include(GNUInstallDirs)
 include(CMakePackageConfigHelpers)
@@ -19,6 +19,11 @@ set(TACTUS_SOURCES
     src/tactus_fake.c
     src/tactus_hid.c
 )
+set(TACTUS_PLATFORM_DEFINES "")
+set(TACTUS_PLATFORM_LIBS "")
+set(TACTUS_PC_LIBS "")
+set(TACTUS_PC_CFLAGS "")
+set(TACTUS_CMAKE_DEPS "")
 
 set(TACTUS_BUILT_X11 OFF)
 set(TACTUS_BUILT_EVDEV OFF)
@@ -29,59 +34,14 @@ set(TACTUS_BUILT_MACOS OFF)
 if(WIN32)
     list(APPEND TACTUS_SOURCES src/tactus_win32.c)
     set(TACTUS_BUILT_WIN32 ON)
+    list(APPEND TACTUS_PLATFORM_DEFINES TACTUS_HAS_WIN32=1)
+    list(APPEND TACTUS_PLATFORM_LIBS user32 hid)
+    set(TACTUS_PC_LIBS "-luser32 -lhid")
 elseif(APPLE)
     list(APPEND TACTUS_SOURCES src/tactus_macos.c)
     set(TACTUS_BUILT_MACOS ON)
-elseif(UNIX AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
-    # evdev has no external dependency beyond Linux input headers and pthreads.
-    list(APPEND TACTUS_SOURCES src/tactus_evdev.c)
-    set(TACTUS_BUILT_EVDEV ON)
-endif()
-
-add_library(tactus ${TACTUS_SOURCES})
-add_library(tactus::tactus ALIAS tactus)
-target_compile_features(tactus PUBLIC c_std_11)
-set_target_properties(tactus PROPERTIES
-    C_STANDARD 11
-    C_STANDARD_REQUIRED YES
-    C_EXTENSIONS NO
-    POSITION_INDEPENDENT_CODE ON
-    VERSION ${PROJECT_VERSION}
-    SOVERSION ${PROJECT_VERSION_MAJOR}
-)
-target_compile_definitions(tactus PRIVATE TACTUS_BUILDING_LIBRARY=1)
-if(BUILD_SHARED_LIBS)
-    target_compile_definitions(tactus PUBLIC TACTUS_SHARED=1)
-    if(WIN32)
-        set_target_properties(tactus PROPERTIES WINDOWS_EXPORT_ALL_SYMBOLS ON)
-    endif()
-endif()
-target_include_directories(tactus PUBLIC
-    $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
-    $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>
-)
-if(MSVC)
-    target_compile_options(tactus PUBLIC
-        $<$<COMPILE_LANGUAGE:C>:/std:c11>
-        $<$<COMPILE_LANGUAGE:C>:/experimental:c11atomics>)
-    target_compile_options(tactus PRIVATE /W4)
-else()
-    target_compile_options(tactus PRIVATE -Wall -Wextra -Wpedantic)
-endif()
-
-set(TACTUS_PC_LIBS "")
-set(TACTUS_PC_CFLAGS "")
-if(BUILD_SHARED_LIBS)
-    set(TACTUS_PC_CFLAGS "-DTACTUS_SHARED=1")
-endif()
-set(TACTUS_CMAKE_DEPS "")
-if(WIN32)
-    target_compile_definitions(tactus PRIVATE TACTUS_HAS_WIN32=1)
-    target_link_libraries(tactus PUBLIC user32 hid)
-    set(TACTUS_PC_LIBS "-luser32 -lhid")
-elseif(APPLE)
-    target_compile_definitions(tactus PRIVATE TACTUS_HAS_MACOS=1)
-    target_link_libraries(tactus PUBLIC
+    list(APPEND TACTUS_PLATFORM_DEFINES TACTUS_HAS_MACOS=1)
+    list(APPEND TACTUS_PLATFORM_LIBS
         "-framework IOKit"
         "-framework CoreFoundation"
         "-framework Carbon"
@@ -93,19 +53,22 @@ elseif(APPLE)
     set(TACTUS_PC_LIBS "-framework IOKit -framework CoreFoundation -framework Carbon -framework CoreServices -framework Foundation -framework GameController -lobjc")
 elseif(UNIX)
     find_package(Threads REQUIRED)
-    target_link_libraries(tactus PUBLIC Threads::Threads)
+    list(APPEND TACTUS_PLATFORM_LIBS Threads::Threads)
     set(TACTUS_PC_LIBS "-lpthread")
     string(APPEND TACTUS_CMAKE_DEPS "find_dependency(Threads)\n")
-    if(TACTUS_BUILT_EVDEV)
-        target_compile_definitions(tactus PRIVATE TACTUS_HAS_EVDEV=1)
+    if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+        # evdev has no external dependency beyond Linux input headers and pthreads.
+        list(APPEND TACTUS_SOURCES src/tactus_evdev.c)
+        set(TACTUS_BUILT_EVDEV ON)
+        list(APPEND TACTUS_PLATFORM_DEFINES TACTUS_HAS_EVDEV=1)
     endif()
 
     find_package(X11 QUIET)
     if(X11_FOUND AND TARGET X11::Xi)
-        target_sources(tactus PRIVATE src/tactus_x11.c)
-        target_compile_definitions(tactus PRIVATE TACTUS_HAS_X11=1)
-        target_link_libraries(tactus PUBLIC X11::X11 X11::Xi)
+        list(APPEND TACTUS_SOURCES src/tactus_x11.c)
         set(TACTUS_BUILT_X11 ON)
+        list(APPEND TACTUS_PLATFORM_DEFINES TACTUS_HAS_X11=1)
+        list(APPEND TACTUS_PLATFORM_LIBS X11::X11 X11::Xi)
         set(TACTUS_PC_LIBS "${TACTUS_PC_LIBS} -lX11 -lXi")
         string(APPEND TACTUS_CMAKE_DEPS "find_dependency(X11)\n")
     else()
@@ -118,17 +81,17 @@ elseif(UNIX)
             pkg_check_modules(LIBINPUT QUIET IMPORTED_TARGET libinput>=1.19)
             pkg_check_modules(LIBUDEV QUIET IMPORTED_TARGET libudev)
             if(LIBINPUT_FOUND AND LIBUDEV_FOUND)
-                target_sources(tactus PRIVATE src/tactus_wayland.c)
-                target_compile_definitions(tactus PRIVATE TACTUS_HAS_WAYLAND=1)
+                list(APPEND TACTUS_SOURCES src/tactus_wayland.c)
+                set(TACTUS_BUILT_WAYLAND ON)
+                list(APPEND TACTUS_PLATFORM_DEFINES TACTUS_HAS_WAYLAND=1)
                 if(LIBINPUT_VERSION VERSION_GREATER_EQUAL 1.26)
-                    target_compile_definitions(tactus PRIVATE
+                    list(APPEND TACTUS_PLATFORM_DEFINES
                         TACTUS_LIBINPUT_HAS_BUSTYPE=1)
                 endif()
-                target_link_libraries(tactus PUBLIC
+                list(APPEND TACTUS_PLATFORM_LIBS
                     PkgConfig::LIBINPUT
                     PkgConfig::LIBUDEV
                 )
-                set(TACTUS_BUILT_WAYLAND ON)
                 set(TACTUS_PC_LIBS "${TACTUS_PC_LIBS} -linput -ludev")
                 string(APPEND TACTUS_CMAKE_DEPS
                     "find_dependency(PkgConfig)\n"
@@ -142,6 +105,64 @@ elseif(UNIX)
             message(STATUS "Tactus: pkg-config not found; Wayland backend disabled")
         endif()
     endif()
+endif()
+
+if(BUILD_SHARED_LIBS)
+    set(TACTUS_PC_CFLAGS "-DTACT_SHARED=1")
+endif()
+
+function(tactus_apply_target_settings target)
+    target_compile_features(${target} PUBLIC c_std_11)
+    set_target_properties(${target} PROPERTIES
+        C_STANDARD 11
+        C_STANDARD_REQUIRED YES
+        C_EXTENSIONS NO
+        POSITION_INDEPENDENT_CODE ON
+        C_VISIBILITY_PRESET hidden
+        VISIBILITY_INLINES_HIDDEN YES
+    )
+    target_include_directories(${target} PUBLIC
+        $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
+        $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>
+    )
+    if(MSVC)
+        target_compile_options(${target} PUBLIC
+            $<$<COMPILE_LANGUAGE:C>:/std:c11>
+            $<$<COMPILE_LANGUAGE:C>:/experimental:c11atomics>)
+        target_compile_options(${target} PRIVATE /W4)
+    else()
+        target_compile_options(${target} PRIVATE -Wall -Wextra -Wpedantic)
+    endif()
+endfunction()
+
+add_library(tactus ${TACTUS_SOURCES})
+add_library(tactus::tactus ALIAS tactus)
+tactus_apply_target_settings(tactus)
+set_target_properties(tactus PROPERTIES
+    VERSION ${PROJECT_VERSION}
+    SOVERSION ${PROJECT_VERSION_MAJOR}
+)
+target_compile_definitions(tactus PRIVATE
+    TACT_BUILDING_LIBRARY=1
+    ${TACTUS_PLATFORM_DEFINES}
+)
+if(BUILD_SHARED_LIBS)
+    target_compile_definitions(tactus PUBLIC TACT_SHARED=1)
+endif()
+target_link_libraries(tactus PUBLIC ${TACTUS_PLATFORM_LIBS})
+
+if(TACTUS_BUILD_TESTS OR TACTUS_BUILD_FUZZ OR TACTUS_BUILD_BENCH)
+    # Tests and harnesses exercise internal contracts and test-only clock
+    # hooks, so they link a non-installed static library rather than the
+    # installed production shared library.
+    add_library(tactus_testlib STATIC ${TACTUS_SOURCES})
+    tactus_apply_target_settings(tactus_testlib)
+    target_compile_definitions(tactus_testlib PRIVATE
+        TACT_BUILDING_LIBRARY=1
+        TACTUS_ENABLE_TEST_HOOKS=1
+        ${TACTUS_PLATFORM_DEFINES}
+    )
+    target_link_libraries(tactus_testlib PUBLIC ${TACTUS_PLATFORM_LIBS})
 endif()
 
 if(WIN32)
@@ -215,7 +236,10 @@ endif()
 if(TACTUS_BUILD_TESTS)
     enable_testing()
     add_executable(test_tactus tests/test_tactus.c)
-    target_link_libraries(test_tactus PRIVATE tactus)
+    target_link_libraries(test_tactus PRIVATE tactus_testlib)
+    target_compile_definitions(test_tactus PRIVATE
+        TACTUS_ENABLE_TEST_HOOKS=1
+    )
     if(TACTUS_BUILT_WIN32)
         target_compile_definitions(test_tactus PRIVATE TACTUS_HAS_WIN32=1)
     endif()
@@ -235,8 +259,11 @@ if(TACTUS_BUILD_TESTS)
 
     if(TACTUS_BUILT_EVDEV)
         add_executable(test_uinput tests/test_uinput.c)
-        target_link_libraries(test_uinput PRIVATE tactus)
-        target_compile_definitions(test_uinput PRIVATE TACTUS_HAS_EVDEV=1)
+        target_link_libraries(test_uinput PRIVATE tactus_testlib)
+        target_compile_definitions(test_uinput PRIVATE
+            TACTUS_ENABLE_TEST_HOOKS=1
+            TACTUS_HAS_EVDEV=1
+        )
         if(NOT MSVC)
             target_compile_options(test_uinput PRIVATE -Wall -Wextra -Wpedantic)
         endif()
@@ -247,7 +274,8 @@ endif()
 
 if(TACTUS_BUILD_FUZZ)
     add_executable(fuzz_tactus tests/fuzz_tactus.c)
-    target_link_libraries(fuzz_tactus PRIVATE tactus)
+    target_link_libraries(fuzz_tactus PRIVATE tactus_testlib)
+    target_compile_definitions(fuzz_tactus PRIVATE TACTUS_ENABLE_TEST_HOOKS=1)
     if(NOT MSVC)
         target_compile_options(fuzz_tactus PRIVATE -Wall -Wextra -Wpedantic)
     endif()
@@ -257,7 +285,8 @@ endif()
 
 if(TACTUS_BUILD_BENCH)
     add_executable(bench_tactus tests/bench_tactus.c)
-    target_link_libraries(bench_tactus PRIVATE tactus)
+    target_link_libraries(bench_tactus PRIVATE tactus_testlib)
+    target_compile_definitions(bench_tactus PRIVATE TACTUS_ENABLE_TEST_HOOKS=1)
     if(NOT MSVC)
         target_compile_options(bench_tactus PRIVATE -Wall -Wextra -Wpedantic)
     endif()
@@ -274,6 +303,14 @@ if(TACTUS_BUILD_TESTS)
                 "${CMAKE_CURRENT_SOURCE_DIR}/include/tactus.h"
                 "${CMAKE_CURRENT_SOURCE_DIR}/man"
         )
+        if(BUILD_SHARED_LIBS AND UNIX)
+            add_test(NAME test_abi_exports
+                COMMAND "${Python3_EXECUTABLE}"
+                    "${CMAKE_CURRENT_SOURCE_DIR}/tools/check_exports.py"
+                    "${CMAKE_CURRENT_SOURCE_DIR}/include/tactus.h"
+                    "$<TARGET_FILE:tactus>"
+            )
+        endif()
     endif()
     find_program(TACTUS_MANDOC_EXECUTABLE mandoc)
     if(TACTUS_MANDOC_EXECUTABLE AND TACTUS_MAN_PAGES)

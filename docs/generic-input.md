@@ -9,45 +9,45 @@ current platform limitations.
 
 The public contract is declared in [`include/tactus.h`](../include/tactus.h)
 and documented in the section 3 manual pages.  Backend behavior below
-describes Tactus 0.3.0; platform boundaries are listed at the end.
+describes Tactus 1.0.0; platform boundaries are listed at the end.
 
 ## Model and metadata
 
-A `tactus_device_info` is a snapshot of one logical device as the backend
+A `tact_device_info` is a snapshot of one logical device as the backend
 exposes it.  It may represent a composite OS device, a single HID collection,
 a kernel input node, or a virtual device.  `device_id` is nonzero and
 session-local.  `class_flags` are hints (`KEYBOARD`, `POINTER`, `GAMEPAD`,
 `JOYSTICK`, `MULTI_AXIS`, `TABLET`, `MEDIA`, `SWITCH`, `OTHER`) and do not
 replace control metadata.
 
-Devices may also advertise writable outputs in `tactus_device_info.outputs`
-(`tactus_output_info` entries with one-based `id`, `kind`, ranges, HID/native
+Devices may also advertise writable outputs in `tact_device_info.outputs`
+(`tact_output_info` entries with one-based `id`, `kind`, ranges, HID/native
 aliases, optional exact `report_size`, and a name).  Output writes are
 asynchronous best-effort commands executed on the backend input thread.
 
-Events are plain `tactus_event` records.  In addition to scalar
-control/axis values, `tactus_event.data` is a union holding:
+Events are plain `tact_event` records.  In addition to scalar
+control/axis values, `tact_event.data` is a union holding:
 
 | Event type | Payload | Units |
 |---|---|---|
-| `TACTUS_EVENT_CONTACT` (5) | `data.contact` (`tactus_contact_event`) | `x`/`y`/`pressure` in `0..FULL_SCALE`; `tilt_x`/`tilt_y` in `-FULL_SCALE..FULL_SCALE`; phases BEGIN/UPDATE/END/CANCEL; tool finger/pen/eraser/palm/unknown. |
-| `TACTUS_EVENT_GESTURE` (6) | `data.gesture` (`tactus_gesture_event`) | `kind` also copied to `event.value`; `x`/`y`/`delta_x`/`delta_y` and scale use `FULL_SCALE` as 1.0; rotation is millidegrees; `fingers` is the contact count. |
-| `TACTUS_EVENT_TEXT` (7) | `data.codepoint` | One valid Unicode scalar value (never zero or a surrogate).  Platform dead-key composition is applied by backends that offer `TACTUS_CAP_TEXT`; full IME/composition stays with the focused application. |
+| `TACT_EVENT_CONTACT` (5) | `data.contact` (`tact_contact_event`) | `x`/`y`/`pressure` in `0..FULL_SCALE`; `tilt_x`/`tilt_y` in `-FULL_SCALE..FULL_SCALE`; phases BEGIN/UPDATE/END/CANCEL; tool finger/pen/eraser/palm/unknown. |
+| `TACT_EVENT_GESTURE` (6) | `data.gesture` (`tact_gesture_event`) | `kind` also copied to `event.value`; `x`/`y`/`delta_x`/`delta_y` and scale use `FULL_SCALE` as 1.0; rotation is millidegrees; `fingers` is the contact count. |
+| `TACT_EVENT_TEXT` (7) | `data.codepoint` | One valid Unicode scalar value (never zero or a surrogate).  Platform dead-key composition is applied by backends that offer `TACT_CAP_TEXT`; full IME/composition stays with the focused application. |
 
 Contact lifecycle is device-local: a contact ID starts with BEGIN, may receive
 UPDATEs, and finishes with END or CANCEL.  Capture loss and device removal
 synthesize CANCEL events for active contacts with
-`TACTUS_EVENT_FLAG_SYNTHETIC`.  A device's `max_contacts` gives the supported
+`TACT_EVENT_FLAG_SYNTHETIC`.  A device's `max_contacts` gives the supported
 simultaneous contact slots (core cap 64).
 
-Each `tactus_control_info` describes one addressable control:
+Each `tact_control_info` describes one addressable control:
 
 | Field | Meaning |
 |---|---|
 | `id` | Dense device-local ID starting at 1; stable while connected and not reused on that device. |
 | `kind` | `BUTTON` (1), `SWITCH` (2), `HAT` (3), `RELATIVE_AXIS` (4), or `ABSOLUTE_AXIS` (5). |
-| `flags` | `TACTUS_CONTROL_FLAG_VALUE_VALID` when the snapshot `value` is known; `TACTUS_CONTROL_FLAG_BIPOLAR` on signed absolute axes. |
-| `role` | Portable semantic role, or `TACTUS_ROLE_NONE` for an arbitrary or unmapped control. |
+| `flags` | `TACT_CONTROL_FLAG_VALUE_VALID` when the snapshot `value` is known; `TACT_CONTROL_FLAG_BIPOLAR` on signed absolute axes. |
+| `role` | Portable semantic role, or `TACT_ROLE_NONE` for an arbitrary or unmapped control. |
 | `usage_page`, `usage` | Optional USB HID usage alias, big-usage style page and usage numbers; zero means unavailable. |
 | `native_type`, `native_code` | Backend-native identifiers for deduplication and binding arbitrary controls. |
 | `min_value`, `max_value` | Declared value range. |
@@ -55,9 +55,9 @@ Each `tactus_control_info` describes one addressable control:
 | `value` | Last accepted value known to the core. |
 | `name`, `unit` | Diagnostic/UI strings only; never binding identifiers. |
 
-`tactus_find_control_by_role` returns the first control with the requested
-role, including a `TACTUS_ROLE_NONE` control when asked for `NONE`.
-`tactus_find_device(devices, 0)` and `tactus_find_control(device, 0)` return
+`tact_find_control_by_role` returns the first control with the requested
+role, including a `TACT_ROLE_NONE` control when asked for `NONE`.
+`tact_find_device(devices, 0)` and `tact_find_control(device, 0)` return
 `NULL`.  Device and control IDs are opaque; do not persist them across runs or
 treat them as product identifiers.
 
@@ -69,15 +69,15 @@ treat them as product identifiers.
 | Switch | Persistent `0`/`1` state.  Switches are not neutralized when capture is lost. |
 | Hat | `0` neutral, then `1..8` clockwise from north: N, NE, E, SE, S, SW, W, NW. |
 | Relative axis | Raw integer delta in the unit declared by metadata.  Relative values are never stored in snapshots. |
-| Absolute axis | Normalized fixed-point value: `[-TACTUS_AXIS_FULL_SCALE, +TACTUS_AXIS_FULL_SCALE]` when `BIPOLAR` is set, otherwise `[0, TACTUS_AXIS_FULL_SCALE]`. |
+| Absolute axis | Normalized fixed-point value: `[-TACT_AXIS_FULL_SCALE, +TACT_AXIS_FULL_SCALE]` when `BIPOLAR` is set, otherwise `[0, TACT_AXIS_FULL_SCALE]`. |
 
-`TACTUS_AXIS_FULL_SCALE` is `1073741824` (`1 << 30`).  Pointer counts and
+`TACT_AXIS_FULL_SCALE` is `1073741824` (`1 << 30`).  Pointer counts and
 wheel units are otherwise preserved: wheels use 120 units per detent where the
 backend reports standard wheel data, and high-resolution/continuous sources
 stay in their native units when no detent size is known.
 
-Buttons, switches, and hats are carried by `TACTUS_EVENT_CONTROL`; relative
-and absolute axes are carried by `TACTUS_EVENT_AXIS`.  Multi-control OS reports
+Buttons, switches, and hats are carried by `TACT_EVENT_CONTROL`; relative
+and absolute axes are carried by `TACT_EVENT_AXIS`.  Multi-control OS reports
 share `timestamp_ns` and a per-device `frame`; `frame` starts at 1 for the
 first submitted frame on a device and may wrap.  Topology and synthetic
 neutralization events use `frame = 0`.  A timestamp records when Tactus read
@@ -132,9 +132,9 @@ Examples:
 | 32767 | -32768..32767 | -1073741824..1073741824 | 1073741824 |
 
 For a bipolar logical range (`lmin < 0 < lmax`) the control carries
-`TACTUS_CONTROL_FLAG_BIPOLAR` and the target is
-`[-TACTUS_AXIS_FULL_SCALE, +TACTUS_AXIS_FULL_SCALE]`.  Otherwise the target is
-`[0, TACTUS_AXIS_FULL_SCALE]`.  A device's physical rest position is not
+`TACT_CONTROL_FLAG_BIPOLAR` and the target is
+`[-TACT_AXIS_FULL_SCALE, +TACT_AXIS_FULL_SCALE]`.  Otherwise the target is
+`[0, TACT_AXIS_FULL_SCALE]`.  A device's physical rest position is not
 guaranteed to normalize to zero when the device's logical range is asymmetric
 or imperfectly centered; applications may calibrate from metadata and observed
 values.
@@ -155,7 +155,7 @@ session/permission handling, and native output transport.
 ## Semantic roles
 
 Role constants are stable numeric enum values used directly in events and
-control metadata.  `TACTUS_ROLE_NONE` (0) means no portable semantic label is
+control metadata.  `TACT_ROLE_NONE` (0) means no portable semantic label is
 assigned; use `control_id`, HID usage, or native metadata.  Roles describe
 physical controls, not active-layout symbols.
 
@@ -188,7 +188,7 @@ Header: `physical keyboard identity` / anchor:
 
 Keyboard identity is physical and layout independent.  For example, the key
 at the US-QWERTY `Q` position (USB HID usage `0x14`) reports
-`TACTUS_ROLE_KEY_Q` even on an AZERTY or Dvorak layout; it is not translated
+`TACT_ROLE_KEY_Q` even on an AZERTY or Dvorak layout; it is not translated
 to the character printed on the active layout.  Text composition, IME, dead
 keys, and character input belong to the platform/application.
 
@@ -219,7 +219,7 @@ Windows standard raw keyboards additionally map `VK_OEM_102` (scan code `0x56`)
 to `BACKSLASH`; macOS and Windows HID keyboard collections treat both
 usages `0x31` and `0x64` as the physical `BACKSLASH` role, while `0x32`
 (non-US `#`) has no role.  Mapping-table entries without a trustworthy
-standard role return `TACTUS_ROLE_NONE` rather than guessing.
+standard role return `TACT_ROLE_NONE` rather than guessing.
 
 ### Per-backend keyboard identity
 
@@ -236,7 +236,7 @@ Windows physical mapping also folds media VKeys (`VK_MEDIA_*`,
 corresponding `KEY_PLAYPAUSE`, `KEY_PLAY`, `KEY_PLAYCD`, `KEY_STOP`,
 `KEY_STOPCD`, `KEY_NEXTSONG`, `KEY_PREVIOUSSONG`, `KEY_VOLUMEUP`,
 `KEY_VOLUMEDOWN`, and `KEY_MUTE` codes.  On all platforms, a key without a
-listed role remains a generic/native control with `TACTUS_ROLE_NONE` when the
+listed role remains a generic/native control with `TACT_ROLE_NONE` when the
 backend exposes it.
 
 ### Backend metadata conventions
@@ -330,7 +330,7 @@ and exposed as gamepad devices.
 | macOS | `HOTPLUG \| CONTACTS \| TEXT \| OUTPUT` | IOHIDManager device matching/removal callbacks; GameController polling | None | Input Monitoring permission required on 10.15+ (older macOS runs without that check); no gestures, rumble, or AppKit-only devices |
 | fake | `HOTPLUG \| STATE_QUERY \| CONTACTS \| GESTURES \| TEXT \| OUTPUT` | Deterministic test commands | Explicit resync command | Test-only; never selected by `AUTO` |
 
-Backend selection is fixed per handle.  `TACTUS_BACKEND_AUTO` chooses the
+Backend selection is fixed per handle.  `TACT_BACKEND_AUTO` chooses the
 platform native backend on Windows/macOS; on Linux/Unix it chooses Wayland
 when `WAYLAND_DISPLAY` is set and Wayland is compiled, else X11 when `DISPLAY`
 is set and X11 is compiled, else evdev when compiled, then Wayland, then X11.
@@ -340,7 +340,7 @@ chosen one fails to initialize.
 ## Ownership, threading, and core semantics
 
 - **Capture:** live control/axis input is accepted only while
-  `tactus_set_capture(input, focused, captured)` has both arguments nonzero.
+  `tact_set_capture(input, focused, captured)` has both arguments nonzero.
   Topology events are delivered regardless.  Entering capture flushes stale
   backend input and, when the backend advertises `STATE_QUERY`, emits current
   state with `SYNTHETIC | RESYNC`.  Leaving capture emits `SYNTHETIC` neutral
@@ -351,12 +351,12 @@ chosen one fails to initialize.
   flush and resync.
 - **Device removal:** if capture is active, neutralization precedes removal
   from snapshots and `DEVICE_REMOVED`; otherwise only removal is emitted.
-  `tactus_destroy` joins the input thread and frees remaining registry
+  `tact_destroy` joins the input thread and frees remaining registry
   entries without emitting `DEVICE_REMOVED` events.
-- **Snapshots:** `tactus_load_devices` returns an owned deep copy (free with
-  `tactus_unload_devices`); snapshot control values update when accepted input
-  enters the core, before events are drained.  `tactus_find_device` and
-  `tactus_find_control` return `NULL` for ID zero.
+- **Snapshots:** `tact_load_devices` returns an owned deep copy (free with
+  `tact_unload_devices`); snapshot control values update when accepted input
+  enters the core, before events are drained.  `tact_find_device` and
+  `tact_find_control` return `NULL` for ID zero.
 - **Snapshots and hotplug:** a device is registered before `DEVICE_ADDED` is
   published; removal unregisters it before/around `DEVICE_REMOVED` so stale
   IDs are unambiguous. Backend startup publishes `DEVICE_ADDED` only after
@@ -369,48 +369,48 @@ chosen one fails to initialize.
 - **Ring/overflow:** the SPSC ring holds 2048 events; 512 slots are reserved
   for topology, synthetic, and resync traffic.  Ordinary input stops being
   accepted at 1536 ordinary events and is counted by
-  `tactus_dropped_count`; critical events may use the reserve and are
+  `tact_dropped_count`; critical events may use the reserve and are
   dropped/counted only if all 2048 slots are full.  Reload snapshots when the
   drop count changes.
 - **Threading:** create/destroy from one owner at startup/shutdown;
-  `tactus_set_capture` from one controlling thread (serialize concurrent calls
-  yourself); `tactus_drain` from one consumer thread; `tactus_load_devices`
+  `tact_set_capture` from one controlling thread (serialize concurrent calls
+  yourself); `tact_drain` from one consumer thread; `tact_load_devices`
   and snapshot access/free from any thread; capabilities, dropped count, and
-  `tactus_now_ns` from any thread.  Destroying a handle joins the input
+  `tact_now_ns` from any thread.  Destroying a handle joins the input
   thread, frees remaining registry entries without publishing removal events,
   and does not invalidate already-loaded snapshots; stop the consumer first.
-- **NULL handling:** `tactus_create` returns `NULL` for allocation failure or
-  an invalid/uncompiled explicit backend; `tactus_set_capture` returns `-1`
-  for `NULL` and `0` otherwise; `tactus_drain` returns `0` for `NULL`/zero
-  capacity; `tactus_unload_devices(NULL)` and `tactus_destroy(NULL)` are
+- **NULL handling:** `tact_create` returns `NULL` for allocation failure or
+  an invalid/uncompiled explicit backend; `tact_set_capture` returns `-1`
+  for `NULL` and `0` otherwise; `tact_drain` returns `0` for `NULL`/zero
+  capacity; `tact_unload_devices(NULL)` and `tact_destroy(NULL)` are
   no-ops.
 
 ## Contacts, gestures, text, outputs, and labels
 
-Tactus 0.3.0 exposes the previously deferred surfaces through backend-gated
+Tactus 1.0.0 exposes the previously deferred surfaces through backend-gated
 capability flags:
 
-- `TACTUS_CAP_CONTACTS` and `TACTUS_CAP_GESTURES` are advertised only by
+- `TACT_CAP_CONTACTS` and `TACT_CAP_GESTURES` are advertised only by
   backends that translate native touch/gesture or digitizer contact data.
   Backends without a native gesture protocol leave gesture events disabled
   rather than guessing.  Unsupported devices are skipped cleanly.
-- `TACTUS_CAP_TEXT` is advertised only where the backend translates physical
+- `TACT_CAP_TEXT` is advertised only where the backend translates physical
   keys through the active platform layout, including platform dead-key state
   (X11, Win32, and macOS).  Text is emitted as one Unicode scalar per
-  `TACTUS_EVENT_TEXT` event, including surrogate-pair decoding on Windows and
+  `TACT_EVENT_TEXT` event, including surrogate-pair decoding on Windows and
   macOS.  Full IME candidate/composition handling cannot be owned by a
   headless raw-input transport and remains with the focused application.
   Backends without layout translation (evdev and Wayland) continue to expose
   physical roles only.
-- `TACTUS_CAP_OUTPUT` is advertised only when a backend implements
-  asynchronous device output operations.  `tactus_set_output` writes declared
-  LED/scalar outputs, `tactus_rumble` queues force-feedback intensity/duration,
-  and `tactus_send_output_report` sends declared feature/output reports with
+- `TACT_CAP_OUTPUT` is advertised only when a backend implements
+  asynchronous device output operations.  `tact_set_output` writes declared
+  LED/scalar outputs, `tact_rumble` queues force-feedback intensity/duration,
+  and `tact_send_output_report` sends declared feature/output reports with
   exact `report_size` validation.  Requests are queued to the input thread and
   are best effort; hardware/backend failures after queuing are not reported
   synchronously.  Outputs that a device or OS does not expose are absent from
   device metadata and rejected by the public API.
-- `tactus_gamepad_button_label(role, layout)` is a headless display helper
+- `tact_gamepad_button_label(role, layout)` is a headless display helper
   independent of backend metadata.  It returns layout-specific labels for
   standard gamepad roles (generic, Xbox, PlayStation, Nintendo) or `NULL` for
   roles/layouts without a label; applications should still compare physical

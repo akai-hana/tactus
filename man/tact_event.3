@@ -1,0 +1,333 @@
+.TH TACT_EVENT 3 "2026-12-24" "Tactus 1.0.0" "Library Functions Manual"
+.SH NAME
+tact_event, tact_event_type, TACT_EVENT_DEVICE_ADDED,
+TACT_EVENT_DEVICE_REMOVED, TACT_EVENT_CONTROL, TACT_EVENT_AXIS,
+TACT_EVENT_FLAG_SYNTHETIC, TACT_EVENT_FLAG_RESYNC,
+tact_event_is_device_added, tact_event_is_device_removed,
+tact_event_is_control, tact_event_is_axis, tact_event_is_synthetic,
+tact_event_is_resync, TACT_EVENT_CONTACT, TACT_EVENT_GESTURE,
+TACT_EVENT_TEXT, tact_event_is_contact, tact_event_is_gesture,
+tact_event_is_text, tact_event_data \- input event values, types, flags,
+payloads, and helpers
+.SH SYNOPSIS
+.nf
+.B #include <tactus.h>
+
+typedef struct tact_event {
+    uint64_t timestamp_ns;
+    uint32_t type;
+    uint32_t flags;
+    uint32_t device_id;
+    uint32_t control_id;
+    tact_control_role role;
+    int32_t value;
+    uint32_t frame;
+    tact_event_data data;
+} tact_event;
+
+int tact_event_is_device_added(const tact_event *event);
+int tact_event_is_device_removed(const tact_event *event);
+int tact_event_is_control(const tact_event *event);
+int tact_event_is_axis(const tact_event *event);
+int tact_event_is_synthetic(const tact_event *event);
+int tact_event_is_resync(const tact_event *event);
+int tact_event_is_contact(const tact_event *event);
+int tact_event_is_gesture(const tact_event *event);
+int tact_event_is_text(const tact_event *event);
+.fi
+.SH DESCRIPTION
+A
+.I tact_event
+is a plain scalar value returned by
+.BR tact_drain (3).
+It describes either a device topology change or one scalar control/axis
+observation.  Events are values: copying or storing a
+.I tact_event
+copies all of its fields, and no event owns allocated memory.
+.PP
+The
+.I type
+field holds one of the
+.I tact_event_type
+values:
+.TP
+.B TACT_EVENT_DEVICE_ADDED
+Value 1.  A device became available and is visible in device snapshots.  The
+event carries the new
+.I device_id
+; control fields are zero and
+.I flags
+is zero.
+.TP
+.B TACT_EVENT_DEVICE_REMOVED
+Value 2.  A device disappeared.  Its
+.I device_id
+is reported; the device has already been removed from snapshots and no later
+live events are emitted for it.  When capture was active, synthetic
+neutralization events for its controls are emitted before this event.
+.TP
+.B TACT_EVENT_CONTROL
+Value 3.  A discrete control event for a button, switch, or hat.  The event
+identifies the device and control and carries a scalar
+.IR value .
+.TP
+.B TACT_EVENT_AXIS
+Value 4.  A scalar axis event for a relative or absolute axis control.
+.TP
+.B TACT_EVENT_CONTACT
+Value 5.  A touch or pen contact lifecycle event.  The payload is in
+.IR data.contact ;
+coordinates and pressure are fixed-point
+0 through
+.BR TACT_AXIS_FULL_SCALE ,
+and tilt is signed
+.BR \-TACT_AXIS_FULL_SCALE " through " TACT_AXIS_FULL_SCALE .
+Capture loss and device removal synthesize CANCEL events with the
+.B TACT_EVENT_FLAG_SYNTHETIC
+flag for active contacts.
+.TP
+.B TACT_EVENT_GESTURE
+Value 6.  A recognized gesture phase.  The payload is in
+.IR data.gesture ;
+.I value
+duplicates the gesture kind.
+.TP
+.B TACT_EVENT_TEXT
+Value 7.  One Unicode scalar value in
+.I data.codepoint
+from platform layout/dead-key translation where the backend supports it; full
+IME composition remains with the focused application.
+.PP
+The
+.I flags
+field is a bitmask:
+.TP
+.B TACT_EVENT_FLAG_SYNTHETIC
+Value
+.BR "1u << 0" .
+The event was synthesized by Tactus (capture-release neutralization, device
+removal neutralization, state query, or dropped-report recovery) rather than
+read directly from a live report.  Synthetic events are critical traffic and
+may use the ring reserve.
+.TP
+.B TACT_EVENT_FLAG_RESYNC
+Value
+.BR "1u << 1" .
+The event is part of a frame that resynchronizes known control state, such as
+capture-entry state query or backend dropped-report recovery.  Emitted resync
+events also carry
+.B TACT_EVENT_FLAG_SYNTHETIC
+(core frame submission adds it when needed).  Resync traffic is critical.
+.PP
+The fields of
+.I tact_event
+are:
+.TP
+.I timestamp_ns
+Monotonic timestamp in nanoseconds from the same clock as
+.BR tact_now_ns (3).
+All events from one backend report/frame share a timestamp.  Synthetic and
+topology events carry the time they were emitted.  The value records when
+Tactus read or synthesized the event, not a device-supplied timestamp.
+.TP
+.I type
+One of the
+.I tact_event_type
+values above.
+.TP
+.I flags
+Zero or a bitwise OR of
+.B TACT_EVENT_FLAG_SYNTHETIC
+and
+.BR TACT_EVENT_FLAG_RESYNC .
+Unknown bits must be ignored by callers.
+.TP
+.I device_id
+Non-zero session-scoped device identifier matching
+.I tact_device_info.id
+and
+.BR tact_find_device (3).
+Device IDs are not stable across sessions and are not product identities.
+.TP
+.I control_id
+Zero for device addition/removal events.  For control and axis events, the
+device-local one-based control identifier matching
+.I tact_control_info.id
+and
+.BR tact_find_control (3).
+It is opaque outside its device.
+.TP
+.I role
+The semantic
+.I tact_control_role
+of the control.  It is
+.B TACT_ROLE_NONE
+for topology events and for controls without a trustworthy standard role.
+Standard controls let applications compare
+.I role
+directly with
+.B TACT_ROLE_*
+constants; roles describe physical controls, never active-layout
+translated symbols.  See
+.BR tact_control_info (3).
+.TP
+.I value
+Signed scalar observation.  For
+.B TACT_EVENT_CONTROL
+events: button and switch values are 0 (up/off) or 1 (down/on); hat values
+are 0 neutral, then 1 through 8 clockwise from north (N, NE, E, SE, S, SW, W,
+NW).  For
+.B TACT_EVENT_AXIS
+events: a relative axis carries a raw signed integer delta in the unit
+described by control metadata (for example pointer counts or wheel units with
+120 per detent); an absolute axis carries a normalized fixed-point value in
+.BR \-TACT_AXIS_FULL_SCALE " through " TACT_AXIS_FULL_SCALE
+when
+.B TACT_CONTROL_FLAG_BIPOLAR
+is set, or 0 through
+.B TACT_AXIS_FULL_SCALE
+when unilateral.  Tactus applies no deadzone to absolute axes.  Topology events
+have value zero.
+.TP
+.I frame
+Per-device frame sequence number for live and resync report frames.  Events
+from the same backend report share the same
+.I frame
+and
+.I timestamp_ns
+on that device; sequence values start at one, advance per frame, wrap skipping
+zero, and are independent per device.  Device topology events and synthetic
+neutralization events have frame zero.
+.TP
+.I data
+Union
+.I tact_event_data
+holding
+.I contact
+for CONTACT events,
+.I gesture
+for GESTURE events, or
+.I codepoint
+for TEXT events.  Other event types leave it unspecified and callers should
+ignore it.  See
+.BR tact_contact_event (3)
+and
+.BR tact_gesture_event (3).
+.PP
+The helper functions are small static-inline predicates.  Each accepts a
+possibly
+.B NULL
+.I event
+pointer and returns a non-zero integer when the predicate is true and zero
+otherwise; passing
+.B NULL
+returns zero rather than dereferencing it.
+.TP
+.BR tact_event_is_device_added ()
+True when
+.IR event->type
+is
+.BR TACT_EVENT_DEVICE_ADDED .
+.TP
+.BR tact_event_is_device_removed ()
+True when
+.IR event->type
+is
+.BR TACT_EVENT_DEVICE_REMOVED .
+.TP
+.BR tact_event_is_control ()
+True when
+.IR event->type
+is
+.BR TACT_EVENT_CONTROL .
+.TP
+.BR tact_event_is_axis ()
+True when
+.IR event->type
+is
+.BR TACT_EVENT_AXIS .
+.TP
+.BR tact_event_is_synthetic ()
+True when
+.I event->flags
+includes
+.BR TACT_EVENT_FLAG_SYNTHETIC .
+.TP
+.BR tact_event_is_resync ()
+True when
+.I event->flags
+includes
+.BR TACT_EVENT_FLAG_RESYNC .
+.TP
+.BR tact_event_is_contact ()
+True when
+.IR event->type
+is
+.BR TACT_EVENT_CONTACT .
+.TP
+.BR tact_event_is_gesture ()
+True when
+.IR event->type
+is
+.BR TACT_EVENT_GESTURE .
+.TP
+.BR tact_event_is_text ()
+True when
+.IR event->type
+is
+.BR TACT_EVENT_TEXT .
+.SH RETURN VALUE
+The helper functions return a non-zero integer (truth value) for a matching
+non-NULL event and zero for a non-matching or
+.B NULL
+event.  They have no side effects and do not allocate.
+.SH ERRORS
+Events and helpers do not set errno and cannot fail.  Helpers handle
+.B NULL
+by returning zero.  Event production overflow and invalid argument handling
+belong to
+.BR tact_drain (3)
+and
+.BR tact_dropped_count (3).
+.SH BEHAVIOR
+Events are produced and drained in production order, oldest first, with the
+ring's reserved traffic never overwritten by ordinary bursts.  For a device
+addition, snapshots include the device before its addition event is emitted.
+For a removal while capture is active, synthetic neutral events for valid,
+non-neutral controls are emitted in control order before
+.BR TACT_EVENT_DEVICE_REMOVED .
+Topology events are delivered even while capture is inactive.  Live control
+and axis events are discarded while capture is inactive; re-entering capture
+may emit resync frames when the backend supports state queries.
+.PP
+A backend that loses reported input (for example after an evdev dropped
+synchronization report) discards stale data and emits a resync frame carrying
+.BR TACT_EVENT_FLAG_RESYNC | TACT_EVENT_FLAG_SYNTHETIC
+for currently known values.  Capture release emits only synthetic
+neutralization for valid non-neutral buttons, hats, and absolute axes;
+switches keep their physical value, relative axes are never neutralized, and
+already-neutral controls produce no duplicate event.  A consumer must not
+assume that every queued event corresponds to a currently present device,
+because removal events can lag the snapshot registry; drain topology events
+in order with control events.
+.PP
+The raw-transport boundary and physical keyboard identity are described in
+.BR tact (3).
+.SH THREADING
+.I tact_event
+values copied out by
+.BR tact_drain (3)
+are caller-owned plain data and may be used from any thread without library
+synchronization.  The static-inline helpers are reentrant and safe from any
+thread when given a valid or
+.B NULL
+pointer; they do not access a handle.  Only the single consumer thread may
+drain events from a given handle.  The caller must ensure an event pointer
+passed to a helper remains alive for the call.
+.SH SEE ALSO
+.BR tact (3),
+.BR tact_drain (3),
+.BR tact_now_ns (3),
+.BR tact_control_info (3),
+.BR tact_device_info (3),
+.BR tact_set_capture (3)

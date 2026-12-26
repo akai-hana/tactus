@@ -52,9 +52,9 @@ $0 == ".SH EXAMPLE" { in_example=1; next }
 in_example && $0 == ".nf" { in_code=1; next }
 in_code && $0 == ".fi" { exit }
 in_code { print }
-' "$src_dir/man/tactus.3" | sed 's/\\\\/\\/g' > "$man_src"
+' "$src_dir/man/tact.3" | sed 's/\\\\/\\/g' > "$man_src"
 if ! grep -q 'int main' "$man_src"; then
-    echo "install smoke: failed to extract man/tactus.3 example" >&2
+    echo "install smoke: failed to extract man/tact.3 example" >&2
     exit 1
 fi
 
@@ -92,17 +92,17 @@ cmake -S "$work_dir/consumer" -B "$work_dir/consumer-build" \
     -DCMAKE_PREFIX_PATH="$prefix" >/dev/null
 cmake --build "$work_dir/consumer-build" >/dev/null
 
-man_root=$(find "$prefix" -path '*/man3/tactus.3' -type f | head -n 1)
+man_root=$(find "$prefix" -path '*/man3/tact.3' -type f | head -n 1)
 if [ -z "$man_root" ]; then
-    echo "install smoke: installed man/tactus.3 not found" >&2
+    echo "install smoke: installed man/tact.3 not found" >&2
     exit 1
 fi
 if command -v c++ >/dev/null 2>&1; then
     cat > "$work_dir/header_check.cpp" <<'EOF'
 #include <tactus.h>
 int main() {
-    tactus *input = tactus_create(TACTUS_BACKEND_NONE);
-    if (input) tactus_destroy(input);
+    tact *input = tact_create(TACT_BACKEND_NONE);
+    if (input) tact_destroy(input);
     return 0;
 }
 EOF
@@ -114,7 +114,7 @@ man_prefix=$(dirname "$man_dir")
 echo "install smoke: installed man page at $man_root"
 
 if command -v man >/dev/null 2>&1; then
-    MANPATH="$man_prefix" man -w 3 tactus >/dev/null
+    MANPATH="$man_prefix" man -w 3 tact >/dev/null
 fi
 if command -v mandoc >/dev/null 2>&1; then
     mandoc -T lint "$man_dir"/*.3

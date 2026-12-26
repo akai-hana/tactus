@@ -39,21 +39,21 @@ int main(int argc, char **argv) {
         if (end && *end == '\0' && parsed > 0) iterations = parsed;
     }
 
-    tactus *input = tactus_create(TACTUS_BACKEND_FAKE);
+    tact *input = tact_create(TACT_BACKEND_FAKE);
     if (!input) {
-        fprintf(stderr, "bench: tactus_create failed\n");
+        fprintf(stderr, "bench: tact_create failed\n");
         return 1;
     }
-    if (tactus_set_capture(input, 1, 1) != 0) {
-        fprintf(stderr, "bench: tactus_set_capture failed\n");
-        tactus_destroy(input);
+    if (tact_set_capture(input, 1, 1) != 0) {
+        fprintf(stderr, "bench: tact_set_capture failed\n");
+        tact_destroy(input);
         return 1;
     }
 
     const tactus_control_desc controls[] = {
         {
-            .kind = TACTUS_CONTROL_KIND_RELATIVE_AXIS,
-            .role = TACTUS_ROLE_POINTER_X,
+            .kind = TACT_CONTROL_KIND_RELATIVE_AXIS,
+            .role = TACT_ROLE_POINTER_X,
             .native_type = 1u,
             .native_code = 1u,
             .min_value = INT32_MIN,
@@ -63,8 +63,8 @@ int main(int argc, char **argv) {
             .unit = "px",
         },
         {
-            .kind = TACTUS_CONTROL_KIND_RELATIVE_AXIS,
-            .role = TACTUS_ROLE_POINTER_Y,
+            .kind = TACT_CONTROL_KIND_RELATIVE_AXIS,
+            .role = TACT_ROLE_POINTER_Y,
             .native_type = 1u,
             .native_code = 2u,
             .min_value = INT32_MIN,
@@ -74,8 +74,8 @@ int main(int argc, char **argv) {
             .unit = "px",
         },
         {
-            .kind = TACTUS_CONTROL_KIND_BUTTON,
-            .role = TACTUS_ROLE_POINTER_BUTTON_LEFT,
+            .kind = TACT_CONTROL_KIND_BUTTON,
+            .role = TACT_ROLE_POINTER_BUTTON_LEFT,
             .native_type = 1u,
             .native_code = 3u,
             .min_value = 0,
@@ -85,7 +85,7 @@ int main(int argc, char **argv) {
         },
     };
     const tactus_device_desc desc = {
-        .class_flags = TACTUS_DEVICE_CLASS_POINTER,
+        .class_flags = TACT_DEVICE_CLASS_POINTER,
         .vendor_id = 0x1234u,
         .product_id = 0x0001u,
         .bus = 1u,
@@ -96,13 +96,13 @@ int main(int argc, char **argv) {
     uint32_t device_id = 0;
     if (tactus_fake_add_device(input, &desc, &device_id) != 0) {
         fprintf(stderr, "bench: fake add failed\n");
-        tactus_destroy(input);
+        tact_destroy(input);
         return 1;
     }
 
-    tactus_event events[256];
+    tact_event events[256];
     /* Drain the DEVICE_ADDED event before starting measurements. */
-    while (tactus_drain(input, events, 256) == 256) {}
+    while (tact_drain(input, events, 256) == 256) {}
 
     const size_t batch_frames = 64;
     const tactus_frame_entry entries[] = {
@@ -122,23 +122,23 @@ int main(int argc, char **argv) {
                     input, device_id, 0, 0,
                     entries, sizeof(entries) / sizeof(entries[0])) != 0) {
                 fprintf(stderr, "bench: submit failed\n");
-                tactus_destroy(input);
+                tact_destroy(input);
                 return 1;
             }
         }
         if (tactus_fake_barrier(input, 5000) != 0) {
             fprintf(stderr, "bench: barrier failed\n");
-            tactus_destroy(input);
+            tact_destroy(input);
             return 1;
         }
         size_t got;
-        while ((got = tactus_drain(input, events, 256)) > 0) {
+        while ((got = tact_drain(input, events, 256)) > 0) {
             total_events += got;
         }
         frame += chunk;
     }
     const uint64_t elapsed = bench_now_ns() - start;
-    const uint64_t dropped = tactus_dropped_count(input);
+    const uint64_t dropped = tact_dropped_count(input);
     const double seconds = (double)elapsed / 1e9;
     const double rate = seconds > 0.0 ? (double)total_events / seconds : 0.0;
     const double ns_per_event =
@@ -148,6 +148,6 @@ int main(int argc, char **argv) {
            frame, (unsigned long long)total_events,
            (unsigned long long)dropped, (unsigned long long)elapsed,
            ns_per_event, rate);
-    tactus_destroy(input);
+    tact_destroy(input);
     return dropped == 0 ? 0 : 2;
 }

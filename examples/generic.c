@@ -2,21 +2,21 @@
 #include <stdio.h>
 #include <tactus.h>
 
-static void print_devices(const tactus *input) {
-    tactus_device_list *devices = tactus_load_devices(input);
+static void print_devices(const tact *input) {
+    tact_device_list *devices = tact_load_devices(input);
     if (!devices) {
         fprintf(stderr, "tactus: snapshot allocation failed\n");
         return;
     }
     printf("devices: %" PRIu32 "\n", devices->count);
     for (uint32_t i = 0; i < devices->count; ++i) {
-        const tactus_device_info *device = &devices->items[i];
+        const tact_device_info *device = &devices->items[i];
         printf("  [%" PRIu32 "] %s (%" PRIu32 " controls)\n",
                device->id,
                device->name ? device->name : "(unnamed)",
                device->control_count);
         for (uint32_t j = 0; j < device->control_count; ++j) {
-            const tactus_control_info *control = &device->controls[j];
+            const tact_control_info *control = &device->controls[j];
             printf("    control %" PRIu32 ": %s value=%" PRId32
                    " flags=0x%" PRIx32 "\n",
                    control->id,
@@ -25,20 +25,20 @@ static void print_devices(const tactus *input) {
                    control->flags);
         }
     }
-    tactus_unload_devices(devices);
+    tact_unload_devices(devices);
 }
 
 static void describe_control(
-    const tactus *input, uint32_t device_id, uint32_t control_id) {
+    const tact *input, uint32_t device_id, uint32_t control_id) {
     /* Demo only: a real application normally caches snapshots and refreshes
      * them on DEVICE_ADDED/DEVICE_REMOVED instead of loading per event. */
-    tactus_device_list *devices = tactus_load_devices(input);
+    tact_device_list *devices = tact_load_devices(input);
     if (!devices) return;
 
-    const tactus_device_info *device =
-        tactus_find_device(devices, device_id);
-    const tactus_control_info *control =
-        device ? tactus_find_control(device, control_id) : NULL;
+    const tact_device_info *device =
+        tact_find_device(devices, device_id);
+    const tact_control_info *control =
+        device ? tact_find_control(device, control_id) : NULL;
     if (control) {
         printf("control %" PRIu32 "/%" PRIu32
                ": kind=%d role=%d native=%" PRIu32 ":0x%" PRIx32
@@ -48,60 +48,60 @@ static void describe_control(
                control->native_type, control->native_code,
                control->usage_page, control->usage);
     }
-    tactus_unload_devices(devices);
+    tact_unload_devices(devices);
 }
 
 int main(void) {
-    tactus *input = tactus_create(TACTUS_BACKEND_AUTO);
+    tact *input = tact_create(TACT_BACKEND_AUTO);
     if (!input) {
         fprintf(stderr, "tactus: allocation or backend selection failed\n");
         return 1;
     }
 
-    const tactus_capabilities *caps = tactus_capabilities_get(input);
-    if (!caps || caps->backend == TACTUS_BACKEND_NONE) {
+    const tact_capabilities *caps = tact_capabilities_get(input);
+    if (!caps || caps->backend == TACT_BACKEND_NONE) {
         fprintf(stderr, "tactus unavailable: %s\n",
                 caps && caps->unavailable_reason
                     ? caps->unavailable_reason
                     : "unknown reason");
-        tactus_destroy(input);
+        tact_destroy(input);
         return 1;
     }
-    printf("tactus %s on %s\n", TACTUS_VERSION_STRING,
+    printf("tactus %s on %s\n", TACT_VERSION_STRING,
            caps->backend_name ? caps->backend_name : "unknown");
 
     print_devices(input);
 
-    if (tactus_set_capture(input, 1, 1) != 0) {
-        tactus_destroy(input);
+    if (tact_set_capture(input, 1, 1) != 0) {
+        tact_destroy(input);
         return 1;
     }
 
-    tactus_event events[64];
+    tact_event events[64];
     /* Finite demo loop. A real application drains until it quits. */
     for (unsigned tick = 0; tick < 1000; ++tick) {
         size_t n;
-        while ((n = tactus_drain(input, events, 64)) > 0) {
+        while ((n = tact_drain(input, events, 64)) > 0) {
             for (size_t i = 0; i < n; ++i) {
-                const tactus_event *e = &events[i];
-                if (tactus_event_is_device_added(e)) {
+                const tact_event *e = &events[i];
+                if (tact_event_is_device_added(e)) {
                     printf("added device %" PRIu32 "\n", e->device_id);
-                } else if (tactus_event_is_device_removed(e)) {
+                } else if (tact_event_is_device_removed(e)) {
                     printf("removed device %" PRIu32 "\n", e->device_id);
-                } else if (tactus_event_is_control(e)) {
-                    if (e->role == TACTUS_ROLE_KEY_W && e->value != 0) {
+                } else if (tact_event_is_control(e)) {
+                    if (e->role == TACT_ROLE_KEY_W && e->value != 0) {
                         puts("W down");
-                    } else if (e->role == TACTUS_ROLE_GAMEPAD_SOUTH) {
+                    } else if (e->role == TACT_ROLE_GAMEPAD_SOUTH) {
                         printf("south=%" PRId32 "\n", e->value);
-                    } else if (e->role == TACTUS_ROLE_NONE) {
+                    } else if (e->role == TACT_ROLE_NONE) {
                         describe_control(input, e->device_id, e->control_id);
                     }
-                } else if (tactus_event_is_axis(e)) {
-                    if (e->role == TACTUS_ROLE_POINTER_X) {
+                } else if (tact_event_is_axis(e)) {
+                    if (e->role == TACT_ROLE_POINTER_X) {
                         printf("pointer dx=%" PRId32 "\n", e->value);
-                    } else if (e->role == TACTUS_ROLE_GAMEPAD_LEFT_STICK_X) {
+                    } else if (e->role == TACT_ROLE_GAMEPAD_LEFT_STICK_X) {
                         printf("stick x=%" PRId32 "\n", e->value);
-                    } else if (e->role == TACTUS_ROLE_NONE) {
+                    } else if (e->role == TACT_ROLE_NONE) {
                         describe_control(input, e->device_id, e->control_id);
                     }
                 }
@@ -109,14 +109,14 @@ int main(void) {
         }
     }
 
-    const uint64_t dropped = tactus_dropped_count(input);
+    const uint64_t dropped = tact_dropped_count(input);
     if (dropped != 0) {
         fprintf(stderr,
                 "tactus: dropped %" PRIu64 " events; reload a snapshot\n",
                 dropped);
     }
 
-    tactus_set_capture(input, 0, 0);
-    tactus_destroy(input);
+    tact_set_capture(input, 0, 0);
+    tact_destroy(input);
     return 0;
 }

@@ -61,12 +61,12 @@ def extract_public_identifiers(header_text: str):
     for match in re.finditer(r"^\s*#\s*define\s+([A-Za-z_][A-Za-z0-9_]*)",
                              text, flags=re.M):
         name = match.group(1)
-        if name != "TACTUS_H":
+        if name != "TACT_H":
             identifiers.append(name)
 
-    # All tactus/tactus_* spellings: typedefs, functions, helpers, tags.
+    # All tact/tact_* spellings: typedefs, functions, helpers, tags.
     identifiers.extend(
-        re.findall(r"\btactus(?:_[A-Za-z0-9_]+)?\b", text)
+        re.findall(r"\btact(?:_[A-Za-z0-9_]+)?\b", text)
     )
 
     # Typedef enum/struct declarations, their tags/aliases, enumerators, fields.
