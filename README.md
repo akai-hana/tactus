@@ -671,9 +671,6 @@ compile/unit-tested in CI and still need hardware verification on real
 sessions/devices. Those backends are supported by design and compilation but
 are not hardware-certified yet; test reports are welcome.
 
-See [SECURITY.md](SECURITY.md) for supported versions and how to report
-vulnerabilities privately.
-
 ## Contributing
 
 Pull requests are welcome, including bug fixes, bindings for other languages, platform backend testing, mapping-table corrections, device reports/descriptors, and documentation improvements.
