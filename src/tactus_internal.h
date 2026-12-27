@@ -6,7 +6,7 @@
 #ifndef TACTUS_INTERNAL_H
 #define TACTUS_INTERNAL_H
 
-#include "tactus.h"
+#include "tactus_backend.h"
 
 #include <limits.h>
 #include <stdatomic.h>
@@ -22,6 +22,7 @@
 #define TACTUS_RING_ORDINARY_LIMIT (TACTUS_RING_CAPACITY - TACTUS_RING_RESERVE)
 #define TACTUS_RING_MASK (TACTUS_RING_CAPACITY - 1u)
 #define TACTUS_REASON_CAPACITY 256u
+#define TACTUS_REGISTRY_MAX_ENTRIES 80u
 #define TACTUS_MAX_CONTACTS 64u
 
 #if defined(_MSC_VER)
@@ -64,72 +65,13 @@ typedef struct tactus_ring {
     _Atomic uint64_t source_counts[TACT_TIMESTAMP_HARDWARE + 1];
 } tactus_ring;
 
-/*
- * Normalized backend device description. The core copies all strings, the
- * control array, and output descriptors at registration; descriptors may be
- * stack-allocated.
- */
-typedef struct tactus_control_desc {
-    tact_control_kind kind;
-    uint32_t flags; /* static flags such as TACT_CONTROL_FLAG_BIPOLAR */
-    tact_control_role role;
-    uint32_t usage_page;
-    uint32_t usage;
-    uint32_t native_type;
-    uint32_t native_code;
-    int32_t min_value;
-    int32_t max_value;
-    int32_t neutral_value;
-    int32_t initial_value;
-    int initial_valid;
-    const char *name;
-    const char *unit;
-} tactus_control_desc;
-
-typedef struct tactus_output_desc {
-    tact_output_kind kind;
-    uint32_t flags;
-    uint32_t usage_page;
-    uint32_t usage;
-    uint32_t native_type;
-    uint32_t native_code;
-    int32_t min_value;
-    int32_t max_value;
-    uint32_t report_size;
-    const char *name;
-} tactus_output_desc;
-
-typedef struct tactus_device_desc {
-    uint32_t class_flags;
-    uint32_t vendor_id;
-    uint32_t product_id;
-    uint32_t bus;
-    const char *name;
-    const tactus_control_desc *controls;
-    uint32_t control_count;
-    uint32_t max_contacts;
-    const tactus_output_desc *outputs;
-    uint32_t output_count;
-} tactus_device_desc;
-
-/* One scalar update. control_id is the dense 1-based id inside the device. */
-typedef struct tactus_frame_entry {
-    uint32_t control_id;
-    int32_t value;
-    uint32_t flags; /* TACT_EVENT_FLAG_*; 0 for live OS input */
-} tactus_frame_entry;
-
-/* Timestamp metadata supplied by platform backends. Zero event_ns/receipt_ns
- * means tact_now_ns() is used for the missing value; RECEIPT forces
- * event_ns == receipt_ns. resolution_ns == 0 is unknown. */
-typedef struct tactus_submit_time {
-    uint64_t event_ns;
-    uint64_t receipt_ns;
-    uint32_t source;
-    uint32_t resolution_ns;
-} tactus_submit_time;
-
-typedef struct tactus_device_token tactus_device_token;
+/* Public descriptor/submission types are defined in tactus_backend.h and
+ * aliased here to preserve internal naming. */
+typedef tact_control_desc tactus_control_desc;
+typedef tact_output_desc tactus_output_desc;
+typedef tact_device_desc tactus_device_desc;
+typedef tact_frame_entry tactus_frame_entry;
+typedef tact_submit_time tactus_submit_time;
 
 /*
  * Backend vtable. start/stop/flush/sync_state/wait run on the input thread;
@@ -142,7 +84,9 @@ typedef struct tactus_device_token tactus_device_token;
  */
 typedef struct tactus_backend_ops {
     const char *name;
-    uint32_t flags; /* TACT_CAP_* */
+    uint32_t flags; /* TACT_FEATURE_* / TACT_CAP_* */
+    uint32_t default_timestamp_source;
+    uint32_t default_timestamp_resolution_ns;
 
     /* Allocate/initialize backend state in core->backend. On failure fill err
      * and return non-zero. */
@@ -179,6 +123,34 @@ typedef struct tactus_backend_ops {
         const uint8_t *data, size_t size);
 } tactus_backend_ops;
 
+/*
+ * Compiled-in and registered backend descriptor table. Core selection only
+ * iterates these descriptors; backend names/selectors live here, not in core
+ * switches. Entries are immutable after registration and remain valid for the
+ * process lifetime so active handles survive unregister.
+ */
+typedef struct tactus_registry_entry {
+    const char *name;
+    tact_backend selector;
+    int auto_priority;
+    uint32_t flags;
+    const tactus_backend_ops *impl_ops;
+    const tact_backend_ops *public_ops;
+    int builtin;
+    _Atomic int active;
+} tactus_registry_entry;
+
+const tactus_registry_entry *tactus_registry_find_selector(tact_backend);
+const tactus_registry_entry *tactus_registry_find_name(const char *name);
+int tactus_registry_selector_known(tact_backend);
+const char *tactus_registry_selector_name(tact_backend);
+size_t tactus_registry_collect_auto(
+    const tactus_registry_entry **out, size_t capacity);
+uint32_t tactus_registry_compiled_features(void);
+int tactus_registry_register(
+    const tact_backend_desc *desc, char *error, size_t error_cap);
+int tactus_registry_unregister(const char *name);
+
 struct tact {
     tact_capabilities caps;
     char reason[TACTUS_REASON_CAPACITY];
@@ -188,12 +160,18 @@ struct tact {
     tact_backend resolved_backend;
     tact_backend requested_backend;
 
-    /* Candidate chain for AUTO/preferred backend fallback. */
-    tact_backend *candidate_backends;
-    const tactus_backend_ops **candidate_ops;
+    /* Candidate chain for AUTO/preferred/explicit backend selection. */
+    const tactus_registry_entry **candidate_entries;
     size_t candidate_count;
     size_t candidate_index;
+    const tactus_registry_entry *current_entry;
+    const tact_backend_ops *public_ops;
+    tactus_backend_ops ops_storage; /* owned adapter vtable for public backend */
     uint32_t fallback_attempts;
+    uint32_t compiled_features;
+    _Atomic uint64_t output_attempts;
+    _Atomic uint64_t output_failures;
+    _Atomic int32_t last_output_error;
     char diagnostics[1024];
     char diagnostic_line[TACTUS_REASON_CAPACITY];
 
@@ -476,6 +454,12 @@ tact_control_role tactus_hid_pointer_button_to_role(uint32_t usage);
 tact_control_role tactus_hid_control_role(
     uint32_t class_flags, uint32_t page, uint32_t usage, int axis);
 
+/* Public backend adapter (tactus_backend_adapter.c). */
+void *tactus_public_adapter_state(const tact *core);
+void tactus_public_adapter_fill(
+    tact *core, const tactus_registry_entry *entry,
+    tactus_backend_ops *storage);
+
 #ifdef TACTUS_ENABLE_TEST_HOOKS
 /* Clock override for deterministic C tests. Not thread-safe with live input. */
 void tactus_test_clock_set(uint64_t ns);
@@ -550,7 +534,7 @@ void tactus_fake_resume(tact *input);
 
 /* Platform backend descriptors and mapping helpers (compiled on demand). */
 #ifdef TACTUS_HAS_X11
-extern const tactus_backend_ops tactus_x11_ops;
+extern const tact_backend_ops tactus_x11_ops;
 tact_control_role tactus_x11_keycode_to_role(unsigned keycode);
 tact_control_role tactus_x11_button_to_role(unsigned button);
 /* Fills vertical/horizontal wheel deltas for buttons 4-7 and returns 1. */
@@ -566,7 +550,7 @@ tact_control_role tactus_win32_mouse_button_to_role(unsigned flag);
 #endif
 
 #ifdef TACTUS_HAS_EVDEV
-extern const tactus_backend_ops tactus_evdev_ops;
+extern const tact_backend_ops tactus_evdev_ops;
 tact_control_role tactus_evdev_keycode_to_role(unsigned keycode);
 tact_control_role tactus_evdev_button_to_role(unsigned button);
 tact_control_role tactus_evdev_gamepad_button_to_role(unsigned button);
@@ -577,7 +561,7 @@ uint32_t tactus_evdev_media_keycode_to_hid_usage(unsigned keycode);
 #endif
 
 #ifdef TACTUS_HAS_WAYLAND
-extern const tactus_backend_ops tactus_wayland_ops;
+extern const tact_backend_ops tactus_wayland_ops;
 tact_control_role tactus_wayland_keycode_to_role(unsigned keycode);
 #endif
 
@@ -588,6 +572,6 @@ tact_control_role tactus_macos_hid_button_to_role(unsigned usage);
 #endif
 
 /* Fake backend descriptor (always compiled). */
-extern const tactus_backend_ops tactus_fake_ops;
+extern const tact_backend_ops tactus_fake_ops;
 
 #endif /* TACTUS_INTERNAL_H */

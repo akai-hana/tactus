@@ -131,7 +131,10 @@ test "fake backend exposes generic capabilities and lifecycle" {
     try expectValue(tactus.backend_fake, caps.backend);
     try expectValue(tactus.cap_hotplug | tactus.cap_state_query |
         tactus.cap_contacts | tactus.cap_gestures | tactus.cap_text |
-        tactus.cap_output, caps.flags);
+        tactus.cap_output | tactus.feature_frame_grouping |
+        tactus.feature_gamepad | tactus.feature_active_layout_text |
+        tactus.feature_output_led | tactus.feature_output_rumble |
+        tactus.feature_output_report, caps.flags);
     try std.testing.expect(caps.unavailable_reason == null);
     try std.testing.expectEqualStrings("fake", tactus.cString(caps.backend_name));
     try std.testing.expect(tactus.setCapture(handle, true, true));
@@ -155,10 +158,10 @@ test "AUTO returns a handle whether or not a backend initializes" {
 }
 
 test "version constants, events, and helpers are exposed" {
-    try expectValue(@as(u32, 1), tactus.version_major);
-    try expectValue(@as(u32, 1), tactus.version_minor);
+    try expectValue(@as(u32, 2), tactus.version_major);
+    try expectValue(@as(u32, 0), tactus.version_minor);
     try expectValue(@as(u32, 0), tactus.version_patch);
-    try std.testing.expectEqualStrings("1.1.0", tactus.version_string);
+    try std.testing.expectEqualStrings("2.0.0", tactus.version_string);
 
     try expectValue(@as(u32, 1), asU32(tactus.event_device_added));
     try expectValue(@as(u32, 2), asU32(tactus.event_device_removed));
@@ -210,27 +213,7 @@ test "version constants, events, and helpers are exposed" {
     try std.testing.expect(tactus.eventIsResync(&event));
 }
 
-test "gamepad labels and output enums are exposed" {
-    try std.testing.expectEqualStrings(
-        "A",
-        tactus.gamepadButtonLabel(
-            tactus.role_gamepad_south,
-            tactus.gamepad_layout_xbox,
-        ).?,
-    );
-    try std.testing.expectEqualStrings(
-        "Cross",
-        tactus.gamepadButtonLabel(
-            tactus.role_gamepad_south,
-            tactus.gamepad_layout_playstation,
-        ).?,
-    );
-    try std.testing.expect(
-        tactus.gamepadButtonLabel(
-            tactus.role_gamepad_south,
-            tactus.gamepad_layout_generic,
-        ) != null,
-    );
+test "output enums are exposed" {
     try expectValue(@as(u32, 2), asU32(tactus.output_kind_led));
 }
 

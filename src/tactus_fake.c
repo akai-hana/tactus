@@ -10,6 +10,8 @@
 #endif
 
 #include "tactus_internal.h"
+#include "tactus_backend_util.h"
+#include "tactus_fake.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -94,6 +96,7 @@ typedef struct fake_known_device {
 } fake_known_device;
 
 typedef struct fake_state {
+    const tact_host *host;
 #ifdef _WIN32
     CRITICAL_SECTION lock;
     CONDITION_VARIABLE cond;
@@ -107,7 +110,6 @@ typedef struct fake_state {
     int paused;
     uint64_t next_seq;
     uint64_t processed_seq;
-    tact *core;
     fake_known_device *devices;
     size_t device_count;
     size_t device_capacity;
@@ -291,10 +293,8 @@ static int fake_enqueue(fake_state *st, fake_command *cmd, uint64_t *seq_out) {
 }
 
 static fake_state *fake_state_for(tact *input) {
-    if (!input || input->ops != &tactus_fake_ops || !input->backend) {
-        return NULL;
-    }
-    return (fake_state *)input->backend;
+    if (!input || input->public_ops != &tactus_fake_ops) return NULL;
+    return (fake_state *)tactus_public_adapter_state(input);
 }
 
 static fake_known_device *fake_find_device(fake_state *st, uint32_t id) {
@@ -330,7 +330,8 @@ static int fake_known_add(
     return 0;
 }
 
-static int fake_start(tact *core, char *err, size_t err_cap) {
+static int fake_start(
+    const tact_host *host, void **state, char *err, size_t err_cap) {
     fake_state *st = (fake_state *)calloc(1, sizeof(*st));
     if (!st) {
         snprintf(err, err_cap, "fake backend allocation failed");
@@ -343,13 +344,13 @@ static int fake_start(tact *core, char *err, size_t err_cap) {
     pthread_mutex_init(&st->lock, NULL);
     pthread_cond_init(&st->cond, NULL);
 #endif
-    st->core = core;
-    core->backend = st;
+    st->host = host;
+    *state = st;
     return 0;
 }
 
-static void fake_stop(tact *core) {
-    fake_state *st = (fake_state *)core->backend;
+static void fake_stop(void *state) {
+    fake_state *st = (fake_state *)state;
     if (!st) return;
 
     fake_command *cmd = st->queue_head;
@@ -372,11 +373,10 @@ static void fake_stop(tact *core) {
     pthread_mutex_destroy(&st->lock);
 #endif
     free(st);
-    core->backend = NULL;
 }
 
-static void fake_wake(tact *core) {
-    fake_state *st = (fake_state *)core->backend;
+static void fake_wake(void *state) {
+    fake_state *st = (fake_state *)state;
     if (!st) return;
     fake_lock(st);
     st->wake_pending = 1;
@@ -386,8 +386,8 @@ static void fake_wake(tact *core) {
 
 /* Drop queued stale reports on capture entry. Topology/setup commands and
  * barriers stay so callers can continue to synchronize. */
-static void fake_flush(tact *core) {
-    fake_state *st = (fake_state *)core->backend;
+static void fake_flush(void *state) {
+    fake_state *st = (fake_state *)state;
     if (!st) return;
     fake_lock(st);
     fake_command *prev = NULL;
@@ -433,19 +433,19 @@ static tactus_submit_time fake_submit_time(const tact_event_time *time) {
 }
 
 static void fake_process_command(
-    tact *core, fake_state *st, fake_command *cmd) {
+    const tact_host *host, fake_state *st, fake_command *cmd) {
     switch (cmd->kind) {
         case FAKE_CMD_ADD: {
-            tactus_device_token *token = tactus_core_register_device(
-                core, &cmd->as.add.desc);
+            tactus_device_token *token = tactus_backend_register_device(
+                host, &cmd->as.add.desc);
             int status = -1;
             uint32_t id = 0;
             if (token) {
-                id = tactus_core_device_id(token);
+                id = tactus_backend_device_id(host, token);
                 if (fake_known_add(st, id, token) == 0) {
                     status = 0;
                 } else {
-                    tactus_core_unregister_device(core, token);
+                    tactus_backend_unregister_device(host, token);
                     id = 0;
                 }
             }
@@ -462,7 +462,7 @@ static void fake_process_command(
             if (known) {
                 const size_t index = (size_t)(known - st->devices);
                 tactus_device_token *token = known->token;
-                if (tactus_core_unregister_device(core, token) == 0) {
+                if (tactus_backend_unregister_device(host, token) == 0) {
                     fake_remove_known_at(st, index);
                     status = 0;
                 }
@@ -476,8 +476,8 @@ static void fake_process_command(
             if (known) {
                 const tactus_submit_time time =
                     fake_submit_time(&cmd->as.frame.time);
-                tactus_core_submit_frame_timed(
-                    core, known->token, &time,
+                tactus_backend_submit_frame_timed(
+                    host, known->token, &time,
                     cmd->as.frame.frame,
                     cmd->as.frame.entries,
                     cmd->as.frame.count);
@@ -490,8 +490,8 @@ static void fake_process_command(
             if (known) {
                 const tactus_submit_time time =
                     fake_submit_time(&cmd->as.contact.time);
-                tactus_core_submit_contact_timed(
-                    core, known->token, &time, 0,
+                tactus_backend_submit_contact_timed(
+                    host, known->token, &time, 0,
                     &cmd->as.contact.contact);
             }
             break;
@@ -502,8 +502,8 @@ static void fake_process_command(
             if (known) {
                 const tactus_submit_time time =
                     fake_submit_time(&cmd->as.gesture.time);
-                tactus_core_submit_gesture_timed(
-                    core, known->token, &time, 0,
+                tactus_backend_submit_gesture_timed(
+                    host, known->token, &time, 0,
                     &cmd->as.gesture.gesture);
             }
             break;
@@ -514,8 +514,8 @@ static void fake_process_command(
             if (known) {
                 const tactus_submit_time time =
                     fake_submit_time(&cmd->as.text.time);
-                tactus_core_submit_text_timed(
-                    core, known->token, &time, 0,
+                tactus_backend_submit_text_timed(
+                    host, known->token, &time, 0,
                     cmd->as.text.codepoint);
             }
             break;
@@ -540,21 +540,21 @@ static void fake_process_command(
     }
 }
 
-static void fake_wait(tact *core) {
-    fake_state *st = (fake_state *)core->backend;
+static void fake_wait(void *state) {
+    fake_state *st = (fake_state *)state;
     if (!st) return;
 
     fake_lock(st);
     while (st->paused &&
-           !atomic_load_explicit(&core->stop, memory_order_acquire)) {
+           !tactus_backend_stopping(st->host)) {
         fake_wait_cond(st);
     }
-    while (!atomic_load_explicit(&core->stop, memory_order_acquire) &&
+    while (!tactus_backend_stopping(st->host) &&
            !st->wake_pending && st->queue_head == NULL) {
         fake_wait_cond(st);
     }
 
-    if (atomic_load_explicit(&core->stop, memory_order_acquire)) {
+    if (tactus_backend_stopping(st->host)) {
         fake_unlock(st);
         return;
     }
@@ -566,10 +566,10 @@ static void fake_wait(tact *core) {
 
     for (;;) {
         while (st->paused &&
-               !atomic_load_explicit(&core->stop, memory_order_acquire)) {
+               !tactus_backend_stopping(st->host)) {
             fake_wait_cond(st);
         }
-        if (atomic_load_explicit(&core->stop, memory_order_acquire)) break;
+        if (tactus_backend_stopping(st->host)) break;
         if (st->wake_pending) break;
         fake_command *cmd = st->queue_head;
         if (!cmd) break;
@@ -577,7 +577,7 @@ static void fake_wait(tact *core) {
         if (!st->queue_head) st->queue_tail = NULL;
         fake_unlock(st);
 
-        fake_process_command(core, st, cmd);
+        fake_process_command(st->host, st, cmd);
 
         fake_lock(st);
         if (cmd->seq > st->processed_seq) st->processed_seq = cmd->seq;
@@ -588,14 +588,14 @@ static void fake_wait(tact *core) {
 }
 
 /* Runs on the input thread at capture entry. */
-static void fake_sync_state(tact *core) {
-    fake_state *st = (fake_state *)core->backend;
+static void fake_sync_state(void *state) {
+    fake_state *st = (fake_state *)state;
     if (!st) return;
     for (size_t i = 0; i < st->device_count; ++i) {
         fake_known_device *known = &st->devices[i];
         if (known->token && known->resync && known->resync_count > 0) {
-            tactus_core_submit_frame(
-                core,
+            tactus_backend_submit_frame(
+                st->host,
                 known->token,
                 0,
                 0,
@@ -606,8 +606,8 @@ static void fake_sync_state(tact *core) {
 }
 
 static int fake_output_scalar(
-    tact *core, uint32_t device_id, uint32_t output_id, int32_t value) {
-    fake_state *st = (fake_state *)core->backend;
+    void *state, uint32_t device_id, uint32_t output_id, int32_t value) {
+    fake_state *st = (fake_state *)state;
     if (!st) return -1;
     st->output_count++;
     st->last_output_device = device_id;
@@ -620,9 +620,9 @@ static int fake_output_scalar(
 }
 
 static int fake_rumble(
-    tact *core, uint32_t device_id, int32_t low, int32_t high,
+    void *state, uint32_t device_id, int32_t low, int32_t high,
     uint32_t duration_ms) {
-    fake_state *st = (fake_state *)core->backend;
+    fake_state *st = (fake_state *)state;
     if (!st) return -1;
     st->output_count++;
     st->last_output_device = device_id;
@@ -635,9 +635,9 @@ static int fake_rumble(
 }
 
 static int fake_output_report(
-    tact *core, uint32_t device_id, uint32_t output_id,
+    void *state, uint32_t device_id, uint32_t output_id,
     const uint8_t *data, size_t size) {
-    fake_state *st = (fake_state *)core->backend;
+    fake_state *st = (fake_state *)state;
     if (!st || !data) return -1;
     st->output_count++;
     st->last_output_device = device_id;
@@ -649,11 +649,15 @@ static int fake_output_report(
     return 0;
 }
 
-const tactus_backend_ops tactus_fake_ops = {
+const tact_backend_ops tactus_fake_ops = {
+    .abi_version = TACT_BACKEND_ABI_VERSION,
     .name = "fake",
     .flags = TACT_CAP_HOTPLUG | TACT_CAP_STATE_QUERY |
         TACT_CAP_CONTACTS | TACT_CAP_GESTURES | TACT_CAP_TEXT |
-        TACT_CAP_OUTPUT,
+        TACT_CAP_OUTPUT | TACT_FEATURE_FRAME_GROUPING |
+        TACT_FEATURE_GAMEPAD | TACT_FEATURE_ACTIVE_LAYOUT_TEXT |
+        TACT_FEATURE_OUTPUT_LED | TACT_FEATURE_OUTPUT_RUMBLE |
+        TACT_FEATURE_OUTPUT_REPORT,
     .start = fake_start,
     .stop = fake_stop,
     .wake = fake_wake,
@@ -958,4 +962,100 @@ int tactus_fake_last_output(
     if (duration_ms) *duration_ms = st->last_output_duration;
     if (report_size) *report_size = st->last_report_size;
     return 0;
+}
+
+/* Public wrappers from <tactus_fake.h>. */
+int tact_fake_add_device(
+    tact *input, const tact_device_desc *desc, uint32_t *device_id) {
+    return tactus_fake_add_device(input, desc, device_id);
+}
+
+int tact_fake_remove_device(tact *input, uint32_t device_id) {
+    return tactus_fake_remove_device(input, device_id);
+}
+
+int tact_fake_submit_frame(
+    tact *input, uint32_t device_id, uint64_t timestamp_ns, uint32_t frame,
+    const tact_frame_entry *entries, size_t count) {
+    return tactus_fake_submit_frame(
+        input, device_id, timestamp_ns, frame, entries, count);
+}
+
+int tact_fake_submit_frame_timed(
+    tact *input, uint32_t device_id, const tact_event_time *time,
+    uint32_t frame, const tact_frame_entry *entries, size_t count) {
+    return tactus_fake_submit_frame_timed(
+        input, device_id, time, frame, entries, count);
+}
+
+int tact_fake_submit_contact(
+    tact *input, uint32_t device_id, uint64_t timestamp_ns,
+    const tact_contact_event *contact) {
+    return tactus_fake_submit_contact(
+        input, device_id, timestamp_ns, contact);
+}
+
+int tact_fake_submit_contact_timed(
+    tact *input, uint32_t device_id, const tact_event_time *time,
+    const tact_contact_event *contact) {
+    return tactus_fake_submit_contact_timed(
+        input, device_id, time, contact);
+}
+
+int tact_fake_submit_gesture(
+    tact *input, uint32_t device_id, uint64_t timestamp_ns,
+    const tact_gesture_event *gesture) {
+    return tactus_fake_submit_gesture(
+        input, device_id, timestamp_ns, gesture);
+}
+
+int tact_fake_submit_gesture_timed(
+    tact *input, uint32_t device_id, const tact_event_time *time,
+    const tact_gesture_event *gesture) {
+    return tactus_fake_submit_gesture_timed(
+        input, device_id, time, gesture);
+}
+
+int tact_fake_submit_text(
+    tact *input, uint32_t device_id, uint64_t timestamp_ns,
+    uint32_t codepoint) {
+    return tactus_fake_submit_text(
+        input, device_id, timestamp_ns, codepoint);
+}
+
+int tact_fake_submit_text_timed(
+    tact *input, uint32_t device_id, const tact_event_time *time,
+    uint32_t codepoint) {
+    return tactus_fake_submit_text_timed(
+        input, device_id, time, codepoint);
+}
+
+int tact_fake_set_resync(
+    tact *input, uint32_t device_id,
+    const tact_frame_entry *entries, size_t count) {
+    return tactus_fake_set_resync(input, device_id, entries, count);
+}
+
+uint32_t tact_fake_output_count(tact *input) {
+    return tactus_fake_output_count(input);
+}
+
+int tact_fake_last_output(
+    tact *input, uint32_t *device_id, uint32_t *output_id,
+    int32_t *value, int32_t *high, uint32_t *duration_ms,
+    size_t *report_size) {
+    return tactus_fake_last_output(
+        input, device_id, output_id, value, high, duration_ms, report_size);
+}
+
+int tact_fake_barrier(tact *input, uint32_t timeout_ms) {
+    return tactus_fake_barrier(input, timeout_ms);
+}
+
+void tact_fake_pause(tact *input) {
+    tactus_fake_pause(input);
+}
+
+void tact_fake_resume(tact *input) {
+    tactus_fake_resume(input);
 }

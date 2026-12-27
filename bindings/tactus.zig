@@ -21,7 +21,6 @@ pub const GesturePhase = c.tact_gesture_phase;
 pub const GestureEvent = c.tact_gesture_event;
 pub const OutputKind = c.tact_output_kind;
 pub const OutputInfo = c.tact_output_info;
-pub const GamepadLayout = c.tact_gamepad_layout;
 pub const Capabilities = c.tact_capabilities;
 pub const DeviceClass = c.tact_device_class;
 pub const ControlKind = c.tact_control_kind;
@@ -33,6 +32,15 @@ pub const TimestampSource = c.tact_timestamp_source;
 pub const EventTime = c.tact_event_time;
 pub const Statistics = c.tact_statistics;
 pub const BackendInfo = c.tact_backend_info;
+pub const FeatureStatus = c.tact_feature_status;
+pub const BackendOps = c.tact_backend_ops;
+pub const BackendDesc = c.tact_backend_desc;
+pub const Host = c.tact_host;
+pub const DeviceDesc = c.tact_device_desc;
+pub const ControlDesc = c.tact_control_desc;
+pub const OutputDesc = c.tact_output_desc;
+pub const FrameEntry = c.tact_frame_entry;
+pub const SubmitTime = c.tact_submit_time;
 
 pub const backend_none: Backend = c.TACT_BACKEND_NONE;
 pub const backend_auto: Backend = c.TACT_BACKEND_AUTO;
@@ -42,6 +50,7 @@ pub const backend_win32: Backend = c.TACT_BACKEND_WIN32;
 pub const backend_macos_hid: Backend = c.TACT_BACKEND_MACOS_HID;
 pub const backend_fake: Backend = c.TACT_BACKEND_FAKE;
 pub const backend_wayland: Backend = c.TACT_BACKEND_WAYLAND;
+pub const backend_custom: Backend = c.TACT_BACKEND_CUSTOM;
 
 pub const event_device_added: EventType = c.TACT_EVENT_DEVICE_ADDED;
 pub const event_device_removed: EventType = c.TACT_EVENT_DEVICE_REMOVED;
@@ -65,6 +74,19 @@ pub const cap_contacts = c.TACT_CAP_CONTACTS;
 pub const cap_gestures = c.TACT_CAP_GESTURES;
 pub const cap_text = c.TACT_CAP_TEXT;
 pub const cap_output = c.TACT_CAP_OUTPUT;
+
+pub const feature_hotplug = c.TACT_FEATURE_HOTPLUG;
+pub const feature_state_query = c.TACT_FEATURE_STATE_QUERY;
+pub const feature_contacts = c.TACT_FEATURE_CONTACTS;
+pub const feature_gestures = c.TACT_FEATURE_GESTURES;
+pub const feature_text = c.TACT_FEATURE_TEXT;
+pub const feature_output = c.TACT_FEATURE_OUTPUT;
+pub const feature_frame_grouping = c.TACT_FEATURE_FRAME_GROUPING;
+pub const feature_gamepad = c.TACT_FEATURE_GAMEPAD;
+pub const feature_active_layout_text = c.TACT_FEATURE_ACTIVE_LAYOUT_TEXT;
+pub const feature_output_led = c.TACT_FEATURE_OUTPUT_LED;
+pub const feature_output_rumble = c.TACT_FEATURE_OUTPUT_RUMBLE;
+pub const feature_output_report = c.TACT_FEATURE_OUTPUT_REPORT;
 
 pub const version_major: u32 = c.TACT_VERSION_MAJOR;
 pub const version_minor: u32 = c.TACT_VERSION_MINOR;
@@ -286,11 +308,6 @@ pub const output_kind_led: OutputKind = c.TACT_OUTPUT_KIND_LED;
 pub const output_kind_feature_report: OutputKind = c.TACT_OUTPUT_KIND_FEATURE_REPORT;
 pub const output_kind_output_report: OutputKind = c.TACT_OUTPUT_KIND_OUTPUT_REPORT;
 
-pub const gamepad_layout_generic: GamepadLayout = c.TACT_GAMEPAD_LAYOUT_GENERIC;
-pub const gamepad_layout_xbox: GamepadLayout = c.TACT_GAMEPAD_LAYOUT_XBOX;
-pub const gamepad_layout_playstation: GamepadLayout = c.TACT_GAMEPAD_LAYOUT_PLAYSTATION;
-pub const gamepad_layout_nintendo: GamepadLayout = c.TACT_GAMEPAD_LAYOUT_NINTENDO;
-
 pub fn eventIsDeviceAdded(event: *const Event) bool {
     return c.tact_event_is_device_added(event) != 0;
 }
@@ -331,6 +348,39 @@ pub fn eventIsText(event: *const Event) bool {
 /// explicit backend requests or allocation/thread-start failure.
 pub fn create(requested: Backend) ?*Handle {
     return c.tact_create(requested);
+}
+
+/// Create a handle and return a NUL-terminated diagnosis on failure.
+pub fn createWithError(requested: Backend, error_buf: []u8) ?*Handle {
+    if (error_buf.len == 0) return c.tact_create_ex(requested, null, 0);
+    return c.tact_create_ex(requested, @ptrCast(error_buf.ptr), error_buf.len);
+}
+
+/// Register an out-of-tree backend descriptor defined with <tactus_backend.h>.
+pub fn registerBackend(desc: *const BackendDesc) bool {
+    return c.tact_register_backend(desc) == 0;
+}
+
+pub fn unregisterBackend(name: [*:0]const u8) bool {
+    return c.tact_unregister_backend(name) == 0;
+}
+
+/// Create a handle by registered backend name.
+pub fn createRegistered(name: [*:0]const u8, error_buf: []u8) ?*Handle {
+    if (error_buf.len == 0) return c.tact_create_registered(name, null, 0);
+    return c.tact_create_registered(name, @ptrCast(error_buf.ptr), error_buf.len);
+}
+
+/// Query compiled/available/current-device feature support.
+pub fn features(input: *const Handle, requested: u32) ?FeatureStatus {
+    var status: FeatureStatus = undefined;
+    if (c.tact_features_get(input, requested, &status) != 0) return null;
+    return status;
+}
+
+/// Feature bits present in a loaded device snapshot.
+pub fn deviceFeatures(device: *const DeviceInfo) u32 {
+    return c.tact_device_features_get(device);
 }
 
 /// Try explicit backends in order, falling back on initialization failure.
@@ -409,12 +459,6 @@ pub fn findControl(device: *const DeviceInfo, control_id: u32) ?*const ControlIn
 
 pub fn findControlByRole(device: *const DeviceInfo, role: ControlRole) ?*const ControlInfo {
     return c.tact_find_control_by_role(device, role);
-}
-
-/// Platform-specific face/button label for a physical gamepad role.
-pub fn gamepadButtonLabel(role: ControlRole, layout: GamepadLayout) ?[]const u8 {
-    const label = c.tact_gamepad_button_label(role, layout) orelse return null;
-    return std.mem.span(label);
 }
 
 /// Asynchronous LED value change. Returns false if unsupported/rejected.

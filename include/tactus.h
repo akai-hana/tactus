@@ -50,38 +50,68 @@
  */
 #if defined(TACT_SHARED) && defined(_WIN32)
 #if defined(TACT_BUILDING_LIBRARY)
+/* Export public symbols from a Windows DLL while building the library. */
 #define TACT_API __declspec(dllexport)
 #else
+/* Import public symbols from a Windows DLL in a consumer. */
 #define TACT_API __declspec(dllimport)
 #endif
 #elif defined(TACT_SHARED) && (defined(__GNUC__) || defined(__clang__))
+/* Default visibility for ELF/Mach-O shared builds. */
 #define TACT_API __attribute__((visibility("default")))
 #else
+/* Static/default builds require no visibility decoration. */
 #define TACT_API
 #endif
 
-#define TACT_VERSION_MAJOR 1
-#define TACT_VERSION_MINOR 1
+/* Compile-time version; keep all four in sync with the package version. */
+/* Major version component. */
+#define TACT_VERSION_MAJOR 2
+/* Minor version component. */
+#define TACT_VERSION_MINOR 0
+/* Patch version component. */
 #define TACT_VERSION_PATCH 0
-#define TACT_VERSION_STRING "1.1.0"
+/* Human-readable version string. */
+#define TACT_VERSION_STRING "2.0.0"
 
 #ifdef __cplusplus
 extern "C" {
 #endif
 
+/* Opaque handle owning backend state, input thread, metadata, and event ring. */
 typedef struct tact tact;
+/* Opaque registration descriptor defined in <tactus_backend.h>. */
+struct tact_backend_desc;
 
+/* Core-owned host callback table defined in <tactus_backend.h>. */
+typedef struct tact_host tact_host;
+/* Public backend operation table defined in <tactus_backend.h>. */
+typedef struct tact_backend_ops tact_backend_ops;
+
+/*
+ * Backend selectors. NONE creates a valid silent handle; AUTO and preferred
+ * creation fall back through compiled backends and return a usable handle
+ * (possibly NONE with unavailable_reason). Explicit compiled selectors return
+ * NULL when initialization fails; uncompiled or invalid selectors return NULL.
+ * TACT_BACKEND_CUSTOM selects a backend registered with tact_register_backend.
+ */
 typedef enum tact_backend {
     TACT_BACKEND_NONE = 0,
-    TACT_BACKEND_AUTO = 1,       /* request only: choose best compiled backend */
+    TACT_BACKEND_AUTO = 1,       /* request only: best available compiled backend */
     TACT_BACKEND_X11_XI2 = 2,
     TACT_BACKEND_EVDEV = 3,      /* Linux /dev/input evdev */
     TACT_BACKEND_WIN32 = 4,
     TACT_BACKEND_MACOS_HID = 5,  /* macOS IOHIDManager */
-    TACT_BACKEND_FAKE = 6,       /* deterministic test backend */
-    TACT_BACKEND_WAYLAND = 7     /* Linux/Wayland via libinput */
+    TACT_BACKEND_FAKE = 6,       /* deterministic test backend; explicit only */
+    TACT_BACKEND_WAYLAND = 7,    /* Linux/Wayland via libinput */
+    TACT_BACKEND_CUSTOM = 8      /* runtime-registered backend selection */
 } tact_backend;
 
+/*
+ * Event kinds. DEVICE_ADDED/REMOVED are topology events (control_id 0, role
+ * NONE, value 0, frame 0). CONTROL carries a discrete scalar; AXIS carries an
+ * absolute or relative scalar; CONTACT/GESTURE/TEXT use event.data.
+ */
 typedef enum tact_event_type {
     TACT_EVENT_DEVICE_ADDED = 1,
     TACT_EVENT_DEVICE_REMOVED = 2,
@@ -92,22 +122,76 @@ typedef enum tact_event_type {
     TACT_EVENT_TEXT = 7
 } tact_event_type;
 
+/* Marks core-generated neutralization/state events; may combine with RESYNC. */
 #define TACT_EVENT_FLAG_SYNTHETIC (1u << 0)
+/* Marks state-query resynchronization frames; may combine with SYNTHETIC. */
 #define TACT_EVENT_FLAG_RESYNC    (1u << 1)
 
-typedef struct tact_capabilities {
-    tact_backend backend;
-    uint32_t flags; /* TACT_CAP_* */
-    const char *backend_name;
-    const char *unavailable_reason; /* non-NULL when backend == NONE */
-} tact_capabilities;
+/*
+ * Structured runtime capabilities. The first six values match the legacy
+ * TACT_CAP_* flags returned by tact_capabilities_get(); later values describe
+ * finer backend differences. Query compiled, runtime-available, and current-
+ * device support with tact_features_get().
+ */
+typedef enum tact_feature {
+    TACT_FEATURE_HOTPLUG            = 1u << 0,
+    TACT_FEATURE_STATE_QUERY        = 1u << 1,
+    TACT_FEATURE_CONTACTS           = 1u << 2,
+    TACT_FEATURE_GESTURES           = 1u << 3,
+    TACT_FEATURE_TEXT               = 1u << 4,
+    TACT_FEATURE_OUTPUT             = 1u << 5,
+    TACT_FEATURE_FRAME_GROUPING     = 1u << 6,
+    TACT_FEATURE_GAMEPAD            = 1u << 7,
+    TACT_FEATURE_ACTIVE_LAYOUT_TEXT = 1u << 8,
+    TACT_FEATURE_OUTPUT_LED         = 1u << 9,
+    TACT_FEATURE_OUTPUT_RUMBLE      = 1u << 10,
+    TACT_FEATURE_OUTPUT_REPORT      = 1u << 11
+} tact_feature;
 
-#define TACT_CAP_HOTPLUG     (1u << 0)
-#define TACT_CAP_STATE_QUERY (1u << 1)
-#define TACT_CAP_CONTACTS    (1u << 2)
-#define TACT_CAP_GESTURES    (1u << 3)
-#define TACT_CAP_TEXT        (1u << 4)
-#define TACT_CAP_OUTPUT      (1u << 5)
+/*
+ * Coarse capability bit aliases retained for source compatibility.
+ * TACT_CAP_OUTPUT covers any of the structured output feature bits.
+ */
+/* Legacy alias for TACT_FEATURE_HOTPLUG. */
+#define TACT_CAP_HOTPLUG     TACT_FEATURE_HOTPLUG
+/* Legacy alias for TACT_FEATURE_STATE_QUERY. */
+#define TACT_CAP_STATE_QUERY TACT_FEATURE_STATE_QUERY
+/* Legacy alias for TACT_FEATURE_CONTACTS. */
+#define TACT_CAP_CONTACTS    TACT_FEATURE_CONTACTS
+/* Legacy alias for TACT_FEATURE_GESTURES. */
+#define TACT_CAP_GESTURES    TACT_FEATURE_GESTURES
+/* Legacy alias for TACT_FEATURE_TEXT. */
+#define TACT_CAP_TEXT        TACT_FEATURE_TEXT
+/* Legacy alias for TACT_FEATURE_OUTPUT; structured output bits refine it. */
+#define TACT_CAP_OUTPUT      TACT_FEATURE_OUTPUT
+
+/*
+ * Results of tact_features_get(). compiled is the union of features compiled
+ * on this target (including active registered backends); available is the
+ * feature mask of the selected backend; device_features is the union present
+ * in currently loaded device metadata. unavailable_reason is a human-readable
+ * diagnosis when any requested feature is not available, else NULL.
+ */
+typedef struct tact_feature_status {
+    uint32_t compiled;
+    uint32_t available;
+    uint32_t device_features;
+    const char *unavailable_reason;
+} tact_feature_status;
+
+/*
+ * Snapshot of a handle's selected backend. All pointer fields are borrowed
+ * and remain valid until tact_destroy(); backend_name is never NULL.
+ * fallback_attempts counts failed attempts in candidate order and diagnostics
+ * is a stable NUL-terminated attempt log (possibly empty).
+ */
+typedef struct tact_capabilities {
+    tact_backend backend;           /* selected backend, or NONE */
+    uint32_t flags;                 /* feature bitmask of selected backend */
+    const char *backend_name;       /* stable name, never NULL */
+    const char *unavailable_reason; /* non-NULL when backend == NONE */
+    uint32_t compiled_features;     /* union compiled on this target */
+} tact_capabilities;
 
 /*
  * Timestamp provenance. Native OS timestamps are converted to the same
@@ -121,6 +205,10 @@ typedef enum tact_timestamp_source {
     TACT_TIMESTAMP_HARDWARE = 3   /* device-provided timestamp */
 } tact_timestamp_source;
 
+/*
+ * Per-event timing snapshot returned by tact_drain_timed(). All fields are
+ * copied values; no pointers. event_ns equals the parallel event timestamp.
+ */
 typedef struct tact_event_time {
     uint64_t event_ns;      /* same value as tact_event.timestamp_ns */
     uint64_t receipt_ns;    /* when Tactus accepted the event */
@@ -129,6 +217,11 @@ typedef struct tact_event_time {
     uint64_t sequence;      /* global enqueue sequence, starts at 1 */
 } tact_event_time;
 
+/*
+ * Copied ring/timestamp/output telemetry snapshot. Counts are cumulative for
+ * the handle; ring_occupancy is a point-in-time snapshot. Output fields update
+ * asynchronously on the input thread after queued commands complete.
+ */
 typedef struct tact_statistics {
     uint64_t dropped;              /* total dropped events */
     uint64_t ordinary_dropped;     /* drops when ordinary ring was full */
@@ -146,8 +239,20 @@ typedef struct tact_statistics {
                                    /* accepted events by timestamp source */
     uint32_t ring_capacity;
     uint32_t ring_ordinary_limit;
+    /* Asynchronous output accounting; failures are observed here after the
+     * input thread processes a queued command. */
+    uint64_t output_attempts;       /* commands processed by input thread */
+    uint64_t output_failures;       /* missing or failed backend callbacks */
+    int32_t last_output_error;      /* last nonzero backend status, 0 if none */
 } tact_statistics;
 
+/*
+ * Copied backend selection snapshot. requested is the original selector;
+ * backend is the selected value (possibly NONE); flags matches capabilities;
+ * backend_name/unavailable_reason have tact_capabilities lifetime rules;
+ * diagnostics is a borrowed NUL-terminated log of failed/skipped candidates.
+ * fallback_attempts counts failed start callbacks.
+ */
 typedef struct tact_backend_info {
     tact_backend requested;         /* original create request */
     tact_backend backend;           /* chosen backend, or NONE */
@@ -160,6 +265,7 @@ typedef struct tact_backend_info {
     const char *diagnostics;        /* stable human-readable attempt log */
 } tact_backend_info;
 
+/* Device class hints (bitmask); controls are authoritative. */
 typedef enum tact_device_class {
     TACT_DEVICE_CLASS_NONE = 0,
     TACT_DEVICE_CLASS_KEYBOARD = 1u << 0,
@@ -173,6 +279,7 @@ typedef enum tact_device_class {
     TACT_DEVICE_CLASS_OTHER = 1u << 8
 } tact_device_class;
 
+/* Control value encoding families. */
 typedef enum tact_control_kind {
     TACT_CONTROL_KIND_BUTTON = 1,
     TACT_CONTROL_KIND_SWITCH = 2,
@@ -181,10 +288,15 @@ typedef enum tact_control_kind {
     TACT_CONTROL_KIND_ABSOLUTE_AXIS = 5
 } tact_control_kind;
 
+/* Control metadata flags and fixed-point axis scale (1 << 30). */
+/* Control metadata value field holds a valid current value. */
 #define TACT_CONTROL_FLAG_VALUE_VALID (1u << 0)
+/* Absolute axis spans [-FULL_SCALE, +FULL_SCALE] rather than [0, FULL_SCALE]. */
 #define TACT_CONTROL_FLAG_BIPOLAR     (1u << 1)
+/* Fixed-point absolute-axis/contact/gesture full scale (1 << 30). */
 #define TACT_AXIS_FULL_SCALE          INT32_C(1073741824) /* 1 << 30 */
 
+/* Semantic physical control roles; layout-independent, never translated text. */
 typedef enum tact_control_role {
     TACT_ROLE_NONE = 0,
 
@@ -357,6 +469,7 @@ typedef enum tact_control_role {
     TACT_ROLE_SWITCH_TABLET_MODE = 152
 } tact_control_role;
 
+/* Touch/pen contact lifecycle phases delivered in TACT_EVENT_CONTACT. */
 typedef enum tact_contact_phase {
     TACT_CONTACT_PHASE_BEGIN = 1,
     TACT_CONTACT_PHASE_UPDATE = 2,
@@ -364,6 +477,7 @@ typedef enum tact_contact_phase {
     TACT_CONTACT_PHASE_CANCEL = 4
 } tact_contact_phase;
 
+/* Contact tool kind; touchpads may report FINGER, pens PEN. */
 typedef enum tact_contact_tool {
     TACT_CONTACT_TOOL_UNKNOWN = 0,
     TACT_CONTACT_TOOL_FINGER = 1,
@@ -372,6 +486,7 @@ typedef enum tact_contact_tool {
     TACT_CONTACT_TOOL_PALM = 4
 } tact_contact_tool;
 
+/* Backend-recognized gesture kinds. */
 typedef enum tact_gesture_kind {
     TACT_GESTURE_NONE = 0,
     TACT_GESTURE_TAP = 1,
@@ -382,6 +497,7 @@ typedef enum tact_gesture_kind {
     TACT_GESTURE_ROTATE = 6
 } tact_gesture_kind;
 
+/* Gesture lifecycle phases; CANCEL cancels incomplete recognition. */
 typedef enum tact_gesture_phase {
     TACT_GESTURE_PHASE_BEGIN = 1,
     TACT_GESTURE_PHASE_UPDATE = 2,
@@ -389,6 +505,11 @@ typedef enum tact_gesture_phase {
     TACT_GESTURE_PHASE_CANCEL = 4
 } tact_gesture_phase;
 
+/*
+ * Normalized contact payload in TACT_EVENT_CONTACT.data.contact. x/y/pressure
+ * are in [0, TACT_AXIS_FULL_SCALE]; tilt_x/tilt_y are bipolar. contact_id is
+ * device-local and reused only after prior END/CANCEL. Copied by value.
+ */
 typedef struct tact_contact_event {
     uint32_t contact_id;
     tact_contact_phase phase;
@@ -400,6 +521,11 @@ typedef struct tact_contact_event {
     int32_t tilt_y;
 } tact_contact_event;
 
+/*
+ * Normalized gesture payload in TACT_EVENT_GESTURE.data.gesture. x/y and
+ * deltas use TACT_AXIS_FULL_SCALE as 1.0; scale is FULL_SCALE for 1.0;
+ * rotation is millidegrees; fingers is recognized finger count.
+ */
 typedef struct tact_gesture_event {
     tact_gesture_kind kind;
     tact_gesture_phase phase;
@@ -412,12 +538,21 @@ typedef struct tact_gesture_event {
     int32_t rotation;
 } tact_gesture_event;
 
+/* Typed payload union selected by tact_event.type. */
 typedef union tact_event_data {
     tact_contact_event contact;
     tact_gesture_event gesture;
     uint32_t codepoint;
 } tact_event_data;
 
+/*
+ * One normalized event copied by value into the caller's drain buffer.
+ * timestamp_ns is on tact_now_ns()'s monotonic clock; type/flags are
+ * tact_event_type/TACT_EVENT_FLAG_*; device_id/control_id identify metadata
+ * (control_id 0 for topology); role is physical role or NONE; value is the
+ * scalar for CONTROL/AXIS; frame groups report events (0 for synthetic);
+ * data carries CONTACT/GESTURE/TEXT payloads. No cleanup is required.
+ */
 typedef struct tact_event {
     uint64_t timestamp_ns;
     uint32_t type;
@@ -430,6 +565,12 @@ typedef struct tact_event {
     tact_event_data data;
 } tact_event;
 
+/*
+ * Borrowed control metadata inside a tact_device_list snapshot. id is dense
+ * and one-based per device; flags are static flags plus value validity; value
+ * is the latest accepted snapshot value; name/unit may be NULL. All pointers
+ * become invalid at tact_unload_devices().
+ */
 typedef struct tact_control_info {
     uint32_t id;
     tact_control_kind kind;
@@ -447,6 +588,7 @@ typedef struct tact_control_info {
     const char *unit;
 } tact_control_info;
 
+/* Writable output kinds advertised in device/output metadata. */
 typedef enum tact_output_kind {
     TACT_OUTPUT_KIND_NONE = 0,
     TACT_OUTPUT_KIND_RUMBLE = 1,
@@ -455,6 +597,11 @@ typedef enum tact_output_kind {
     TACT_OUTPUT_KIND_OUTPUT_REPORT = 4
 } tact_output_kind;
 
+/*
+ * Borrowed output metadata inside a device snapshot. id is one-based per
+ * device; report_size is required report bytes for report kinds (0 otherwise);
+ * strings are owned by the snapshot until unload.
+ */
 typedef struct tact_output_info {
     uint32_t id;
     tact_output_kind kind;
@@ -469,6 +616,11 @@ typedef struct tact_output_info {
     const char *name;
 } tact_output_info;
 
+/*
+ * Borrowed device metadata inside a tact_device_list snapshot. id is
+ * session-scoped/nonzero; controls, outputs, and name are owned by that
+ * snapshot. max_contacts bounds concurrent contacts (0 none).
+ */
 typedef struct tact_device_info {
     uint32_t id;
     uint32_t class_flags;
@@ -483,91 +635,179 @@ typedef struct tact_device_info {
     const tact_output_info *outputs;
 } tact_device_info;
 
+/* Owned deep-copied snapshot returned by tact_load_devices(); release with
+ * tact_unload_devices(). items is NULL when count == 0. */
 typedef struct tact_device_list {
     uint32_t count;
     tact_device_info *items;
 } tact_device_list;
 
+/* Nonzero when non-NULL event matches DEVICE_ADDED; safe for NULL. */
 static inline int tact_event_is_device_added(const tact_event *event) {
     return event != NULL && event->type == TACT_EVENT_DEVICE_ADDED;
 }
 
+/* Nonzero when non-NULL event matches DEVICE_REMOVED; safe for NULL. */
 static inline int tact_event_is_device_removed(const tact_event *event) {
     return event != NULL && event->type == TACT_EVENT_DEVICE_REMOVED;
 }
 
+/* Nonzero when non-NULL event matches CONTROL; safe for NULL. */
 static inline int tact_event_is_control(const tact_event *event) {
     return event != NULL && event->type == TACT_EVENT_CONTROL;
 }
 
+/* Nonzero when non-NULL event matches AXIS; safe for NULL. */
 static inline int tact_event_is_axis(const tact_event *event) {
     return event != NULL && event->type == TACT_EVENT_AXIS;
 }
 
+/* Nonzero when non-NULL event matches SYNTHETIC flag; safe for NULL. */
 static inline int tact_event_is_synthetic(const tact_event *event) {
     return event != NULL &&
            (event->flags & TACT_EVENT_FLAG_SYNTHETIC) != 0;
 }
 
+/* Nonzero when non-NULL event matches RESYNC flag; safe for NULL. */
 static inline int tact_event_is_resync(const tact_event *event) {
     return event != NULL && (event->flags & TACT_EVENT_FLAG_RESYNC) != 0;
 }
 
+/* Nonzero when non-NULL event matches CONTACT; safe for NULL. */
 static inline int tact_event_is_contact(const tact_event *event) {
     return event != NULL && event->type == TACT_EVENT_CONTACT;
 }
 
+/* Nonzero when non-NULL event matches GESTURE; safe for NULL. */
 static inline int tact_event_is_gesture(const tact_event *event) {
     return event != NULL && event->type == TACT_EVENT_GESTURE;
 }
 
+/* Nonzero when non-NULL event matches TEXT; safe for NULL. */
 static inline int tact_event_is_text(const tact_event *event) {
     return event != NULL && event->type == TACT_EVENT_TEXT;
 }
 
-typedef enum tact_gamepad_layout {
-    TACT_GAMEPAD_LAYOUT_GENERIC = 0,
-    TACT_GAMEPAD_LAYOUT_XBOX = 1,
-    TACT_GAMEPAD_LAYOUT_PLAYSTATION = 2,
-    TACT_GAMEPAD_LAYOUT_NINTENDO = 3
-} tact_gamepad_layout;
-
+/*
+ * Create a handle for requested backend.
+ * NONE returns a valid silent handle; AUTO attempts compiled backends in
+ * priority order and returns a usable handle (possibly NONE) with diagnostics;
+ * an explicit compiled backend returns NULL if initialization fails; an
+ * uncompiled or invalid selector returns NULL. `error` is unchanged on success.
+ * tact_create() discards error details; tact_create_ex() writes a NUL-terminated
+ * diagnosis into error when returning NULL.
+ */
 TACT_API tact *tact_create(tact_backend requested);
-/* Try explicit candidate backends in the supplied order, falling back on
- * initialization failures. Invalid entries are rejected; unsupported compiled
- * backends are skipped and reported in diagnostics. Candidates may not contain
- * AUTO or NONE. Returns NULL for invalid arguments/count == 0. */
+/* Error-reporting variant of tact_create(); writes error on NULL result. */
+TACT_API tact *tact_create_ex(
+    tact_backend requested, char *error, size_t error_cap);
+/*
+ * Try explicit candidates in supplied order, falling back on initialization
+ * failures. Candidates must be compiled selectors in [X11_XI2, WAYLAND];
+ * invalid entries return NULL. Unsupported entries are skipped and logged;
+ * if none are available the result is a valid NONE handle. AUTO/NONE entries
+ * are invalid. Returns NULL with an error for invalid arguments/count == 0.
+ */
 TACT_API tact *tact_create_preferred(
     const tact_backend *candidates, size_t count);
+/* Error-reporting variant of tact_create_preferred(); writes error on NULL. */
+TACT_API tact *tact_create_preferred_ex(
+    const tact_backend *candidates, size_t count,
+    char *error, size_t error_cap);
+/*
+ * Register/unregister an out-of-tree backend descriptor (see
+ * <tactus_backend.h>). Returns 0 on success, -1 for invalid/duplicate/full
+ * registry or unknown/built-in name. Handles already created keep their
+ * backend entry valid after unregister.
+ */
+/* Register an out-of-tree descriptor from <tactus_backend.h>; see contract. */
+TACT_API int tact_register_backend(const struct tact_backend_desc *desc);
+/* Unregister by copied name; returns 0 or -1 if unknown/built-in/NULL. */
+TACT_API int tact_unregister_backend(const char *name);
+/*
+ * Create a handle explicitly selecting a registered backend name. Returns NULL
+ * and writes error on unknown name or initialization failure.
+ */
+TACT_API tact *tact_create_registered(
+    const char *name, char *error, size_t error_cap);
+/* Stop and release a handle; NULL is a no-op. Must not race other calls. */
 TACT_API void tact_destroy(tact *input);
+/*
+ * Return a borrowed capability snapshot, or NULL for NULL input. Pointer and
+ * strings remain valid until tact_destroy(). Any thread.
+ */
 TACT_API const tact_capabilities *tact_capabilities_get(const tact *input);
+/*
+ * Query compiled, available, and current-device support for requested feature
+ * bits. Returns 0 on success and fills out (unavailable_reason non-NULL when a
+ * requested bit is not available), -1 for NULL input/out. Any thread.
+ */
+TACT_API int tact_features_get(
+    const tact *input, uint32_t features, tact_feature_status *out);
+/*
+ * Return feature bits supported by a loaded device snapshot (contacts,
+ * gamepad class, LED/rumble/report outputs). Returns 0 for NULL.
+ */
+TACT_API uint32_t tact_device_features_get(const tact_device_info *device);
+/*
+ * Change focus/capture state. Safe from one controller thread; may be called
+ * while drain runs on another thread. Repeating current state is a no-op.
+ * Returns 0 or -1 for NULL input. Input thread wakes asynchronously.
+ */
 TACT_API int tact_set_capture(tact *input, int focused, int captured);
+/*
+ * Drain up to capacity queued events. Single consumer; allocation-free. Returns
+ * event count; NULL input/out or capacity == 0 returns 0. Events are copied
+ * into out and removed from the ring.
+ */
 TACT_API size_t tact_drain(tact *input, tact_event *out, size_t capacity);
-/* Drain events and parallel timestamp metadata in the same order. Both output
- * arrays must be non-NULL and have capacity entries. Allocation-free. */
+/*
+ * Like tact_drain() but also copies parallel timestamp metadata in the same
+ * order. Both arrays must hold capacity entries; allocation-free. Returns count
+ * or 0 for NULL arrays/capacity == 0.
+ */
 TACT_API size_t tact_drain_timed(
     tact *input, tact_event *out, tact_event_time *time, size_t capacity);
+/* Total dropped events; NULL returns 0. Any thread. */
 TACT_API uint64_t tact_dropped_count(const tact *input);
+/* Copy ring/timestamp/output statistics; returns 0 or -1 for NULL. Any thread. */
 TACT_API int tact_statistics_get(
     const tact *input, tact_statistics *out);
+/* Copy backend selection snapshot; returns 0 or -1 for NULL. Any thread. */
 TACT_API int tact_backend_info_get(
     const tact *input, tact_backend_info *out);
+/* Monotonic nanoseconds shared by timestamps; available without a handle. */
 TACT_API uint64_t tact_now_ns(void);
+/*
+ * Deep-copy all devices/controls/outputs into an owned snapshot; NULL on
+ * allocation failure or NULL input. Any thread; refresh on topology events.
+ */
 TACT_API tact_device_list *tact_load_devices(const tact *input);
+/* Release a snapshot from tact_load_devices(); NULL is a no-op. */
 TACT_API void tact_unload_devices(tact_device_list *devices);
+/* Borrowed pointers into a loaded snapshot; NULL if not found or NULL args. */
 TACT_API const tact_device_info *tact_find_device(
     const tact_device_list *devices, uint32_t device_id);
+/* Find a control by dense device-local id; NULL if absent/NULL args. */
 TACT_API const tact_control_info *tact_find_control(
     const tact_device_info *device, uint32_t control_id);
+/* Find first control matching a physical role; NULL if absent/NULL args. */
 TACT_API const tact_control_info *tact_find_control_by_role(
     const tact_device_info *device, tact_control_role role);
-TACT_API const char *tact_gamepad_button_label(
-    tact_control_role role, tact_gamepad_layout layout);
+/*
+ * Best-effort asynchronous output requests. Return 0 once queued, -1 for NULL
+ * input/unknown or unsupported output/invalid size/allocation/queue failure.
+ * Late backend failures are counted in tact_statistics_get(). Output calls are
+ * safe from any one caller but not synchronized against destroy.
+ */
+/* Queue scalar/LED output; returns 0 queued or -1 invalid/unsupported. */
 TACT_API int tact_set_output(
     tact *input, uint32_t device_id, uint32_t output_id, int32_t value);
+/* Queue rumble; low/high are 0..65535 and duration 0 stops. */
 TACT_API int tact_rumble(
     tact *input, uint32_t device_id,
     int32_t low, int32_t high, uint32_t duration_ms);
+/* Queue an output/feature report; size must match declared report_size. */
 TACT_API int tact_send_output_report(
     tact *input, uint32_t device_id, uint32_t output_id,
     const void *data, size_t size);

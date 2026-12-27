@@ -1453,29 +1453,38 @@ static void core_process_commands(tact *input) {
         }
         core_lock_release(input->command_lock);
         if (!cmd) break;
+        int output_rc = -1;
         switch (cmd->kind) {
             case TACTUS_OUTPUT_COMMAND_SCALAR:
                 if (input->ops->output_scalar) {
-                    (void)input->ops->output_scalar(
+                    output_rc = input->ops->output_scalar(
                         input, cmd->device_id, cmd->output_id, cmd->value);
                 }
                 break;
             case TACTUS_OUTPUT_COMMAND_RUMBLE:
                 if (input->ops->rumble) {
-                    (void)input->ops->rumble(
+                    output_rc = input->ops->rumble(
                         input, cmd->device_id, cmd->low, cmd->high,
                         cmd->duration_ms);
                 }
                 break;
             case TACTUS_OUTPUT_COMMAND_REPORT:
                 if (input->ops->output_report) {
-                    (void)input->ops->output_report(
+                    output_rc = input->ops->output_report(
                         input, cmd->device_id, cmd->output_id,
                         cmd->data, cmd->data_size);
                 }
                 break;
             default:
                 break;
+        }
+        atomic_fetch_add_explicit(
+            &input->output_attempts, 1, memory_order_relaxed);
+        if (output_rc != 0) {
+            atomic_fetch_add_explicit(
+                &input->output_failures, 1, memory_order_relaxed);
+            atomic_store_explicit(
+                &input->last_output_error, output_rc, memory_order_relaxed);
         }
         core_free_output_command(cmd);
     }
@@ -1510,22 +1519,13 @@ void tactus_core_append_diagnostic(tact *core, const char *line) {
     }
 }
 
-static void core_default_timestamp_hint(tact *input, tact_backend backend) {
-    switch (backend) {
-        case TACT_BACKEND_EVDEV:
-        case TACT_BACKEND_WAYLAND:
-            tactus_core_set_timestamp_hint(input, TACT_TIMESTAMP_KERNEL, 1000);
-            break;
-        case TACT_BACKEND_MACOS_HID:
-            tactus_core_set_timestamp_hint(input, TACT_TIMESTAMP_KERNEL, 1);
-            break;
-        case TACT_BACKEND_X11_XI2:
-        case TACT_BACKEND_WIN32:
-        case TACT_BACKEND_FAKE:
-        default:
-            tactus_core_set_timestamp_hint(input, TACT_TIMESTAMP_RECEIPT, 0);
-            break;
-    }
+static void core_default_timestamp_hint(
+    tact *input, const tactus_backend_ops *ops) {
+    uint32_t source = ops ? ops->default_timestamp_source
+                          : TACT_TIMESTAMP_RECEIPT;
+    uint32_t resolution = ops ? ops->default_timestamp_resolution_ns : 0;
+    if (source > TACT_TIMESTAMP_HARDWARE) source = TACT_TIMESTAMP_RECEIPT;
+    tactus_core_set_timestamp_hint(input, source, resolution);
 }
 
 static void input_thread_main(tact *input) {
@@ -1536,14 +1536,24 @@ static void input_thread_main(tact *input) {
     uint32_t failed_attempts = 0;
 
     for (size_t i = 0; i < input->candidate_count; ++i) {
-        const tact_backend candidate = input->candidate_backends[i];
-        const tactus_backend_ops *ops = input->candidate_ops[i];
+        const tactus_registry_entry *entry = input->candidate_entries[i];
+        const tactus_backend_ops *ops = entry->impl_ops;
+        input->current_entry = entry;
+        if (!ops) {
+            tactus_public_adapter_fill(input, entry, &input->ops_storage);
+            ops = &input->ops_storage;
+        } else {
+            input->public_ops = NULL;
+        }
+        const tact_backend candidate = entry->selector;
         err[0] = '\0';
         int failed = 0;
 #ifdef TACTUS_ENABLE_TEST_HOOKS
         const uint32_t fail_mask = atomic_load_explicit(
             &test_backend_fail_mask, memory_order_acquire);
-        if ((fail_mask & (1u << (unsigned)candidate)) != 0) {
+        if (candidate > TACT_BACKEND_NONE &&
+            candidate <= TACT_BACKEND_WAYLAND &&
+            (fail_mask & (1u << (unsigned)candidate)) != 0) {
             snprintf(err, sizeof err, "test-injected initialization failure");
             failed = 1;
         }
@@ -1552,7 +1562,7 @@ static void input_thread_main(tact *input) {
             input->ops = ops;
             input->resolved_backend = candidate;
             input->backend = NULL;
-            core_default_timestamp_hint(input, candidate);
+            core_default_timestamp_hint(input, ops);
             if (ops->start(input, err, sizeof err) == 0) {
                 started = 1;
                 selected = candidate;
@@ -1567,8 +1577,7 @@ static void input_thread_main(tact *input) {
         }
         ++failed_attempts;
         append_diagnostics(
-            input, "%s: %s; ",
-            ops && ops->name ? ops->name : "unknown", err);
+            input, "%s: %s; ", entry->name ? entry->name : "unknown", err);
         input->candidate_index = i + 1;
         input->ops = NULL;
     }
@@ -1643,74 +1652,8 @@ static void startup_sleep(void) {
 /* Backend selection                                                         */
 /* ------------------------------------------------------------------------- */
 
-static const tactus_backend_ops *find_explicit_backend(
-    tact_backend requested,
-    tact_backend *resolved,
-    int *supported) {
-    *supported = 1;
-    *resolved = requested;
-    switch (requested) {
-        case TACT_BACKEND_FAKE:
-            return &tactus_fake_ops;
-#ifdef TACTUS_HAS_X11
-        case TACT_BACKEND_X11_XI2:
-            return &tactus_x11_ops;
-#else
-        case TACT_BACKEND_X11_XI2:
-            *supported = 0;
-            return NULL;
-#endif
-#ifdef TACTUS_HAS_EVDEV
-        case TACT_BACKEND_EVDEV:
-            return &tactus_evdev_ops;
-#else
-        case TACT_BACKEND_EVDEV:
-            *supported = 0;
-            return NULL;
-#endif
-#ifdef TACTUS_HAS_WIN32
-        case TACT_BACKEND_WIN32:
-            return &tactus_win32_ops;
-#else
-        case TACT_BACKEND_WIN32:
-            *supported = 0;
-            return NULL;
-#endif
-#ifdef TACTUS_HAS_MACOS
-        case TACT_BACKEND_MACOS_HID:
-            return &tactus_macos_ops;
-#else
-        case TACT_BACKEND_MACOS_HID:
-            *supported = 0;
-            return NULL;
-#endif
-#ifdef TACTUS_HAS_WAYLAND
-        case TACT_BACKEND_WAYLAND:
-            return &tactus_wayland_ops;
-#else
-        case TACT_BACKEND_WAYLAND:
-            *supported = 0;
-            return NULL;
-#endif
-        default:
-            *supported = 0;
-            return NULL;
-    }
-}
-
-static const char *backend_enum_name(tact_backend backend) {
-    switch (backend) {
-        case TACT_BACKEND_NONE: return "none";
-        case TACT_BACKEND_AUTO: return "auto";
-        case TACT_BACKEND_X11_XI2: return "x11_xi2";
-        case TACT_BACKEND_EVDEV: return "evdev";
-        case TACT_BACKEND_WIN32: return "win32";
-        case TACT_BACKEND_MACOS_HID: return "macos_hid";
-        case TACT_BACKEND_FAKE: return "fake";
-        case TACT_BACKEND_WAYLAND: return "wayland";
-        default: return "unknown";
-    }
-}
+/* Selection consumes tactus_registry_entry descriptors from
+ * tactus_registry.c; this file has no per-backend selector switch. */
 
 /* ------------------------------------------------------------------------- */
 /* Public API                                                                */
@@ -1736,48 +1679,98 @@ static void core_deallocate(tact *input) {
 #endif
 }
 
+static void core_error_set(
+    char *error, size_t error_cap, const char *fmt, ...) {
+    if (!error || error_cap == 0) return;
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(error, error_cap, fmt, ap);
+    va_end(ap);
+}
+
 static tact *core_create_internal(
     tact_backend requested, const tact_backend *preferred,
-    size_t preferred_count, int preferred_mode) {
-    const tactus_backend_ops *explicit_ops = NULL;
-    tact_backend explicit_resolved = TACT_BACKEND_NONE;
+    size_t preferred_count, int preferred_mode,
+    const tactus_registry_entry *explicit_entry,
+    char *error, size_t error_cap) {
+    if (error && error_cap > 0) error[0] = '\0';
+    const int explicit_single = !preferred_mode &&
+        requested != TACT_BACKEND_AUTO && requested != TACT_BACKEND_NONE;
 
     if (preferred_mode) {
-        if (!preferred || preferred_count == 0) return NULL;
+        if (!preferred || preferred_count == 0) {
+            core_error_set(
+                error, error_cap,
+                "preferred backend list is empty or NULL");
+            return NULL;
+        }
         for (size_t i = 0; i < preferred_count; ++i) {
-            if ((int)preferred[i] < (int)TACT_BACKEND_X11_XI2 ||
-                (int)preferred[i] > (int)TACT_BACKEND_WAYLAND) {
+            const tact_backend selector = preferred[i];
+            if (!tactus_registry_selector_known(selector) ||
+                selector == TACT_BACKEND_NONE ||
+                selector == TACT_BACKEND_AUTO ||
+                selector == TACT_BACKEND_CUSTOM) {
+                core_error_set(
+                    error, error_cap,
+                    "invalid preferred backend selector %d", (int)selector);
                 return NULL;
             }
         }
-    } else if (requested != TACT_BACKEND_AUTO &&
-               requested != TACT_BACKEND_NONE) {
-        int supported = 0;
-        explicit_ops = find_explicit_backend(
-            requested, &explicit_resolved, &supported);
-        if (!supported) return NULL;
+    } else if (explicit_single) {
+        if (requested == TACT_BACKEND_CUSTOM) {
+            if (!explicit_entry) {
+                core_error_set(
+                    error, error_cap,
+                    "custom backend requires a registered name");
+                return NULL;
+            }
+        } else {
+            if (!tactus_registry_selector_known(requested)) {
+                core_error_set(
+                    error, error_cap,
+                    "invalid backend selector %d", (int)requested);
+                return NULL;
+            }
+            explicit_entry = tactus_registry_find_selector(requested);
+            if (!explicit_entry) {
+                core_error_set(
+                    error, error_cap,
+                    "backend '%s' is not compiled for this target",
+                    tactus_registry_selector_name(requested));
+                return NULL;
+            }
+        }
     }
 
     tact *input = core_allocate();
-    if (!input) return NULL;
+    if (!input) {
+        core_error_set(error, error_cap, "handle allocation failed");
+        return NULL;
+    }
     memset(input, 0, sizeof(*input));
 
+    input->compiled_features = tactus_registry_compiled_features();
     input->caps = (tact_capabilities){
         .backend = TACT_BACKEND_NONE,
         .flags = 0,
         .backend_name = "none",
         .unavailable_reason = NULL,
+        .compiled_features = input->compiled_features,
     };
     input->reason[0] = '\0';
     input->diagnostics[0] = '\0';
     input->requested_backend = requested;
     input->resolved_backend = TACT_BACKEND_NONE;
     tactus_ring_init(&input->ring);
+    atomic_init(&input->output_attempts, 0);
+    atomic_init(&input->output_failures, 0);
+    atomic_init(&input->last_output_error, 0);
     tactus_core_set_timestamp_hint(input, TACT_TIMESTAMP_RECEIPT, 0);
 
     input->device_lock = calloc(1, sizeof(tactus_core_lock));
     if (!input->device_lock) {
         core_deallocate(input);
+        core_error_set(error, error_cap, "device lock allocation failed");
         return NULL;
     }
     core_lock_init(input->device_lock);
@@ -1786,6 +1779,7 @@ static tact *core_create_internal(
         core_lock_destroy(input->device_lock);
         free(input->device_lock);
         core_deallocate(input);
+        core_error_set(error, error_cap, "command lock allocation failed");
         return NULL;
     }
     core_lock_init(input->command_lock);
@@ -1820,76 +1814,47 @@ static tact *core_create_internal(
     if (preferred_mode) {
         max_candidates = preferred_count;
     } else if (requested == TACT_BACKEND_AUTO) {
-        max_candidates = 3;
+        max_candidates = TACTUS_REGISTRY_MAX_ENTRIES;
     } else if (requested != TACT_BACKEND_NONE) {
         max_candidates = 1;
     }
 
     if (max_candidates > 0) {
-        input->candidate_backends = (tact_backend *)calloc(
-            max_candidates, sizeof(*input->candidate_backends));
-        input->candidate_ops = (const tactus_backend_ops **)calloc(
-            max_candidates, sizeof(*input->candidate_ops));
-        if (!input->candidate_backends || !input->candidate_ops) {
-            free(input->candidate_backends);
-            free(input->candidate_ops);
+        input->candidate_entries = (const tactus_registry_entry **)calloc(
+            max_candidates, sizeof(*input->candidate_entries));
+        if (!input->candidate_entries) {
             core_lock_destroy(input->command_lock);
             free(input->command_lock);
             core_lock_destroy(input->device_lock);
             free(input->device_lock);
             core_deallocate(input);
+            core_error_set(error, error_cap, "candidate allocation failed");
             return NULL;
         }
     }
 
     if (preferred_mode) {
         for (size_t i = 0; i < preferred_count; ++i) {
-            tact_backend resolved = TACT_BACKEND_NONE;
-            int supported = 0;
-            const tactus_backend_ops *ops = find_explicit_backend(
-                preferred[i], &resolved, &supported);
-            if (!supported || !ops) {
+            const tactus_registry_entry *entry =
+                tactus_registry_find_selector(preferred[i]);
+            if (!entry) {
                 const size_t used = strlen(input->diagnostics);
                 if (used + 1 < sizeof(input->diagnostics)) {
                     snprintf(
                         input->diagnostics + used,
                         sizeof(input->diagnostics) - used,
                         "%s: not compiled for this target; ",
-                        backend_enum_name(preferred[i]));
+                        tactus_registry_selector_name(preferred[i]));
                 }
                 continue;
             }
-            input->candidate_backends[input->candidate_count] = resolved;
-            input->candidate_ops[input->candidate_count] = ops;
-            ++input->candidate_count;
+            input->candidate_entries[input->candidate_count++] = entry;
         }
     } else if (requested == TACT_BACKEND_AUTO) {
-        static const tact_backend auto_candidates[] = {
-#if defined(TACTUS_HAS_MACOS)
-            TACT_BACKEND_MACOS_HID,
-#elif defined(TACTUS_HAS_WIN32)
-            TACT_BACKEND_WIN32,
-#else
-            TACT_BACKEND_EVDEV,
-            TACT_BACKEND_WAYLAND,
-            TACT_BACKEND_X11_XI2,
-#endif
-        };
-        for (size_t i = 0;
-             i < sizeof(auto_candidates) / sizeof(auto_candidates[0]);
-             ++i) {
-            tact_backend resolved = TACT_BACKEND_NONE;
-            int supported = 0;
-            const tactus_backend_ops *ops = find_explicit_backend(
-                auto_candidates[i], &resolved, &supported);
-            if (!supported || !ops) continue;
-            input->candidate_backends[input->candidate_count] = resolved;
-            input->candidate_ops[input->candidate_count] = ops;
-            ++input->candidate_count;
-        }
-    } else if (requested != TACT_BACKEND_NONE) {
-        input->candidate_backends[0] = explicit_resolved;
-        input->candidate_ops[0] = explicit_ops;
+        input->candidate_count = tactus_registry_collect_auto(
+            input->candidate_entries, max_candidates);
+    } else if (requested != TACT_BACKEND_NONE && explicit_entry) {
+        input->candidate_entries[0] = explicit_entry;
         input->candidate_count = 1;
     }
 
@@ -1914,6 +1879,11 @@ static tact *core_create_internal(
     input->thread = CreateThread(NULL, 0, input_thread_proc, input, 0, NULL);
     if (!input->thread) {
         core_record_unavailable(input, "failed to start input thread");
+        if (explicit_single) {
+            core_error_set(error, error_cap, "failed to start input thread");
+            tact_destroy(input);
+            return NULL;
+        }
         return input;
     }
 #else
@@ -1922,6 +1892,11 @@ static tact *core_create_internal(
         char reason[64];
         snprintf(reason, sizeof reason, "failed to start input thread (%d)", rc);
         core_record_unavailable(input, reason);
+        if (explicit_single) {
+            core_error_set(error, error_cap, "%s", reason);
+            tact_destroy(input);
+            return NULL;
+        }
         return input;
     }
     input->thread_started = 1;
@@ -1930,17 +1905,74 @@ static tact *core_create_internal(
     while (!atomic_load_explicit(&input->ready, memory_order_acquire)) {
         startup_sleep();
     }
+    if (explicit_single && !input->init_ok) {
+        core_error_set(
+            error, error_cap, "%s",
+            input->caps.unavailable_reason ? input->caps.unavailable_reason
+                                           : "backend initialization failed");
+        tact_destroy(input);
+        return NULL;
+    }
     return input;
 }
 
 tact *tact_create(tact_backend requested) {
-    return core_create_internal(requested, NULL, 0, 0);
+    return core_create_internal(
+        requested, NULL, 0, 0, NULL, NULL, 0);
+}
+
+tact *tact_create_ex(
+    tact_backend requested, char *error, size_t error_cap) {
+    return core_create_internal(
+        requested, NULL, 0, 0, NULL, error, error_cap);
 }
 
 tact *tact_create_preferred(
     const tact_backend *candidates, size_t count) {
     return core_create_internal(
-        TACT_BACKEND_AUTO, candidates, count, 1);
+        TACT_BACKEND_AUTO, candidates, count, 1, NULL, NULL, 0);
+}
+
+tact *tact_create_preferred_ex(
+    const tact_backend *candidates, size_t count,
+    char *error, size_t error_cap) {
+    return core_create_internal(
+        TACT_BACKEND_AUTO, candidates, count, 1, NULL, error, error_cap);
+}
+
+tact *tact_create_registered(
+    const char *name, char *error, size_t error_cap) {
+    if (error && error_cap > 0) error[0] = '\0';
+    if (!name || !name[0]) {
+        core_error_set(error, error_cap, "backend name is NULL or empty");
+        return NULL;
+    }
+    const tactus_registry_entry *entry = tactus_registry_find_name(name);
+    if (!entry || entry->selector != TACT_BACKEND_CUSTOM) {
+        core_error_set(
+            error, error_cap, "backend '%s' is not registered", name);
+        return NULL;
+    }
+    char local_error[TACTUS_REASON_CAPACITY];
+    local_error[0] = '\0';
+    tact *input = core_create_internal(
+        TACT_BACKEND_CUSTOM, NULL, 0, 0, entry,
+        local_error, sizeof local_error);
+    if (!input) {
+        core_error_set(
+            error, error_cap, "%s",
+            local_error[0] ? local_error : "custom backend initialization failed");
+        return NULL;
+    }
+    if (!input->init_ok) {
+        core_error_set(
+            error, error_cap, "%s",
+            input->caps.unavailable_reason ? input->caps.unavailable_reason
+                                           : "custom backend initialization failed");
+        tact_destroy(input);
+        return NULL;
+    }
+    return input;
 }
 
 void tact_destroy(tact *input) {
@@ -1977,14 +2009,85 @@ void tact_destroy(tact *input) {
         core_lock_destroy(input->command_lock);
         free(input->command_lock);
     }
-    free(input->candidate_backends);
-    free(input->candidate_ops);
+    free(input->candidate_entries);
     free(input->devices);
     core_deallocate(input);
 }
 
 const tact_capabilities *tact_capabilities_get(const tact *input) {
     return input ? &input->caps : NULL;
+}
+
+static uint32_t output_kind_feature(tact_output_kind kind) {
+    switch (kind) {
+        case TACT_OUTPUT_KIND_RUMBLE: return TACT_FEATURE_OUTPUT_RUMBLE;
+        case TACT_OUTPUT_KIND_LED: return TACT_FEATURE_OUTPUT_LED;
+        case TACT_OUTPUT_KIND_FEATURE_REPORT:
+        case TACT_OUTPUT_KIND_OUTPUT_REPORT:
+            return TACT_FEATURE_OUTPUT_REPORT;
+        default: return 0;
+    }
+}
+
+uint32_t tact_device_features_get(const tact_device_info *device) {
+    if (!device) return 0;
+    uint32_t mask = 0;
+    if (device->max_contacts > 0) mask |= TACT_FEATURE_CONTACTS;
+    if ((device->class_flags & TACT_DEVICE_CLASS_GAMEPAD) != 0) {
+        mask |= TACT_FEATURE_GAMEPAD;
+    }
+    if ((device->class_flags & TACT_DEVICE_CLASS_TABLET) != 0) {
+        mask |= TACT_FEATURE_CONTACTS;
+    }
+    if (device->output_count > 0) mask |= TACT_FEATURE_OUTPUT;
+    for (uint32_t i = 0; i < device->output_count; ++i) {
+        mask |= output_kind_feature(device->outputs[i].kind);
+    }
+    return mask;
+}
+
+static uint32_t core_device_features_locked(const tact *input) {
+    uint32_t mask = 0;
+    for (size_t i = 0; i < input->device_count; ++i) {
+        const tactus_device_token *device = input->devices[i];
+        if (device->max_contacts > 0) mask |= TACT_FEATURE_CONTACTS;
+        if ((device->class_flags & TACT_DEVICE_CLASS_GAMEPAD) != 0) {
+            mask |= TACT_FEATURE_GAMEPAD;
+        }
+        if ((device->class_flags & TACT_DEVICE_CLASS_TABLET) != 0) {
+            mask |= TACT_FEATURE_CONTACTS;
+        }
+        if (device->output_count > 0) mask |= TACT_FEATURE_OUTPUT;
+        for (uint32_t j = 0; j < device->output_count; ++j) {
+            mask |= output_kind_feature(device->outputs[j].kind);
+        }
+    }
+    return mask;
+}
+
+int tact_features_get(
+    const tact *input, uint32_t features, tact_feature_status *out) {
+    if (!input || !out) return -1;
+    memset(out, 0, sizeof(*out));
+    out->compiled = tactus_registry_compiled_features();
+    out->available = input->caps.flags;
+    if (input->device_lock) {
+        tact *mutable_input = (tact *)input;
+        core_lock_acquire(mutable_input->device_lock);
+        out->device_features = core_device_features_locked(input);
+        core_lock_release(mutable_input->device_lock);
+    }
+    const uint32_t missing = features & ~out->available;
+    if (missing != 0) {
+        if (input->caps.backend == TACT_BACKEND_NONE &&
+            input->caps.unavailable_reason) {
+            out->unavailable_reason = input->caps.unavailable_reason;
+        } else {
+            out->unavailable_reason =
+                "requested feature is not supported by the selected backend";
+        }
+    }
+    return 0;
 }
 
 int tact_set_capture(tact *input, int focused, int captured) {
@@ -2032,6 +2135,12 @@ uint64_t tact_dropped_count(const tact *input) {
 int tact_statistics_get(const tact *input, tact_statistics *out) {
     if (!input || !out) return -1;
     tactus_ring_get_stats(&input->ring, out);
+    out->output_attempts = atomic_load_explicit(
+        &input->output_attempts, memory_order_relaxed);
+    out->output_failures = atomic_load_explicit(
+        &input->output_failures, memory_order_relaxed);
+    out->last_output_error = atomic_load_explicit(
+        &input->last_output_error, memory_order_relaxed);
     return 0;
 }
 
@@ -2056,88 +2165,6 @@ int tact_backend_info_get(const tact *input, tact_backend_info *out) {
 }
 
 
-const char *tact_gamepad_button_label(
-    tact_control_role role, tact_gamepad_layout layout) {
-    switch (layout) {
-        case TACT_GAMEPAD_LAYOUT_XBOX:
-            switch (role) {
-                case TACT_ROLE_GAMEPAD_SOUTH: return "A";
-                case TACT_ROLE_GAMEPAD_EAST: return "B";
-                case TACT_ROLE_GAMEPAD_WEST: return "X";
-                case TACT_ROLE_GAMEPAD_NORTH: return "Y";
-                case TACT_ROLE_GAMEPAD_LEFT_SHOULDER: return "LB";
-                case TACT_ROLE_GAMEPAD_RIGHT_SHOULDER: return "RB";
-                case TACT_ROLE_GAMEPAD_LEFT_TRIGGER: return "LT";
-                case TACT_ROLE_GAMEPAD_RIGHT_TRIGGER: return "RT";
-                case TACT_ROLE_GAMEPAD_LEFT_STICK_BUTTON: return "LS";
-                case TACT_ROLE_GAMEPAD_RIGHT_STICK_BUTTON: return "RS";
-                case TACT_ROLE_GAMEPAD_START: return "Menu";
-                case TACT_ROLE_GAMEPAD_SELECT: return "View";
-                case TACT_ROLE_GAMEPAD_HOME: return "Xbox";
-                default: break;
-            }
-            break;
-        case TACT_GAMEPAD_LAYOUT_PLAYSTATION:
-            switch (role) {
-                case TACT_ROLE_GAMEPAD_SOUTH: return "Cross";
-                case TACT_ROLE_GAMEPAD_EAST: return "Circle";
-                case TACT_ROLE_GAMEPAD_WEST: return "Square";
-                case TACT_ROLE_GAMEPAD_NORTH: return "Triangle";
-                case TACT_ROLE_GAMEPAD_LEFT_SHOULDER: return "L1";
-                case TACT_ROLE_GAMEPAD_RIGHT_SHOULDER: return "R1";
-                case TACT_ROLE_GAMEPAD_LEFT_TRIGGER: return "L2";
-                case TACT_ROLE_GAMEPAD_RIGHT_TRIGGER: return "R2";
-                case TACT_ROLE_GAMEPAD_LEFT_STICK_BUTTON: return "L3";
-                case TACT_ROLE_GAMEPAD_RIGHT_STICK_BUTTON: return "R3";
-                case TACT_ROLE_GAMEPAD_START: return "Options";
-                case TACT_ROLE_GAMEPAD_SELECT: return "Create";
-                case TACT_ROLE_GAMEPAD_HOME: return "PS";
-                default: break;
-            }
-            break;
-        case TACT_GAMEPAD_LAYOUT_NINTENDO:
-            switch (role) {
-                case TACT_ROLE_GAMEPAD_SOUTH: return "B";
-                case TACT_ROLE_GAMEPAD_EAST: return "A";
-                case TACT_ROLE_GAMEPAD_WEST: return "Y";
-                case TACT_ROLE_GAMEPAD_NORTH: return "X";
-                case TACT_ROLE_GAMEPAD_LEFT_SHOULDER: return "L";
-                case TACT_ROLE_GAMEPAD_RIGHT_SHOULDER: return "R";
-                case TACT_ROLE_GAMEPAD_LEFT_TRIGGER: return "ZL";
-                case TACT_ROLE_GAMEPAD_RIGHT_TRIGGER: return "ZR";
-                case TACT_ROLE_GAMEPAD_LEFT_STICK_BUTTON: return "L Stick";
-                case TACT_ROLE_GAMEPAD_RIGHT_STICK_BUTTON: return "R Stick";
-                case TACT_ROLE_GAMEPAD_START: return "Plus";
-                case TACT_ROLE_GAMEPAD_SELECT: return "Minus";
-                case TACT_ROLE_GAMEPAD_HOME: return "Home";
-                default: break;
-            }
-            break;
-        case TACT_GAMEPAD_LAYOUT_GENERIC:
-        default:
-            switch (role) {
-                case TACT_ROLE_GAMEPAD_SOUTH: return "South";
-                case TACT_ROLE_GAMEPAD_EAST: return "East";
-                case TACT_ROLE_GAMEPAD_WEST: return "West";
-                case TACT_ROLE_GAMEPAD_NORTH: return "North";
-                case TACT_ROLE_GAMEPAD_DPAD_UP: return "D-Pad Up";
-                case TACT_ROLE_GAMEPAD_DPAD_DOWN: return "D-Pad Down";
-                case TACT_ROLE_GAMEPAD_DPAD_LEFT: return "D-Pad Left";
-                case TACT_ROLE_GAMEPAD_DPAD_RIGHT: return "D-Pad Right";
-                case TACT_ROLE_GAMEPAD_LEFT_SHOULDER: return "Left Bumper";
-                case TACT_ROLE_GAMEPAD_RIGHT_SHOULDER: return "Right Bumper";
-                case TACT_ROLE_GAMEPAD_LEFT_TRIGGER: return "Left Trigger";
-                case TACT_ROLE_GAMEPAD_RIGHT_TRIGGER: return "Right Trigger";
-                case TACT_ROLE_GAMEPAD_LEFT_STICK_BUTTON: return "Left Stick";
-                case TACT_ROLE_GAMEPAD_RIGHT_STICK_BUTTON: return "Right Stick";
-                case TACT_ROLE_GAMEPAD_START: return "Start";
-                case TACT_ROLE_GAMEPAD_SELECT: return "Select";
-                case TACT_ROLE_GAMEPAD_HOME: return "Home";
-                default: return NULL;
-            }
-    }
-    return NULL;
-}
 
 static tactus_device_token *core_find_device_locked(
     tact *core, uint32_t device_id) {

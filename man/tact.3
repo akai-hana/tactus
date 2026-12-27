@@ -1,49 +1,94 @@
-.TH TACT 3 "2026-12-27" "Tactus 1.1.0" "Library Functions Manual"
+.TH TACT 3 "2026-12-27" "Tactus 2.0.0" "Library Functions Manual"
 .SH NAME
-tact, tact_create, tact_create_preferred, tact_destroy,
-tact_capabilities_get, tact_set_capture, tact_drain, tact_drain_timed,
+tact, tact_create, tact_create_ex, tact_create_preferred,
+tact_create_preferred_ex, tact_register_backend, tact_unregister_backend,
+tact_create_registered, tact_destroy, tact_capabilities_get, tact_features_get,
+tact_device_features_get, tact_set_capture, tact_drain, tact_drain_timed,
 tact_dropped_count, tact_statistics_get, tact_backend_info_get, tact_now_ns,
 tact_load_devices, tact_unload_devices, tact_find_device, tact_find_control,
-tact_find_control_by_role, tact_gamepad_button_label, tact_set_output,
-tact_rumble, tact_send_output_report, tact_device_info, tact_control_info,
-tact_event, tact_timestamp_source, tact_event_time, tact_statistics,
-tact_backend_info, tact_contact_event, tact_gesture_event, tact_output_info
+tact_find_control_by_role, tact_set_output, tact_rumble,
+tact_send_output_report, tact_fake_add_device,
+tact_fake_remove_device, tact_fake_submit_frame, tact_fake_submit_frame_timed,
+tact_fake_submit_contact, tact_fake_submit_contact_timed,
+tact_fake_submit_gesture, tact_fake_submit_gesture_timed,
+tact_fake_submit_text, tact_fake_submit_text_timed, tact_fake_set_resync,
+tact_fake_output_count, tact_fake_last_output, tact_fake_barrier,
+tact_fake_pause, tact_fake_resume, tact_event_is_device_added,
+tact_event_is_device_removed, tact_event_is_control, tact_event_is_axis,
+tact_event_is_synthetic, tact_event_is_resync, tact_event_is_contact,
+tact_event_is_gesture, tact_event_is_text
 \- portable raw input devices, generic controls, timestamped events, and
 capture semantics
 .SH SYNOPSIS
 .nf
 .B #include <tactus.h>
+.B #include <tactus_backend.h>  /* optional out-of-tree backend contract */
+.B #include <tactus_fake.h>     /* optional deterministic test seam */
+.fi
+.SS Core API
+.nf
+__declspec(dllexport)
+#else
+#define __declspec(dllimport)
+#endif
+#elif defined(TACT_SHARED) && (defined(__GNUC__) || defined(__clang__))
+#define __attribute__((visibility("default")))
+#else
+#define #endif
 
+#define TACT_VERSION_MAJOR 2
+#define TACT_VERSION_MINOR 0
+#define TACT_VERSION_PATCH 0
+#define TACT_VERSION_STRING "2.0.0"
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+typedef struct tact tact;
 tact *tact_create(tact_backend requested);
-tact *tact_create_preferred(const tact_backend *candidates, size_t count);
+tact *tact_create_ex(
+    tact_backend requested, char *error, size_t error_cap);
+tact *tact_create_preferred(
+    const tact_backend *candidates, size_t count);
+tact *tact_create_preferred_ex(
+    const tact_backend *candidates, size_t count,
+    char *error, size_t error_cap);
+int tact_register_backend(const struct tact_backend_desc *desc);
+int tact_unregister_backend(const char *name);
+tact *tact_create_registered(
+    const char *name, char *error, size_t error_cap);
 void tact_destroy(tact *input);
 const tact_capabilities *tact_capabilities_get(const tact *input);
+int tact_features_get(
+    const tact *input, uint32_t features, tact_feature_status *out);
+uint32_t tact_device_features_get(const tact_device_info *device);
 int tact_set_capture(tact *input, int focused, int captured);
 size_t tact_drain(tact *input, tact_event *out, size_t capacity);
-size_t tact_drain_timed(tact *input, tact_event *out, tact_event_time *time,
-    size_t capacity);
+size_t tact_drain_timed(
+    tact *input, tact_event *out, tact_event_time *time, size_t capacity);
 uint64_t tact_dropped_count(const tact *input);
-int tact_statistics_get(const tact *input, tact_statistics *out);
-int tact_backend_info_get(const tact *input, tact_backend_info *out);
+int tact_statistics_get(
+    const tact *input, tact_statistics *out);
+int tact_backend_info_get(
+    const tact *input, tact_backend_info *out);
 uint64_t tact_now_ns(void);
 tact_device_list *tact_load_devices(const tact *input);
 void tact_unload_devices(tact_device_list *devices);
-const tact_device_info *tact_find_device(const tact_device_list *devices,
-    uint32_t device_id);
-const tact_control_info *tact_find_control(const tact_device_info *device,
-    uint32_t control_id);
-const tact_control_info *tact_find_control_by_role(const tact_device_info
-    *device, tact_control_role role);
-const char *tact_gamepad_button_label(tact_control_role role,
-    tact_gamepad_layout layout);
-int tact_set_output(tact *input, uint32_t device_id, uint32_t output_id,
-    int32_t value);
-int tact_rumble(tact *input, uint32_t device_id, int32_t low, int32_t high,
-    uint32_t duration_ms);
-int tact_send_output_report(tact *input, uint32_t device_id, uint32_t
-    output_id, const void *data, size_t size);
-
-/* inline event helpers */
+const tact_device_info *tact_find_device(
+    const tact_device_list *devices, uint32_t device_id);
+const tact_control_info *tact_find_control(
+    const tact_device_info *device, uint32_t control_id);
+const tact_control_info *tact_find_control_by_role(
+    const tact_device_info *device, tact_control_role role);
+int tact_set_output(
+    tact *input, uint32_t device_id, uint32_t output_id, int32_t value);
+int tact_rumble(
+    tact *input, uint32_t device_id,
+    int32_t low, int32_t high, uint32_t duration_ms);
+int tact_send_output_report(
+    tact *input, uint32_t device_id, uint32_t output_id,
+    const void *data, size_t size);
 int tact_event_is_device_added(const tact_event *event);
 int tact_event_is_device_removed(const tact_event *event);
 int tact_event_is_control(const tact_event *event);
@@ -54,135 +99,226 @@ int tact_event_is_contact(const tact_event *event);
 int tact_event_is_gesture(const tact_event *event);
 int tact_event_is_text(const tact_event *event);
 .fi
+.SS Optional backend contract
+.nf
+
+int tact_normalize_axis(int64_t raw, int32_t logical_min, int32_t logical_max, int32_t target_min, int32_t target_max, int32_t *out);
+.fi
+.SS Optional fake test seam
+.nf
+int tact_fake_add_device(
+    tact *input, const tact_device_desc *desc, uint32_t *device_id);
+int tact_fake_remove_device(tact *input, uint32_t device_id);
+int tact_fake_submit_frame(
+    tact *input, uint32_t device_id, uint64_t timestamp_ns, uint32_t frame,
+    const tact_frame_entry *entries, size_t count);
+int tact_fake_submit_frame_timed(
+    tact *input, uint32_t device_id, const tact_event_time *time,
+    uint32_t frame, const tact_frame_entry *entries, size_t count);
+int tact_fake_submit_contact(
+    tact *input, uint32_t device_id, uint64_t timestamp_ns,
+    const tact_contact_event *contact);
+int tact_fake_submit_contact_timed(
+    tact *input, uint32_t device_id, const tact_event_time *time,
+    const tact_contact_event *contact);
+int tact_fake_submit_gesture(
+    tact *input, uint32_t device_id, uint64_t timestamp_ns,
+    const tact_gesture_event *gesture);
+int tact_fake_submit_gesture_timed(
+    tact *input, uint32_t device_id, const tact_event_time *time,
+    const tact_gesture_event *gesture);
+int tact_fake_submit_text(
+    tact *input, uint32_t device_id, uint64_t timestamp_ns,
+    uint32_t codepoint);
+int tact_fake_submit_text_timed(
+    tact *input, uint32_t device_id, const tact_event_time *time,
+    uint32_t codepoint);
+int tact_fake_set_resync(
+    tact *input, uint32_t device_id,
+    const tact_frame_entry *entries, size_t count);
+uint32_t tact_fake_output_count(tact *input);
+int tact_fake_last_output(
+    tact *input, uint32_t *device_id, uint32_t *output_id,
+    int32_t *value, int32_t *high, uint32_t *duration_ms,
+    size_t *report_size);
+int tact_fake_barrier(tact *input, uint32_t timeout_ms);
+void tact_fake_pause(tact *input);
+void tact_fake_resume(tact *input);
+.fi
 .SH DESCRIPTION
 Tactus is a small C library that reads raw input devices on a dedicated input
-thread and delivers timestamped, normalized events through a lock-free
-single-producer/single-consumer ring.  It owns OS raw input acquisition,
+thread and delivers timestamped, normalized events through a bounded lock-free
+single-producer/single-consumer (SPSC) ring.  It owns OS raw input acquisition,
 device and control metadata, focus/capture gating, synthetic neutralization,
-and a deterministic test backend.  Interpreting input, binding actions, and
-applying deadzones or game semantics are the application's job.
+and optional writable outputs.  Action binding, deadzones, acceleration, and
+game semantics belong to the application.
 .PP
-Tactus does not expose an OS-specific event stream.  Mouse, keyboard, gamepad,
-joystick, wheel, tablet, media, and switch controls use one generic model
-according to the selected backend's coverage.  Control roles keep physical key
-identity layout independent, while backends with
-.B TACT_CAP_TEXT
-also deliver active-layout Unicode text (including dead-key composition) as
+Backends map raw transports to generic devices and controls.  Control roles
+describe physical controls and never active-layout symbols; backends with
+.B TACT_FEATURE_TEXT
+also emit active-layout Unicode scalars as
 .B TACT_EVENT_TEXT
-events when enabled by that backend; full input-method composition remains the
-application's responsibility.
-.SS Version
-The public header defines:
-.TP
-.B TACT_VERSION_MAJOR
-1
-.TP
-.B TACT_VERSION_MINOR
-1
-.TP
-.B TACT_VERSION_PATCH
-0
-.TP
-.B TACT_VERSION_STRING
-The string
-.BR "1.1.0".
-.TP
+events (dead-key composition is platform-native; full IME composition remains
+with the focused application).
+.PP
+The public API is split across three installed headers: the core
+.IR tactus.h ;
+the out-of-tree backend ABI
+.IR tactus_backend.h ,
+which lets an external backend register without editing the enum, core, or
+build lists; and the test-only
+.IR tactus_fake.h .
+The optional backend and fake headers do not alter core acquisition behavior.
+
+.SH CONSTANTS AND TYPES
 .B TACT_API
-Symbol visibility/export decoration applied to public prototypes by the
-header.  It expands appropriately for static and shared builds; consumers of
+decorates every public prototype and is empty in static builds.  Consumers of
 a Windows DLL define
-.B TACT_SHARED
-and library builds also define
-.BR TACT_BUILDING_LIBRARY.
-Do not define
-.B TACT_API
-directly.
-.PP
-The public surface consists of:
-.BR tact_create (),
-.BR tact_create_preferred (),
-.BR tact_destroy (),
-.BR tact_capabilities_get (),
-.BR tact_set_capture (),
-.BR tact_drain (),
-.BR tact_drain_timed (),
-.BR tact_dropped_count (),
-.BR tact_statistics_get (),
-.BR tact_backend_info_get (),
-.BR tact_now_ns (),
-.BR tact_load_devices (),
-.BR tact_unload_devices (),
-.BR tact_find_device (),
-.BR tact_find_control (),
-.BR tact_find_control_by_role (),
-.BR tact_set_output (),
-.BR tact_rumble (),
-.BR tact_send_output_report (),
-.BR tact_gamepad_button_label (),
-and the event helpers documented in
-.BR tact_event.
-.SS Devices, controls, and events
-A
-.I device
-is one logical input device as exposed by the backend.  It is not necessarily
-one physical product: composite or OS devices may appear separately, and
-virtual devices are included when the backend reports them.  Every device has
-a session-scoped nonzero
-.I device_id
-(monotonically assigned for the handle), a name, class hints, optional
-vendor/product/bus identifiers, and zero or more controls.  Device IDs are not
-stable across sessions and do not identify the same product between runs.
-.PP
-A
-.I control
-is one addressable input on a device: a keyboard key, pointer button or axis,
-gamepad/joystick button or axis, hat, switch, or media control.  Its
-.I control_id
-is device-local, dense, one-based, and opaque.  Control metadata describes its
-kind, optional semantic role, optional HID usage, backend-native identifiers,
-range and neutral value, current value validity, name, and unit.  Controls are
-the source of truth; device class flags are only hints.
-.PP
-An
-.I event
-is a timestamped observation referring to a device and, for control or axis
-events, a control.  Device addition and removal are topology events without a
-control.  Control events carry discrete state; each axis event carries one
-scalar value or delta.  Events from one OS report share a timestamp and a
-per-device
-.IR frame,
-so applications can group multi-axis report data.
-.PP
-The relationship is:
+.BR TACT_SHARED ;
+library builds also define
+.BR TACT_BUILDING_LIBRARY .
+Do not define TACT_API directly.
 .nf
-DEVICE (device_id) -> CONTROL (control_id, kind, metadata/aliases)
-                          ^
-EVENT { device_id, control_id, value, timestamp_ns, frame, flags }
-.fi
-.PP
-For example, a gamepad is a device with button, hat, and stick-axis controls.
-Pressing a button produces a
-.B TACT_EVENT_CONTROL
-event for that device and control; moving a stick produces
-.B TACT_EVENT_AXIS
-events for its axis controls.  Keyboard keys and pointer buttons/axes use the
-same model, with pointer motion and wheel movement represented as relative
-axes.  The simple path is to compare an event's
-.I role
-field with the standard
-.B TACT_ROLE_*
-constants; load device metadata only when custom controls, ranges, names, or
-hotplug inventories are needed.
-.PP
-See
-.BR tact_device_info,
-.BR tact_control_info,
+#define TACT_VERSION_MAJOR 2
+#define TACT_VERSION_MINOR 0
+#define TACT_VERSION_PATCH 0
+#define TACT_VERSION_STRING "2.0.0"
+#define TACT_EVENT_FLAG_SYNTHETIC (1u << 0)
+#define TACT_EVENT_FLAG_RESYNC (1u << 1)
+#define TACT_CAP_HOTPLUG TACT_FEATURE_HOTPLUG
+#define TACT_CAP_STATE_QUERY TACT_FEATURE_STATE_QUERY
+#define TACT_CAP_CONTACTS TACT_FEATURE_CONTACTS
+#define TACT_CAP_GESTURES TACT_FEATURE_GESTURES
+#define TACT_CAP_TEXT TACT_FEATURE_TEXT
+#define TACT_CAP_OUTPUT TACT_FEATURE_OUTPUT
+#define TACT_CONTROL_FLAG_VALUE_VALID (1u << 0)
+#define TACT_CONTROL_FLAG_BIPOLAR (1u << 1)
+#define TACT_AXIS_FULL_SCALE INT32_C(1073741824)
+#define TACT_BACKEND_ABI_VERSION 1u.fi
+.SS Core types
+The public structures are plain C data.  A snapshot from
+.BR tact_load_devices ()
+owns deep copies of all strings and arrays; all pointers in
+.I tact_device_info
 and
-.BR tact_event
-for the exact structures, constants, value encoding, and helper functions.
-.SH TYPES
-.SS "tact_device_info \- device metadata, class flags, and device-list snapshots"
+.I tact_control_info
+borrow from that snapshot and become invalid at
+.BR tact_unload_devices ().
+Capability and backend-info strings are borrowed from the handle and remain
+valid until
+.BR tact_destroy ().
+Functions that copy output structures overwrite all documented fields; string
+pointers in
+.I tact_capabilities
+and
+.I tact_backend_info
+are never NULL except
+.IR unavailable_reason ,
+which is non-NULL exactly when the selected backend is
+.BR TACT_BACKEND_NONE .
 .nf
+typedef enum tact_backend {
+    TACT_BACKEND_NONE = 0,
+    TACT_BACKEND_AUTO = 1,
+    TACT_BACKEND_X11_XI2 = 2,
+    TACT_BACKEND_EVDEV = 3,
+    TACT_BACKEND_WIN32 = 4,
+    TACT_BACKEND_MACOS_HID = 5,
+    TACT_BACKEND_FAKE = 6,
+    TACT_BACKEND_WAYLAND = 7,
+    TACT_BACKEND_CUSTOM = 8
+} tact_backend;
+
+typedef enum tact_event_type {
+    TACT_EVENT_DEVICE_ADDED = 1,
+    TACT_EVENT_DEVICE_REMOVED = 2,
+    TACT_EVENT_CONTROL = 3,
+    TACT_EVENT_AXIS = 4,
+    TACT_EVENT_CONTACT = 5,
+    TACT_EVENT_GESTURE = 6,
+    TACT_EVENT_TEXT = 7
+} tact_event_type;
+
+typedef enum tact_feature {
+    TACT_FEATURE_HOTPLUG            = 1u << 0,
+    TACT_FEATURE_STATE_QUERY        = 1u << 1,
+    TACT_FEATURE_CONTACTS           = 1u << 2,
+    TACT_FEATURE_GESTURES           = 1u << 3,
+    TACT_FEATURE_TEXT               = 1u << 4,
+    TACT_FEATURE_OUTPUT             = 1u << 5,
+    TACT_FEATURE_FRAME_GROUPING     = 1u << 6,
+    TACT_FEATURE_GAMEPAD            = 1u << 7,
+    TACT_FEATURE_ACTIVE_LAYOUT_TEXT = 1u << 8,
+    TACT_FEATURE_OUTPUT_LED         = 1u << 9,
+    TACT_FEATURE_OUTPUT_RUMBLE      = 1u << 10,
+    TACT_FEATURE_OUTPUT_REPORT      = 1u << 11
+} tact_feature;
+
+typedef struct tact_feature_status {
+    uint32_t compiled;
+    uint32_t available;
+    uint32_t device_features;
+    const char *unavailable_reason;
+} tact_feature_status;
+
+typedef struct tact_capabilities {
+    tact_backend backend;
+    uint32_t flags;
+    const char *backend_name;
+    const char *unavailable_reason;
+    uint32_t compiled_features;
+} tact_capabilities;
+
+typedef enum tact_timestamp_source {
+    TACT_TIMESTAMP_RECEIPT = 0,
+    TACT_TIMESTAMP_OS_SERVER = 1,
+    TACT_TIMESTAMP_KERNEL = 2,
+    TACT_TIMESTAMP_HARDWARE = 3
+} tact_timestamp_source;
+
+typedef struct tact_event_time {
+    uint64_t event_ns;
+    uint64_t receipt_ns;
+    uint32_t source;
+    uint32_t resolution_ns;
+    uint64_t sequence;
+} tact_event_time;
+
+typedef struct tact_statistics {
+    uint64_t dropped;
+    uint64_t ordinary_dropped;
+    uint64_t critical_dropped;
+    uint64_t enqueue_attempts;
+    uint64_t enqueued;
+    uint64_t ring_high_water;
+    uint64_t ring_occupancy;
+    uint64_t last_event_ns;
+    uint64_t last_receipt_ns;
+    uint64_t last_sequence;
+    uint32_t last_source;
+    uint32_t last_resolution_ns;
+    uint64_t source_counts[TACT_TIMESTAMP_HARDWARE + 1];
+
+    uint32_t ring_capacity;
+    uint32_t ring_ordinary_limit;
+
+    uint64_t output_attempts;
+    uint64_t output_failures;
+    int32_t last_output_error;
+} tact_statistics;
+
+typedef struct tact_backend_info {
+    tact_backend requested;
+    tact_backend backend;
+    uint32_t flags;
+    const char *backend_name;
+    const char *unavailable_reason;
+    uint32_t timestamp_source;
+    uint32_t timestamp_resolution_ns;
+    uint32_t fallback_attempts;
+    const char *diagnostics;
+} tact_backend_info;
+
 typedef enum tact_device_class {
     TACT_DEVICE_CLASS_NONE = 0,
     TACT_DEVICE_CLASS_KEYBOARD = 1u << 0,
@@ -196,977 +332,180 @@ typedef enum tact_device_class {
     TACT_DEVICE_CLASS_OTHER = 1u << 8
 } tact_device_class;
 
-typedef struct tact_device_info {
-    uint32_t id;
-    uint32_t class_flags;
-    uint32_t vendor_id;
-    uint32_t product_id;
-    uint32_t bus;
-    uint32_t control_count;
-    uint32_t max_contacts;
-    uint32_t output_count;
-    const char *name;
-    const tact_control_info *controls;
-    const tact_output_info *outputs;
-} tact_device_info;
+typedef enum tact_control_kind {
+    TACT_CONTROL_KIND_BUTTON = 1,
+    TACT_CONTROL_KIND_SWITCH = 2,
+    TACT_CONTROL_KIND_HAT = 3,
+    TACT_CONTROL_KIND_RELATIVE_AXIS = 4,
+    TACT_CONTROL_KIND_ABSOLUTE_AXIS = 5
+} tact_control_kind;
 
-typedef struct tact_device_list {
-    uint32_t count;
-    tact_device_info *items;
-} tact_device_list;
-.fi
-.I tact_device_info
-describes one logical input device in a snapshot returned by
-.BR tact_load_devices ().
-A device is a backend-exposed logical unit, not necessarily one physical
-product: composite or OS devices may appear separately and virtual devices may
-be included.  Fields are:
-.TP
-.I id
-Non-zero session-scoped device identifier matching
-.I tact_event.device_id
-on events and usable with
-.BR tact_find_device ().
-IDs are assigned monotonically for the handle, are not product identities, and
-must not be assumed stable across sessions or processes.
-.TP
-.I class_flags
-Bitmask of
-.I tact_device_class
-values describing the backend's class hints for the device.  It may combine
-multiple bits.  Class flags are hints only; the control list is the source of
-truth for what the device can emit and future/unknown bits must be ignored
-safely.
-.TP
-.I vendor_id
-Backend-native vendor identifier when available, or zero when unavailable or
-unknown.  It does not create a stable cross-session device identity.
-.TP
-.I product_id
-Backend-native product identifier when available, or zero when unavailable or
-unknown.
-.TP
-.I bus
-Backend-native bus identifier when available, or zero when unavailable or
-unknown.
-.TP
-.I control_count
-Number of entries in the
-.I controls
-array.
-.TP
-.I max_contacts
-Maximum simultaneous normalized contact IDs accepted for this device, or zero
-when contacts are not exposed.
-.TP
-.I output_count
-Number of entries in
-.IR outputs.
-.TP
-.I name
-NUL-terminated human-readable device name owned by the snapshot, or
-.B NULL
-if the backend supplied none.  Do not free it separately.
-.TP
-.I controls
-Pointer to an array of
-.I control_count
-.I tact_control_info
-entries in control order, or
-.B NULL
-when
-.I control_count
-is zero.  Each entry's
-.I id
-is its dense one-based device-local control identifier.  The array and its
-strings are owned by the snapshot and valid until
-.BR tact_unload_devices ().
-.PP
-.I tact_device_list
-holds a complete device snapshot:
-.TP
-.I count
-Number of devices in
-.IR items.
-.TP
-.I items
-Pointer to
-.I count
-.I tact_device_info
-entries, or
-.B NULL
-when
-.I count
-is zero.  The array is owned by the snapshot; free it only with
-.BR tact_unload_devices ().
-.PP
-The
-.I tact_device_class
-enumeration defines bit values for
-.IR class_flags:
-.TP
-.B TACT_DEVICE_CLASS_NONE
-Value 0.  No class bit set.
-.TP
-.B TACT_DEVICE_CLASS_KEYBOARD
-Value
-.BR "1u << 0".
-Keyboard-like controls.
-.TP
-.B TACT_DEVICE_CLASS_POINTER
-Value
-.BR "1u << 1".
-Pointer, mouse, or relative pointer-axis controls.
-.TP
-.B TACT_DEVICE_CLASS_GAMEPAD
-Value
-.BR "1u << 2".
-Gamepad buttons, hats, or triggers/sticks.
-.TP
-.B TACT_DEVICE_CLASS_JOYSTICK
-Value
-.BR "1u << 3".
-Joystick buttons or axes.
-.TP
-.B TACT_DEVICE_CLASS_MULTI_AXIS
-Value
-.BR "1u << 4".
-Generic device with multiple absolute/relative axes.
-.TP
-.B TACT_DEVICE_CLASS_TABLET
-Value
-.BR "1u << 5".
-Tablet/digitizer-like controls.
-.TP
-.B TACT_DEVICE_CLASS_MEDIA
-Value
-.BR "1u << 6".
-Media/consumer keys.
-.TP
-.B TACT_DEVICE_CLASS_SWITCH
-Value
-.BR "1u << 7".
-Persistent switch controls such as lid or tablet mode.
-.TP
-.B TACT_DEVICE_CLASS_OTHER
-Value
-.BR "1u << 8".
-Other or unclassified device.
-.TP
-.I outputs
-Pointer to
-.I output_count
-.I tact_output_info
-entries describing writable LEDs, rumble, feature reports, or output reports,
-or
-.B NULL
-when no outputs are advertised.
-.PP
-.B "Return Value"
-.br
-These are data types, not functions.  Snapshot fields are populated by
-.BR tact_load_devices ();
-validity of optional identifiers is indicated by zero values, and optional
-strings/arrays may be
-.BR NULL.
-.PP
-.B "Errors"
-.br
-There are no function return codes on these types.  Allocation failure while
-creating a snapshot is reported by
-.BR tact_load_devices ()
-returning
-.BR NULL.
-Passing invalid or out-of-range IDs to
-.BR tact_find_device ()
-returns
-.BR NULL.
-.PP
-.B "Behavior"
-.br
-Device metadata is a snapshot copy independent of the handle.  It remains
-valid after hotplug changes and after
-.BR tact_destroy (),
-until the snapshot is unloaded with
-.BR tact_unload_devices ().
-Device identifiers are aliases for the session-scoped
-.I device_id
-used by events; they are not cross-session handles.  Backend coverage and
-hotplug capability flags determine whether devices arrive or disappear after
-creation.  Controls are the authoritative description of available inputs;
-do not infer supported controls solely from
-.I class_flags
-or the device name.
-.PP
-.B "Threading"
-.br
-A snapshot may be loaded from any thread while the handle is alive and is
-then owned by the caller.  Read-only access from multiple threads is safe only
-while no thread unloads or mutates the snapshot.  Pointers into the snapshot
-remain valid until
-.BR tact_unload_devices (),
-which must not race with readers.
-.SS "tact_control_info \- control metadata, kinds, flags, axis scale, and semantic roles"
-.nf
-typedef struct tact_control_info {
-    uint32_t id;
-    tact_control_kind kind;
-    uint32_t flags;
-    tact_control_role role;
-    uint32_t usage_page;
-    uint32_t usage;
-    uint32_t native_type;
-    uint32_t native_code;
-    int32_t min_value;
-    int32_t max_value;
-    int32_t neutral_value;
-    int32_t value;
-    const char *name;
-    const char *unit;
-} tact_control_info;
-.fi
-.I tact_control_info
-describes one addressable control on a
-.I tact_device_info
-in a snapshot returned by
-.BR tact_load_devices ().
-A control is a keyboard key, pointer button/axis, gamepad/joystick button or
-axis, hat, switch, media key, or generic backend control.  Its
-.I id
-is device-local and opaque; its metadata and optional role identify what it
-represents.  Fields are:
-.TP
-.I id
-Device-local, dense, one-based control identifier matching
-.I tact_event.control_id
-and usable with
-.BR tact_find_control ().
-ID zero is never valid.  The same numeric ID has no meaning on another device
-and is not stable across sessions or backend hotplug.
-.TP
-.I kind
-One of the
-.I tact_control_kind
-values described below.  It determines whether the control emits
-.B TACT_EVENT_CONTROL
-or
-.B TACT_EVENT_AXIS
-events and how its scalar value is interpreted.
-.TP
-.I flags
-Bitmask of control flags:
-.B TACT_CONTROL_FLAG_VALUE_VALID
-(value
-.BR "1u << 0" )
-means the snapshot
-.I value
-field is currently known/valid;
-.B TACT_CONTROL_FLAG_BIPOLAR
-(value
-.BR "1u << 1" )
-marks an absolute axis as symmetric around zero.  Bipolar is a static
-metadata flag; value-valid is reflected in snapshots only when the backend
-has a known current value.
-.TP
-.I role
-The semantic
-.I tact_control_role
-for this physical control, or
-.B TACT_ROLE_NONE
-when no trustworthy standard role exists.  Roles are also copied into event
-.I role
-fields, so standard bindings can compare event roles directly.  Roles describe
-physical controls, never active-layout translated symbols.  Controls without
-a role must be matched by
-.IR id,
-HID usage, or backend-native metadata.
-.TP
-.I usage_page
-HID usage page when available; zero means usage metadata is unavailable.
-.TP
-.I usage
-HID usage identifier when available; zero means usage metadata is unavailable.
-.TP
-.I native_type
-Backend-defined control type identifier, always populated for physical backend
-controls; zero means unavailable.  Its meaning depends on the selected backend
-and it is not portable across platforms or backends.
-.TP
-.I native_code
-Backend-defined control code identifier, always populated for physical backend
-controls; zero means unavailable.  Interpret it only with the selected backend
-and use roles/HID usages for portable matching.
-.TP
-.I min_value
-Minimum reported value metadata for the control.  Buttons, switches, and hats
-use 0; relative axes use the full signed 32-bit range; absolute axes use
-.B \-TACT_AXIS_FULL_SCALE
-for bipolar axes or 0 for unilateral axes.
-.TP
-.I max_value
-Maximum reported value metadata: 1 for buttons/switches, 8 for hats, the
-signed 32-bit maximum for relative axes, and
-.B TACT_AXIS_FULL_SCALE
-for absolute axes.
-.TP
-.I neutral_value
-Neutral value used when Tactus synthesizes capture-release or removal
-neutralization for a button, hat, or absolute axis.  It is zero for standard
-buttons/hats/absolute axes; switches and relative axes are not neutralized.
-.TP
-.I value
-Snapshot current value when
-.B TACT_CONTROL_FLAG_VALUE_VALID
-is set.  For relative axes no persistent value is stored and the valid flag is
-not set.  If the valid flag is absent, the field must not be used as current
-state.  Values are deep-copied at snapshot time; subsequent events do not
-mutate a loaded snapshot.
-.TP
-.I name
-Optional NUL-terminated human-readable control name owned by the snapshot, or
-.B NULL
-if none was supplied.
-.TP
-.I unit
-Optional NUL-terminated unit hint owned by the snapshot, or
-.B NULL
-if none was supplied.  Typical hints include
-.BR count,
-.BR "120 per detent",
-and
-.BR normalized;
-they describe the control's value/delta units and are not a stable
-localization or parsing interface.
-.PP
-The
-.I tact_control_kind
-enumeration values are:
-.TP
-.B TACT_CONTROL_KIND_BUTTON
-Value 1.  Discrete button state: 0 up, 1 down.
-.TP
-.B TACT_CONTROL_KIND_SWITCH
-Value 2.  Persistent switch state: 0 or 1.  Switches retain physical state
-across capture release and are never synthetically neutralized.
-.TP
-.B TACT_CONTROL_KIND_HAT
-Value 3.  Eight-direction hat: 0 neutral, then 1 through 8 clockwise from
-north (N, NE, E, SE, S, SW, W, NW).
-.TP
-.B TACT_CONTROL_KIND_RELATIVE_AXIS
-Value 4.  Relative axis reporting a signed integer delta in the unit
-described by metadata (for example pointer counts or wheel units with 120 per
-detent).  It has no persistent state and is never neutralized.
-.TP
-.B TACT_CONTROL_KIND_ABSOLUTE_AXIS
-Value 5.  Absolute axis reported in fixed-point units normalized to
-.BR \-TACT_AXIS_FULL_SCALE " through " TACT_AXIS_FULL_SCALE
-when
-.B TACT_CONTROL_FLAG_BIPOLAR
-is set, or 0 through
-.B TACT_AXIS_FULL_SCALE
-when unilateral.  Tactus applies no deadzone to bipolar absolute axes.
-.PP
-.B TACT_AXIS_FULL_SCALE
-is defined as
-.B INT32_C(1073741824)
-(one shifted left 30 bits), the normalized full-scale magnitude used for
-absolute axes.
-.PP
-The
-.I tact_control_role
-enumeration identifies physical controls.  Role constants are append-only;
-existing numeric values are not renumbered when new roles are added.
-.B TACT_ROLE_NONE
-has value 0 and means no standard role.  Applications may compare event roles
-directly with these constants or call
-.BR tact_find_control_by_role (),
-which returns the first matching control.  The standard roles are:
-.TP
-.B Pointer roles
-.B TACT_ROLE_POINTER_BUTTON_LEFT,
-.B TACT_ROLE_POINTER_BUTTON_RIGHT,
-.B TACT_ROLE_POINTER_BUTTON_MIDDLE,
-.BR TACT_ROLE_POINTER_BUTTON_BACK,
-.BR TACT_ROLE_POINTER_BUTTON_FORWARD,
-.BR TACT_ROLE_POINTER_X,
-.BR TACT_ROLE_POINTER_Y,
-.BR TACT_ROLE_WHEEL_X,
-and
-.BR TACT_ROLE_WHEEL_Y.
-.TP
-.B Keyboard letter roles
-.B TACT_ROLE_KEY_A,
-.B TACT_ROLE_KEY_B,
-.B TACT_ROLE_KEY_C,
-.B TACT_ROLE_KEY_D,
-.B TACT_ROLE_KEY_E,
-.B TACT_ROLE_KEY_F,
-.B TACT_ROLE_KEY_G,
-.B TACT_ROLE_KEY_H,
-.B TACT_ROLE_KEY_I,
-.B TACT_ROLE_KEY_J,
-.B TACT_ROLE_KEY_K,
-.B TACT_ROLE_KEY_L,
-.B TACT_ROLE_KEY_M,
-.B TACT_ROLE_KEY_N,
-.B TACT_ROLE_KEY_O,
-.B TACT_ROLE_KEY_P,
-.B TACT_ROLE_KEY_Q,
-.B TACT_ROLE_KEY_R,
-.B TACT_ROLE_KEY_S,
-.B TACT_ROLE_KEY_T,
-.B TACT_ROLE_KEY_U,
-.B TACT_ROLE_KEY_V,
-.B TACT_ROLE_KEY_W,
-.B TACT_ROLE_KEY_X,
-.B TACT_ROLE_KEY_Y,
-and
-.BR TACT_ROLE_KEY_Z.
-These name physical key positions, not active-layout characters.
-.TP
-.B Keyboard digit roles
-.B TACT_ROLE_KEY_0,
-.B TACT_ROLE_KEY_1,
-.B TACT_ROLE_KEY_2,
-.B TACT_ROLE_KEY_3,
-.B TACT_ROLE_KEY_4,
-.B TACT_ROLE_KEY_5,
-.B TACT_ROLE_KEY_6,
-.B TACT_ROLE_KEY_7,
-.B TACT_ROLE_KEY_8,
-and
-.BR TACT_ROLE_KEY_9.
-.TP
-.B Keyboard function roles
-.B TACT_ROLE_KEY_F1,
-.B TACT_ROLE_KEY_F2,
-.B TACT_ROLE_KEY_F3,
-.B TACT_ROLE_KEY_F4,
-.B TACT_ROLE_KEY_F5,
-.B TACT_ROLE_KEY_F6,
-.B TACT_ROLE_KEY_F7,
-.B TACT_ROLE_KEY_F8,
-.B TACT_ROLE_KEY_F9,
-.B TACT_ROLE_KEY_F10,
-.B TACT_ROLE_KEY_F11,
-and
-.BR TACT_ROLE_KEY_F12.
-.TP
-.B Keyboard navigation, modifier, and punctuation roles
-.B TACT_ROLE_KEY_ESCAPE,
-.B TACT_ROLE_KEY_TAB,
-.B TACT_ROLE_KEY_CAPS_LOCK,
-.B TACT_ROLE_KEY_BACKSPACE,
-.B TACT_ROLE_KEY_ENTER,
-.B TACT_ROLE_KEY_SPACE,
-.B TACT_ROLE_KEY_LEFT_SHIFT,
-.B TACT_ROLE_KEY_RIGHT_SHIFT,
-.B TACT_ROLE_KEY_LEFT_CONTROL,
-.B TACT_ROLE_KEY_RIGHT_CONTROL,
-.B TACT_ROLE_KEY_LEFT_ALT,
-.B TACT_ROLE_KEY_RIGHT_ALT,
-.B TACT_ROLE_KEY_LEFT_SUPER,
-.B TACT_ROLE_KEY_RIGHT_SUPER,
-.B TACT_ROLE_KEY_MINUS,
-.B TACT_ROLE_KEY_EQUAL,
-.B TACT_ROLE_KEY_LEFT_BRACKET,
-.B TACT_ROLE_KEY_RIGHT_BRACKET,
-.B TACT_ROLE_KEY_BACKSLASH,
-.B TACT_ROLE_KEY_SEMICOLON,
-.B TACT_ROLE_KEY_APOSTROPHE,
-.B TACT_ROLE_KEY_GRAVE,
-.B TACT_ROLE_KEY_COMMA,
-.B TACT_ROLE_KEY_PERIOD,
-.B TACT_ROLE_KEY_SLASH,
-.B TACT_ROLE_KEY_INSERT,
-.B TACT_ROLE_KEY_DELETE,
-.B TACT_ROLE_KEY_HOME,
-.B TACT_ROLE_KEY_END,
-.B TACT_ROLE_KEY_PAGE_UP,
-.B TACT_ROLE_KEY_PAGE_DOWN,
-.B TACT_ROLE_KEY_UP,
-.B TACT_ROLE_KEY_DOWN,
-.B TACT_ROLE_KEY_LEFT,
-and
-.BR TACT_ROLE_KEY_RIGHT.
-.TP
-.B Keyboard keypad and system roles
-.B TACT_ROLE_KEY_KP_0,
-.B TACT_ROLE_KEY_KP_1,
-.B TACT_ROLE_KEY_KP_2,
-.B TACT_ROLE_KEY_KP_3,
-.B TACT_ROLE_KEY_KP_4,
-.B TACT_ROLE_KEY_KP_5,
-.B TACT_ROLE_KEY_KP_6,
-.B TACT_ROLE_KEY_KP_7,
-.B TACT_ROLE_KEY_KP_8,
-.B TACT_ROLE_KEY_KP_9,
-.B TACT_ROLE_KEY_KP_DECIMAL,
-.B TACT_ROLE_KEY_KP_DIVIDE,
-.B TACT_ROLE_KEY_KP_MULTIPLY,
-.B TACT_ROLE_KEY_KP_SUBTRACT,
-.B TACT_ROLE_KEY_KP_ADD,
-.B TACT_ROLE_KEY_KP_ENTER,
-.B TACT_ROLE_KEY_NUM_LOCK,
-.B TACT_ROLE_KEY_PRINT_SCREEN,
-.B TACT_ROLE_KEY_SCROLL_LOCK,
-.B TACT_ROLE_KEY_PAUSE,
-and
-.BR TACT_ROLE_KEY_MENU.
-.TP
-.B Gamepad roles
-.B TACT_ROLE_GAMEPAD_SOUTH,
-.B TACT_ROLE_GAMEPAD_EAST,
-.B TACT_ROLE_GAMEPAD_WEST,
-.B TACT_ROLE_GAMEPAD_NORTH,
-.B TACT_ROLE_GAMEPAD_DPAD_UP,
-.B TACT_ROLE_GAMEPAD_DPAD_DOWN,
-.B TACT_ROLE_GAMEPAD_DPAD_LEFT,
-.B TACT_ROLE_GAMEPAD_DPAD_RIGHT,
-.B TACT_ROLE_GAMEPAD_LEFT_SHOULDER,
-.B TACT_ROLE_GAMEPAD_RIGHT_SHOULDER,
-.B TACT_ROLE_GAMEPAD_LEFT_TRIGGER,
-.B TACT_ROLE_GAMEPAD_RIGHT_TRIGGER,
-.B TACT_ROLE_GAMEPAD_LEFT_STICK_X,
-.B TACT_ROLE_GAMEPAD_LEFT_STICK_Y,
-.B TACT_ROLE_GAMEPAD_LEFT_STICK_BUTTON,
-.B TACT_ROLE_GAMEPAD_RIGHT_STICK_X,
-.B TACT_ROLE_GAMEPAD_RIGHT_STICK_Y,
-.B TACT_ROLE_GAMEPAD_RIGHT_STICK_BUTTON,
-.B TACT_ROLE_GAMEPAD_START,
-.B TACT_ROLE_GAMEPAD_SELECT,
-and
-.BR TACT_ROLE_GAMEPAD_HOME.
-.TP
-.B Joystick and multi-axis roles
-.B TACT_ROLE_JOYSTICK_X,
-.B TACT_ROLE_JOYSTICK_Y,
-.B TACT_ROLE_JOYSTICK_Z,
-.B TACT_ROLE_JOYSTICK_RX,
-.B TACT_ROLE_JOYSTICK_RY,
-.B TACT_ROLE_JOYSTICK_RZ,
-.B TACT_ROLE_JOYSTICK_SLIDER,
-.B TACT_ROLE_JOYSTICK_DIAL,
-and
-.BR TACT_ROLE_JOYSTICK_WHEEL.
-.TP
-.B Media roles
-.B TACT_ROLE_MEDIA_PLAY_PAUSE,
-.B TACT_ROLE_MEDIA_STOP,
-.B TACT_ROLE_MEDIA_NEXT,
-.B TACT_ROLE_MEDIA_PREVIOUS,
-.B TACT_ROLE_MEDIA_VOLUME_UP,
-.B TACT_ROLE_MEDIA_VOLUME_DOWN,
-and
-.BR TACT_ROLE_MEDIA_MUTE.
-.TP
-.B Switch roles
-.B TACT_ROLE_SWITCH_LID
-and
-.BR TACT_ROLE_SWITCH_TABLET_MODE.
-.PP
-.B "Return Value"
-.br
-These are data types, constants, and snapshot fields rather than functions.
-Lookup functions such as
-.BR tact_find_control ()
-and
-.BR tact_find_control_by_role ()
-return borrowed pointers or
-.BR NULL.
-.PP
-.B "Errors"
-.br
-There are no function return codes on these types.  Allocation failure while
-building a snapshot is reported by
-.BR tact_load_devices ()
-returning
-.BR NULL;
-invalid or out-of-range control lookups return
-.BR NULL.
-.PP
-.B "Behavior"
-.br
-Control values have semantics determined by
-.IR kind:
-button/switch/hat values are discrete, relative axes are deltas without
-persistent state, and absolute axes are fixed-point values normalized to
-.BR TACT_AXIS_FULL_SCALE.
-An event's
-.I role
-and
-.I value
-already carry the normalized scalar observation; metadata from a snapshot
-describes ranges, names, units, aliases, and current value validity.  Tactus
-does not apply deadzones, layout translation, binding, or game semantics.
-Physical keyboard roles name physical keys independent of active layout; text
-and IME composition are outside Tactus.
-.PP
-Snapshot fields are a deep-copied view at load time.  Names, units, and
-control arrays remain valid until
-.BR tact_unload_devices (),
-including after
-.BR tact_destroy ().
-Controls are the source of truth rather than device class hints; multiple
-controls may share metadata roles only if the backend reports them so, and
-role lookup returns the first match in control order.
-.PP
-.B "Threading"
-.br
-A
-.I tact_control_info
-is always embedded in a caller-owned device snapshot.  Read-only access is
-safe from multiple threads while no thread unloads or mutates that snapshot;
-do not free individual strings or control arrays.  Loading a snapshot is
-thread-safe with respect to the live handle as described in
-.BR tact_load_devices ().
-.SS "tact_event \- input event values, types, flags, payloads, and helpers"
-.nf
-typedef struct tact_event {
-    uint64_t timestamp_ns;
-    uint32_t type;
-    uint32_t flags;
-    uint32_t device_id;
-    uint32_t control_id;
-    tact_control_role role;
-    int32_t value;
-    uint32_t frame;
-    tact_event_data data;
-} tact_event;
+typedef enum tact_control_role {
+    TACT_ROLE_NONE = 0,
 
-int tact_event_is_device_added(const tact_event *event);
-int tact_event_is_device_removed(const tact_event *event);
-int tact_event_is_control(const tact_event *event);
-int tact_event_is_axis(const tact_event *event);
-int tact_event_is_synthetic(const tact_event *event);
-int tact_event_is_resync(const tact_event *event);
-int tact_event_is_contact(const tact_event *event);
-int tact_event_is_gesture(const tact_event *event);
-int tact_event_is_text(const tact_event *event);
-.fi
-A
-.I tact_event
-is a plain scalar value returned by
-.BR tact_drain ()
-or
-.BR tact_drain_timed ().
-It describes either a device topology change or one scalar control/axis
-observation.  Events from one report share
-.I timestamp_ns
-and
-.I frame
-so callers can group multi-control updates.  The paired
-.I tact_event_time
-metadata available through
-.BR tact_drain_timed ()
-adds timestamp provenance, receipt time, and global enqueue ordering.
-Events are values: copying or storing a
-.I tact_event
-copies all of its fields, and no event owns allocated memory.
-.PP
-The
-.I type
-field holds one of the
-.I tact_event_type
-values:
-.TP
-.B TACT_EVENT_DEVICE_ADDED
-Value 1.  A device became available and is visible in device snapshots.  The
-event carries the new
-.I device_id
-; control fields are zero and
-.I flags
-is zero.
-.TP
-.B TACT_EVENT_DEVICE_REMOVED
-Value 2.  A device disappeared.  Its
-.I device_id
-is reported; the device has already been removed from snapshots and no later
-live events are emitted for it.  When capture was active, synthetic
-neutralization events for its controls are emitted before this event.
-.TP
-.B TACT_EVENT_CONTROL
-Value 3.  A discrete control event for a button, switch, or hat.  The event
-identifies the device and control and carries a scalar
-.IR value.
-.TP
-.B TACT_EVENT_AXIS
-Value 4.  A scalar axis event for a relative or absolute axis control.
-.TP
-.B TACT_EVENT_CONTACT
-Value 5.  A touch or pen contact lifecycle event.  The payload is in
-.IR data.contact;
-coordinates and pressure are fixed-point
-0 through
-.BR TACT_AXIS_FULL_SCALE,
-and tilt is signed
-.BR \-TACT_AXIS_FULL_SCALE " through " TACT_AXIS_FULL_SCALE.
-Capture loss and device removal synthesize CANCEL events with the
-.B TACT_EVENT_FLAG_SYNTHETIC
-flag for active contacts.
-.TP
-.B TACT_EVENT_GESTURE
-Value 6.  A recognized gesture phase.  The payload is in
-.IR data.gesture;
-.I value
-duplicates the gesture kind.
-.TP
-.B TACT_EVENT_TEXT
-Value 7.  One Unicode scalar value in
-.I data.codepoint
-from platform layout/dead-key translation where the backend supports it; full
-IME composition remains with the focused application.
-.PP
-The
-.I flags
-field is a bitmask:
-.TP
-.B TACT_EVENT_FLAG_SYNTHETIC
-Value
-.BR "1u << 0".
-The event was synthesized by Tactus (capture-release neutralization, device
-removal neutralization, state query, or dropped-report recovery) rather than
-read directly from a live report.  Synthetic events are critical traffic and
-may use the ring reserve.
-.TP
-.B TACT_EVENT_FLAG_RESYNC
-Value
-.BR "1u << 1".
-The event is part of a frame that resynchronizes known control state, such as
-capture-entry state query or backend dropped-report recovery.  Emitted resync
-events also carry
-.B TACT_EVENT_FLAG_SYNTHETIC
-(core frame submission adds it when needed).  Resync traffic is critical.
-.PP
-The fields of
-.I tact_event
-are:
-.TP
-.I timestamp_ns
-Best available event timestamp in nanoseconds on the same monotonic clock as
-.BR tact_now_ns ().
-For native-timestamp backends this is the kernel, libinput, OS-server, or
-driver event timestamp converted to the shared nanosecond clock; when no
-native timestamp is available or a conversion fails, it is the userspace
-receipt time.  All events from one backend report/frame share a timestamp.
-Synthetic neutralization, state-query resync, dropped-report recovery, and
-topology events carry receipt timestamps when emitted.  Non-receipt native
-timestamps are clamped per device so they never decrease within that device;
-receipt timestamps are not clamped.
-.BR tact_drain_timed ()
-reports the exact
-.IR tact_event_time.source ,
-.I resolution_ns
-(0 when unknown), and
-.I receipt_ns
-for each event because a backend or individual report may fall back to
-receipt timing.
-.TP
-.I type
-One of the
-.I tact_event_type
-values above.
-.TP
-.I flags
-Zero or a bitwise OR of
-.B TACT_EVENT_FLAG_SYNTHETIC
-and
-.BR TACT_EVENT_FLAG_RESYNC.
-Unknown bits must be ignored by callers.
-.TP
-.I device_id
-Non-zero session-scoped device identifier matching
-.I tact_device_info.id
-and
-.BR tact_find_device ().
-Device IDs are not stable across sessions and are not product identities.
-.TP
-.I control_id
-Zero for device addition/removal events.  For control and axis events, the
-device-local one-based control identifier matching
-.I tact_control_info.id
-and
-.BR tact_find_control ().
-It is opaque outside its device.
-.TP
-.I role
-The semantic
-.I tact_control_role
-of the control.  It is
-.B TACT_ROLE_NONE
-for topology events and for controls without a trustworthy standard role.
-Standard controls let applications compare
-.I role
-directly with
-.B TACT_ROLE_*
-constants; roles describe physical controls, never active-layout
-translated symbols.  See
-.BR tact_control_info.
-.TP
-.I value
-Signed scalar observation.  For
-.B TACT_EVENT_CONTROL
-events: button and switch values are 0 (up/off) or 1 (down/on); hat values
-are 0 neutral, then 1 through 8 clockwise from north (N, NE, E, SE, S, SW, W,
-NW).  For
-.B TACT_EVENT_AXIS
-events: a relative axis carries a raw signed integer delta in the unit
-described by control metadata (for example pointer counts or wheel units with
-120 per detent); an absolute axis carries a normalized fixed-point value in
-.BR \-TACT_AXIS_FULL_SCALE " through " TACT_AXIS_FULL_SCALE
-when
-.B TACT_CONTROL_FLAG_BIPOLAR
-is set, or 0 through
-.B TACT_AXIS_FULL_SCALE
-when unilateral.  Tactus applies no deadzone to absolute axes.  Topology events
-have value zero.
-.TP
-.I frame
-Per-device frame sequence number for live and resync report frames.  Events
-from the same backend report share the same
-.I frame
-and
-.I timestamp_ns
-on that device; sequence values start at one, advance per frame, wrap skipping
-zero, and are independent per device.  Device topology events and synthetic
-neutralization events have frame zero.
-.TP
-.I data
-Union
-.I tact_event_data
-holding
-.I contact
-for CONTACT events,
-.I gesture
-for GESTURE events, or
-.I codepoint
-for TEXT events.  Other event types leave it unspecified and callers should
-ignore it.  See
-.BR tact_contact_event
-and
-.BR tact_gesture_event.
-.PP
-The helper functions are small static-inline predicates.  Each accepts a
-possibly
-.B NULL
-.I event
-pointer and returns a non-zero integer when the predicate is true and zero
-otherwise; passing
-.B NULL
-returns zero rather than dereferencing it.
-.TP
-.BR tact_event_is_device_added ()
-True when
-.IR event->type
-is
-.BR TACT_EVENT_DEVICE_ADDED.
-.TP
-.BR tact_event_is_device_removed ()
-True when
-.IR event->type
-is
-.BR TACT_EVENT_DEVICE_REMOVED.
-.TP
-.BR tact_event_is_control ()
-True when
-.IR event->type
-is
-.BR TACT_EVENT_CONTROL.
-.TP
-.BR tact_event_is_axis ()
-True when
-.IR event->type
-is
-.BR TACT_EVENT_AXIS.
-.TP
-.BR tact_event_is_synthetic ()
-True when
-.I event->flags
-includes
-.BR TACT_EVENT_FLAG_SYNTHETIC.
-.TP
-.BR tact_event_is_resync ()
-True when
-.I event->flags
-includes
-.BR TACT_EVENT_FLAG_RESYNC.
-.TP
-.BR tact_event_is_contact ()
-True when
-.IR event->type
-is
-.BR TACT_EVENT_CONTACT.
-.TP
-.BR tact_event_is_gesture ()
-True when
-.IR event->type
-is
-.BR TACT_EVENT_GESTURE.
-.TP
-.BR tact_event_is_text ()
-True when
-.IR event->type
-is
-.BR TACT_EVENT_TEXT.
-.PP
-.B "Return Value"
-.br
-The helper functions return a non-zero integer (truth value) for a matching
-non-NULL event and zero for a non-matching or
-.B NULL
-event.  They have no side effects and do not allocate.
-.PP
-.B "Errors"
-.br
-Events and helpers do not set errno and cannot fail.  Helpers handle
-.B NULL
-by returning zero.  Event production overflow and invalid argument handling
-belong to
-.BR tact_drain ()
-and
-.BR tact_dropped_count ().
-.PP
-.B "Behavior"
-.br
-Events are produced and drained in production order, oldest first, with the
-ring's reserved traffic never overwritten by ordinary bursts.  For a device
-addition, snapshots include the device before its addition event is emitted.
-For a removal while capture is active, synthetic neutral events for valid,
-non-neutral controls are emitted in control order before
-.BR TACT_EVENT_DEVICE_REMOVED.
-Topology events are delivered even while capture is inactive.  Live control
-and axis events are discarded while capture is inactive; re-entering capture
-may emit resync frames when the backend supports state queries.
-.PP
-A backend that loses reported input (for example after an evdev dropped
-synchronization report) discards stale data and emits a resync frame carrying
-.BR TACT_EVENT_FLAG_RESYNC | TACT_EVENT_FLAG_SYNTHETIC
-for currently known values.  Capture release emits only synthetic
-neutralization for valid non-neutral buttons, hats, and absolute axes;
-switches keep their physical value, relative axes are never neutralized, and
-already-neutral controls produce no duplicate event.  A consumer must not
-assume that every queued event corresponds to a currently present device,
-because removal events can lag the snapshot registry; drain topology events
-in order with control events.
-.PP
-The raw-transport boundary and physical keyboard identity are described in
-.BR tact (3).
-.PP
-.B "Threading"
-.br
-.I tact_event
-values copied out by
-.BR tact_drain ()
-are caller-owned plain data and may be used from any thread without library
-synchronization.  The static-inline helpers are reentrant and safe from any
-thread when given a valid or
-.B NULL
-pointer; they do not access a handle.  Only the single consumer thread may
-drain events from a given handle.  The caller must ensure an event pointer
-passed to a helper remains alive for the call.
-.SS "tact_contact_event \- touch and pen contact events"
-.nf
+    TACT_ROLE_POINTER_BUTTON_LEFT = 1,
+    TACT_ROLE_POINTER_BUTTON_RIGHT = 2,
+    TACT_ROLE_POINTER_BUTTON_MIDDLE = 3,
+    TACT_ROLE_POINTER_BUTTON_BACK = 4,
+    TACT_ROLE_POINTER_BUTTON_FORWARD = 5,
+    TACT_ROLE_POINTER_X = 6,
+    TACT_ROLE_POINTER_Y = 7,
+    TACT_ROLE_WHEEL_X = 8,
+    TACT_ROLE_WHEEL_Y = 9,
+
+    TACT_ROLE_KEY_A = 10,
+    TACT_ROLE_KEY_B = 11,
+    TACT_ROLE_KEY_C = 12,
+    TACT_ROLE_KEY_D = 13,
+    TACT_ROLE_KEY_E = 14,
+    TACT_ROLE_KEY_F = 15,
+    TACT_ROLE_KEY_G = 16,
+    TACT_ROLE_KEY_H = 17,
+    TACT_ROLE_KEY_I = 18,
+    TACT_ROLE_KEY_J = 19,
+    TACT_ROLE_KEY_K = 20,
+    TACT_ROLE_KEY_L = 21,
+    TACT_ROLE_KEY_M = 22,
+    TACT_ROLE_KEY_N = 23,
+    TACT_ROLE_KEY_O = 24,
+    TACT_ROLE_KEY_P = 25,
+    TACT_ROLE_KEY_Q = 26,
+    TACT_ROLE_KEY_R = 27,
+    TACT_ROLE_KEY_S = 28,
+    TACT_ROLE_KEY_T = 29,
+    TACT_ROLE_KEY_U = 30,
+    TACT_ROLE_KEY_V = 31,
+    TACT_ROLE_KEY_W = 32,
+    TACT_ROLE_KEY_X = 33,
+    TACT_ROLE_KEY_Y = 34,
+    TACT_ROLE_KEY_Z = 35,
+
+    TACT_ROLE_KEY_0 = 36,
+    TACT_ROLE_KEY_1 = 37,
+    TACT_ROLE_KEY_2 = 38,
+    TACT_ROLE_KEY_3 = 39,
+    TACT_ROLE_KEY_4 = 40,
+    TACT_ROLE_KEY_5 = 41,
+    TACT_ROLE_KEY_6 = 42,
+    TACT_ROLE_KEY_7 = 43,
+    TACT_ROLE_KEY_8 = 44,
+    TACT_ROLE_KEY_9 = 45,
+
+    TACT_ROLE_KEY_F1 = 46,
+    TACT_ROLE_KEY_F2 = 47,
+    TACT_ROLE_KEY_F3 = 48,
+    TACT_ROLE_KEY_F4 = 49,
+    TACT_ROLE_KEY_F5 = 50,
+    TACT_ROLE_KEY_F6 = 51,
+    TACT_ROLE_KEY_F7 = 52,
+    TACT_ROLE_KEY_F8 = 53,
+    TACT_ROLE_KEY_F9 = 54,
+    TACT_ROLE_KEY_F10 = 55,
+    TACT_ROLE_KEY_F11 = 56,
+    TACT_ROLE_KEY_F12 = 57,
+
+    TACT_ROLE_KEY_ESCAPE = 58,
+    TACT_ROLE_KEY_TAB = 59,
+    TACT_ROLE_KEY_CAPS_LOCK = 60,
+    TACT_ROLE_KEY_BACKSPACE = 61,
+    TACT_ROLE_KEY_ENTER = 62,
+    TACT_ROLE_KEY_SPACE = 63,
+    TACT_ROLE_KEY_LEFT_SHIFT = 64,
+    TACT_ROLE_KEY_RIGHT_SHIFT = 65,
+    TACT_ROLE_KEY_LEFT_CONTROL = 66,
+    TACT_ROLE_KEY_RIGHT_CONTROL = 67,
+    TACT_ROLE_KEY_LEFT_ALT = 68,
+    TACT_ROLE_KEY_RIGHT_ALT = 69,
+    TACT_ROLE_KEY_LEFT_SUPER = 70,
+    TACT_ROLE_KEY_RIGHT_SUPER = 71,
+    TACT_ROLE_KEY_MINUS = 72,
+    TACT_ROLE_KEY_EQUAL = 73,
+    TACT_ROLE_KEY_LEFT_BRACKET = 74,
+    TACT_ROLE_KEY_RIGHT_BRACKET = 75,
+    TACT_ROLE_KEY_BACKSLASH = 76,
+    TACT_ROLE_KEY_SEMICOLON = 77,
+    TACT_ROLE_KEY_APOSTROPHE = 78,
+    TACT_ROLE_KEY_GRAVE = 79,
+    TACT_ROLE_KEY_COMMA = 80,
+    TACT_ROLE_KEY_PERIOD = 81,
+    TACT_ROLE_KEY_SLASH = 82,
+    TACT_ROLE_KEY_INSERT = 83,
+    TACT_ROLE_KEY_DELETE = 84,
+    TACT_ROLE_KEY_HOME = 85,
+    TACT_ROLE_KEY_END = 86,
+    TACT_ROLE_KEY_PAGE_UP = 87,
+    TACT_ROLE_KEY_PAGE_DOWN = 88,
+    TACT_ROLE_KEY_UP = 89,
+    TACT_ROLE_KEY_DOWN = 90,
+    TACT_ROLE_KEY_LEFT = 91,
+    TACT_ROLE_KEY_RIGHT = 92,
+
+    TACT_ROLE_KEY_KP_0 = 93,
+    TACT_ROLE_KEY_KP_1 = 94,
+    TACT_ROLE_KEY_KP_2 = 95,
+    TACT_ROLE_KEY_KP_3 = 96,
+    TACT_ROLE_KEY_KP_4 = 97,
+    TACT_ROLE_KEY_KP_5 = 98,
+    TACT_ROLE_KEY_KP_6 = 99,
+    TACT_ROLE_KEY_KP_7 = 100,
+    TACT_ROLE_KEY_KP_8 = 101,
+    TACT_ROLE_KEY_KP_9 = 102,
+    TACT_ROLE_KEY_KP_DECIMAL = 103,
+    TACT_ROLE_KEY_KP_DIVIDE = 104,
+    TACT_ROLE_KEY_KP_MULTIPLY = 105,
+    TACT_ROLE_KEY_KP_SUBTRACT = 106,
+    TACT_ROLE_KEY_KP_ADD = 107,
+    TACT_ROLE_KEY_KP_ENTER = 108,
+    TACT_ROLE_KEY_NUM_LOCK = 109,
+    TACT_ROLE_KEY_PRINT_SCREEN = 110,
+    TACT_ROLE_KEY_SCROLL_LOCK = 111,
+    TACT_ROLE_KEY_PAUSE = 112,
+    TACT_ROLE_KEY_MENU = 113,
+
+    TACT_ROLE_GAMEPAD_SOUTH = 114,
+    TACT_ROLE_GAMEPAD_EAST = 115,
+    TACT_ROLE_GAMEPAD_WEST = 116,
+    TACT_ROLE_GAMEPAD_NORTH = 117,
+    TACT_ROLE_GAMEPAD_DPAD_UP = 118,
+    TACT_ROLE_GAMEPAD_DPAD_DOWN = 119,
+    TACT_ROLE_GAMEPAD_DPAD_LEFT = 120,
+    TACT_ROLE_GAMEPAD_DPAD_RIGHT = 121,
+    TACT_ROLE_GAMEPAD_LEFT_SHOULDER = 122,
+    TACT_ROLE_GAMEPAD_RIGHT_SHOULDER = 123,
+    TACT_ROLE_GAMEPAD_LEFT_TRIGGER = 124,
+    TACT_ROLE_GAMEPAD_RIGHT_TRIGGER = 125,
+    TACT_ROLE_GAMEPAD_LEFT_STICK_X = 126,
+    TACT_ROLE_GAMEPAD_LEFT_STICK_Y = 127,
+    TACT_ROLE_GAMEPAD_LEFT_STICK_BUTTON = 128,
+    TACT_ROLE_GAMEPAD_RIGHT_STICK_X = 129,
+    TACT_ROLE_GAMEPAD_RIGHT_STICK_Y = 130,
+    TACT_ROLE_GAMEPAD_RIGHT_STICK_BUTTON = 131,
+    TACT_ROLE_GAMEPAD_START = 132,
+    TACT_ROLE_GAMEPAD_SELECT = 133,
+    TACT_ROLE_GAMEPAD_HOME = 134,
+
+    TACT_ROLE_JOYSTICK_X = 135,
+    TACT_ROLE_JOYSTICK_Y = 136,
+    TACT_ROLE_JOYSTICK_Z = 137,
+    TACT_ROLE_JOYSTICK_RX = 138,
+    TACT_ROLE_JOYSTICK_RY = 139,
+    TACT_ROLE_JOYSTICK_RZ = 140,
+    TACT_ROLE_JOYSTICK_SLIDER = 141,
+    TACT_ROLE_JOYSTICK_DIAL = 142,
+    TACT_ROLE_JOYSTICK_WHEEL = 143,
+
+    TACT_ROLE_MEDIA_PLAY_PAUSE = 144,
+    TACT_ROLE_MEDIA_STOP = 145,
+    TACT_ROLE_MEDIA_NEXT = 146,
+    TACT_ROLE_MEDIA_PREVIOUS = 147,
+    TACT_ROLE_MEDIA_VOLUME_UP = 148,
+    TACT_ROLE_MEDIA_VOLUME_DOWN = 149,
+    TACT_ROLE_MEDIA_MUTE = 150,
+
+    TACT_ROLE_SWITCH_LID = 151,
+    TACT_ROLE_SWITCH_TABLET_MODE = 152
+} tact_control_role;
+
 typedef enum tact_contact_phase {
     TACT_CONTACT_PHASE_BEGIN = 1,
     TACT_CONTACT_PHASE_UPDATE = 2,
@@ -1182,61 +521,6 @@ typedef enum tact_contact_tool {
     TACT_CONTACT_TOOL_PALM = 4
 } tact_contact_tool;
 
-typedef struct tact_contact_event {
-    uint32_t contact_id;
-    tact_contact_phase phase;
-    tact_contact_tool tool;
-    int32_t x;
-    int32_t y;
-    int32_t pressure;
-    int32_t tilt_x;
-    int32_t tilt_y;
-} tact_contact_event;
-.fi
-Contact events deliver normalized touch/pen lifecycle data in
-.IR tact_event.data.contact.
-The phases are BEGIN (1), UPDATE (2), END (3), and CANCEL (4).  A contact must
-begin before it can update or end.  CANCEL is also emitted synthetically with
-.B TACT_EVENT_FLAG_SYNTHETIC
-when capture is lost or the device is removed.
-.PP
-The tools are UNKNOWN (0), FINGER (1), PEN (2), ERASER (3), and PALM (4).
-A backend advertises contact support only when it maps its native contacts
-and sets the device
-.I max_contacts
-limit.
-.PP
-The fields of
-.I tact_contact_event
-are:
-.TP
-.I contact_id
-Active contact identifier, local to the device and valid until the contact
-ends or is cancelled.
-.TP
-.I phase
-One of the
-.I tact_contact_phase
-values above.
-.TP
-.I tool
-One of the
-.I tact_contact_tool
-values above.
-.TP
-.I x ", ".I y
-Normalized fixed-point coordinates from 0 through
-.BR TACT_AXIS_FULL_SCALE.
-.TP
-.I pressure
-Normalized fixed-point pressure from 0 through
-.BR TACT_AXIS_FULL_SCALE.
-.TP
-.I tilt_x ", ".I tilt_y
-Normalized fixed-point tilt from
-.BR \-TACT_AXIS_FULL_SCALE " through " TACT_AXIS_FULL_SCALE.
-.SS "tact_gesture_event \- recognized gesture phase events"
-.nf
 typedef enum tact_gesture_kind {
     TACT_GESTURE_NONE = 0,
     TACT_GESTURE_TAP = 1,
@@ -1254,6 +538,17 @@ typedef enum tact_gesture_phase {
     TACT_GESTURE_PHASE_CANCEL = 4
 } tact_gesture_phase;
 
+typedef struct tact_contact_event {
+    uint32_t contact_id;
+    tact_contact_phase phase;
+    tact_contact_tool tool;
+    int32_t x;
+    int32_t y;
+    int32_t pressure;
+    int32_t tilt_x;
+    int32_t tilt_y;
+} tact_contact_event;
+
 typedef struct tact_gesture_event {
     tact_gesture_kind kind;
     tact_gesture_phase phase;
@@ -1265,53 +560,36 @@ typedef struct tact_gesture_event {
     int32_t scale;
     int32_t rotation;
 } tact_gesture_event;
-.fi
-Gesture events are carried in
-.IR tact_event.data.gesture
-with
-.I tact_event.value
-equal to the gesture kind.  Kinds are NONE (0), TAP (1), DOUBLE_TAP (2),
-HOLD (3), SWIPE (4), PINCH (5), and ROTATE (6); phases are BEGIN (1),
-UPDATE (2), END (3), and CANCEL (4).  Backends advertise
-.B TACT_CAP_GESTURES
-only when native platform gestures are translated.
-.PP
-The fields of
-.I tact_gesture_event
-are:
-.TP
-.I kind
-One of the
-.I tact_gesture_kind
-values above.
-.TP
-.I phase
-One of the
-.I tact_gesture_phase
-values above.
-.TP
-.I fingers
-Number of active touch fingers involved in the gesture.
-.TP
-.I x ", ".I y
-Normalized fixed-point gesture position, with
-.B TACT_AXIS_FULL_SCALE
-representing 1.0.
-.TP
-.I delta_x ", ".I delta_y
-Normalized fixed-point movement delta since the previous update, with
-.B TACT_AXIS_FULL_SCALE
-representing 1.0.
-.TP
-.I scale
-Normalized pinch scale, with
-.B TACT_AXIS_FULL_SCALE
-representing 1.0.
-.TP
-.I rotation
-Signed rotation delta in millidegrees.
-.SS "tact_output_info \- writable device output metadata"
-.nf
+
+typedef struct tact_event {
+    uint64_t timestamp_ns;
+    uint32_t type;
+    uint32_t flags;
+    uint32_t device_id;
+    uint32_t control_id;
+    tact_control_role role;
+    int32_t value;
+    uint32_t frame;
+    tact_event_data data;
+} tact_event;
+
+typedef struct tact_control_info {
+    uint32_t id;
+    tact_control_kind kind;
+    uint32_t flags;
+    tact_control_role role;
+    uint32_t usage_page;
+    uint32_t usage;
+    uint32_t native_type;
+    uint32_t native_code;
+    int32_t min_value;
+    int32_t max_value;
+    int32_t neutral_value;
+    int32_t value;
+    const char *name;
+    const char *unit;
+} tact_control_info;
+
 typedef enum tact_output_kind {
     TACT_OUTPUT_KIND_NONE = 0,
     TACT_OUTPUT_KIND_RUMBLE = 1,
@@ -1333,1723 +611,561 @@ typedef struct tact_output_info {
     uint32_t report_size;
     const char *name;
 } tact_output_info;
-.fi
-.I tact_output_info
-describes one writable device output or report advertised by a backend.
-Outputs appear in
-.I tact_device_info.outputs
-with one-based device-local
-.IR id.
-.TP
-.I kind
-One of
-.IR tact_output_kind.
-LED outputs accept scalar values through
-.BR tact_set_output ();
-rumble outputs use
-.BR tact_rumble ();
-feature and output reports use
-.BR tact_send_output_report ()
-with exact
-.I report_size
-bytes when nonzero.
-.TP
-.I flags
-Reserved flag bits; zero for current outputs.
-.TP
-.I usage_page ", ".I usage ", ".I native_type ", ".I native_code
-Optional HID usage alias and backend-native identifiers.
-.TP
-.I min_value ", ".I max_value
-Scalar output range for LED/rumble controls.
-.TP
-.I report_size
-Exact report length in bytes for feature/output reports, or zero when the
-backend accepts variable lengths.
-.TP
-.I name
-Optional diagnostic name valid while the snapshot that owns the entry lives.
-.SS "tact_timestamp_source \- timestamp provenance"
+
+typedef struct tact_device_info {
+    uint32_t id;
+    uint32_t class_flags;
+    uint32_t vendor_id;
+    uint32_t product_id;
+    uint32_t bus;
+    uint32_t control_count;
+    uint32_t max_contacts;
+    uint32_t output_count;
+    const char *name;
+    const tact_control_info *controls;
+    const tact_output_info *outputs;
+} tact_device_info;
+
+typedef struct tact_device_list {
+    uint32_t count;
+    tact_device_info *items;
+} tact_device_list;
+
+typedef struct tact tact;
+
+typedef struct tact_host tact_host;
+
+typedef struct tact_backend_ops tact_backend_ops;.fi
+.SS Optional backend types
 .nf
-typedef enum tact_timestamp_source {
-    TACT_TIMESTAMP_RECEIPT = 0,
-    TACT_TIMESTAMP_OS_SERVER = 1,
-    TACT_TIMESTAMP_KERNEL = 2,
-    TACT_TIMESTAMP_HARDWARE = 3
-} tact_timestamp_source;
-.fi
-Timestamp source values describe where an event time came from.  They are
-informational provenance, not a guarantee of sensor-level accuracy:
-.TP
-.B TACT_TIMESTAMP_RECEIPT
-Value 0.  Userspace receipt time sampled by Tactus with
-.BR tact_now_ns ().
-This is used when a backend has no native event timestamp or a native
-timestamp is unavailable or invalid.
-.TP
-.B TACT_TIMESTAMP_OS_SERVER
-Value 1.  A mapped operating-system or display-server event clock when a
-platform backend exposes one.  No current backend reports this source by
-default, but applications should handle it defensively.
-.TP
-.B TACT_TIMESTAMP_KERNEL
-Value 2.  A kernel, libinput, IOHID, or driver timestamp converted to the
-.BR tact_now_ns ()
-clock.  This is the normal native source for evdev, Wayland/libinput, and
-macOS IOHID events.
-.TP
-.B TACT_TIMESTAMP_HARDWARE
-Value 3.  A timestamp reported by hardware itself, if a backend ever surfaces
-one.  Current built-in backends do not claim hardware timestamps.
-.SS "tact_event_time \- per-event timestamp metadata"
-.nf
-typedef struct tact_event_time {
+typedef struct tact_control_desc {
+    tact_control_kind kind;
+    uint32_t flags;
+    tact_control_role role;
+    uint32_t usage_page;
+    uint32_t usage;
+    uint32_t native_type;
+    uint32_t native_code;
+    int32_t min_value;
+    int32_t max_value;
+    int32_t neutral_value;
+    int32_t initial_value;
+    int initial_valid;
+    const char *name;
+    const char *unit;
+} tact_control_desc;
+
+typedef struct tact_output_desc {
+    tact_output_kind kind;
+    uint32_t flags;
+    uint32_t usage_page;
+    uint32_t usage;
+    uint32_t native_type;
+    uint32_t native_code;
+    int32_t min_value;
+    int32_t max_value;
+    uint32_t report_size;
+    const char *name;
+} tact_output_desc;
+
+typedef struct tact_device_desc {
+    uint32_t class_flags;
+    uint32_t vendor_id;
+    uint32_t product_id;
+    uint32_t bus;
+    const char *name;
+    const tact_control_desc *controls;
+    uint32_t control_count;
+    uint32_t max_contacts;
+    const tact_output_desc *outputs;
+    uint32_t output_count;
+} tact_device_desc;
+
+typedef struct tact_frame_entry {
+    uint32_t control_id;
+    int32_t value;
+    uint32_t flags;
+} tact_frame_entry;
+
+typedef struct tact_submit_time {
     uint64_t event_ns;
     uint64_t receipt_ns;
     uint32_t source;
     uint32_t resolution_ns;
-    uint64_t sequence;
-} tact_event_time;
-.fi
-.I tact_event_time
-is returned in a parallel array by
-.BR tact_drain_timed ()
-and describes the event at the same array index.  Fields are:
+} tact_submit_time;
+
+typedef struct tact_host {
+    uint32_t abi_version;
+    void *user_data;
+
+    uint64_t (*now_ns)(void *user_data);
+    int (*stopping)(void *user_data);
+    uint32_t (*device_id)(const tactus_device_token *device);
+
+    tactus_device_token *(*register_device)(
+        void *user_data, const tact_device_desc *desc);
+    tactus_device_token *(*register_device_deferred)(
+        void *user_data, const tact_device_desc *desc);
+    void (*publish_device_added)(
+        void *user_data, tactus_device_token *device);
+    int (*discard_device)(
+        void *user_data, tactus_device_token *device);
+    int (*unregister_device)(
+        void *user_data, tactus_device_token *device);
+
+    void (*submit_frame)(
+        void *user_data, tactus_device_token *device,
+        const tact_submit_time *time, uint32_t frame,
+        const tact_frame_entry *entries, size_t count);
+    void (*submit_contact)(
+        void *user_data, tactus_device_token *device,
+        const tact_submit_time *time, uint32_t frame,
+        const tact_contact_event *contact);
+    void (*submit_gesture)(
+        void *user_data, tactus_device_token *device,
+        const tact_submit_time *time, uint32_t frame,
+        const tact_gesture_event *gesture);
+    void (*submit_text)(
+        void *user_data, tactus_device_token *device,
+        const tact_submit_time *time, uint32_t frame,
+        uint32_t codepoint);
+
+    void (*set_timestamp_hint)(
+        void *user_data, uint32_t source, uint32_t resolution_ns);
+    void (*append_diagnostic)(void *user_data, const char *line);
+} tact_host;
+
+typedef struct tact_backend_ops {
+    uint32_t abi_version;
+    const char *name;
+    uint32_t flags;
+
+    int (*start)(
+        const tact_host *host, void **state, char *error, size_t error_cap);
+    void (*stop)(void *state);
+    void (*wake)(void *state);
+    void (*flush)(void *state);
+    void (*sync_state)(void *state);
+    void (*wait)(void *state);
+
+    int (*output_scalar)(
+        void *state, uint32_t device_id, uint32_t output_id, int32_t value);
+    int (*rumble)(
+        void *state, uint32_t device_id,
+        int32_t low, int32_t high, uint32_t duration_ms);
+    int (*output_report)(
+        void *state, uint32_t device_id, uint32_t output_id,
+        const uint8_t *data, size_t size);
+} tact_backend_ops;
+
+typedef struct tact_backend_desc {
+    const char *name;
+    int auto_priority;
+    const tact_backend_ops *ops;
+} tact_backend_desc;
+
+typedef struct tactus_device_token tactus_device_token;.fi
+.SH FUNCTIONS
 .TP
-.I event_ns
-The selected event timestamp, identical to
-.I tact_event.timestamp_ns
-for the paired event.  It is either a converted native timestamp or a
-receipt-time fallback, expressed in nanoseconds on the
+.BR tact_create (),
+.B tact_create_ex ()
+Create a handle for the requested backend.  With
+.BR TACT_BACKEND_NONE
+this returns a valid silent handle with no devices and a non-NULL
+.IR unavailable_reason .
+With
+.B TACT_BACKEND_AUTO
+it tries compiled candidates in platform order (macOS IOHID on macOS, Win32 on
+Windows, Linux Wayland then X11 then evdev, then any active registered
+backends by descending
+.IR auto_priority ),
+falling back on initialization failure and returning a usable handle; if all
+candidates fail the handle reports
+.B TACT_BACKEND_NONE
+with the combined diagnostic chain.  An explicit compiled backend returns NULL
+if initialization fails, and an uncompiled, unknown, or invalid selector
+returns NULL.  The
+.I _ex
+form writes a NUL-terminated diagnosis into
+.I error
+when returning NULL and leaves it unchanged on success.  Null
+.I input
+is accepted by all handle operations as documented; NULL error buffers are
+allowed.
+.TP
+.BR tact_create_preferred (),
+.B tact_create_preferred_ex ()
+Try explicit compiled backend selectors in the supplied order, advancing on
+initialization failure.  Entries must be known non-AUTO/non-NONE/non-CUSTOM
+selectors; invalid entries or an empty/NULL list return NULL (with an error
+message in the
+.I _ex
+form).  Unsupported uncompiled entries are skipped and recorded in
+diagnostics; if none start, the result is a valid NONE handle with a combined
+reason.  The returned handle's
+.I requested
+field is AUTO and
+.I diagnostics
+records skipped and failed attempts.
+.TP
+.BR tact_register_backend (),
+.B tact_unregister_backend ()
+Register or unregister an out-of-tree
+.I tact_backend_ops
+table described by
+.IR tact_backend_desc .
+Names are copied and must be non-empty and unique; built-in names are
+reserved.  Registration requires ABI version 1, non-NULL start/stop/wake/wait
+callbacks, and non-negative auto priority.  Returns 0 on success, -1 on invalid
+arguments, duplicate/reserved names, full registry, or unknown name.  Handles
+already created with a backend remain valid after its name is unregistered;
+the ops table and strings must stay valid until unregister and all such handles
+are destroyed.  Any thread; registration uses an internal lock.
+.TP
+.BR tact_create_registered ()
+Create a handle explicitly selecting a registered backend name.  Unknown names
+or initialization failures return NULL and write a diagnosis into
+.IR error .
+The selected handle reports
+.B TACT_BACKEND_CUSTOM
+and the registered name.
+.TP
+.BR tact_destroy ()
+Stop the input thread, wait for backend shutdown, release queued commands,
+devices, locks, and the handle.  NULL is a no-op.  Must not race any other call
+on the same handle; snapshots already loaded remain valid.
+.TP
+.BR tact_capabilities_get ()
+Return a borrowed capability snapshot (NULL for NULL input).  Fields report
+the selected backend enum/name, feature bitmask, compiled feature union, and
+a non-NULL diagnostic reason for
+.BR TACT_BACKEND_NONE .
+Valid until destroy; safe from any thread.
+.TP
+.BR tact_features_get (),
+.B tact_device_features_get ()
+Query structured features.  The first returns compiled support across the
+target and active registered backends, runtime capabilities of the selected
+backend, device-derived capabilities in current metadata, and an
+.I unavailable_reason
+when any requested bit is absent from the selected backend.  The second
+derives the feature bitmask of one loaded device snapshot (contacts/tablet,
+gamepad class, and LED/rumble/report outputs); NULL device returns 0.  Feature
+bits distinguish coarse capabilities from frame grouping, gamepad support,
+active-layout text, and output LED/rumble/report support.
+.TP
+.BR tact_set_capture ()
+Set focus and capture flags.  Capture is active only when both arguments are
+non-zero.  Repeating the current state is a no-op; returns 0 or -1 for NULL
+input.  Safe from one controller thread while another drains.
+.TP
+.BR tact_drain (),
+.B tact_drain_timed ()
+Drain up to
+.I capacity
+events oldest first into
+.IR out ,
+copied out of the ring without allocation; the timed form also copies
+parallel
+.I tact_event_time
+metadata in the same order.  NULL input, NULL output arrays, or zero capacity
+return 0.  The single consumer owns draining; events are removed as copied.
+.TP
+.BR tact_dropped_count (),
+.B tact_statistics_get ()
+Return cumulative drop count (0 for NULL) and copy ring, timestamp, and output
+telemetry.  Statistics include ordinary/critical split drops, enqueue
+attempts/accepted counts, high-water/current occupancy, last timestamp metadata,
+per-source accepted counts, and asynchronous output attempts/failures/last
+non-zero backend status.  Returns 0 or -1 for NULL arguments; any thread.
+.TP
+.BR tact_backend_info_get ()
+Copy backend selection diagnostics: requested selector, selected backend and
+name, legacy/capability flags, timestamp hint, failed-start attempt count, and
+the NUL-terminated attempt log.  Returns 0 or -1 for NULL arguments; pointers
+are borrowed from the handle until destroy.
+.TP
 .BR tact_now_ns ()
+Monotonic nanosecond clock shared by all event timestamps; usable without a
+handle.  Receipt timestamps and synthetic/forced fallback timestamps use this
 clock.
 .TP
-.I receipt_ns
-The monotonic nanosecond receipt time when Tactus accepted the event into
-the core, before it was enqueued.  For receipt-sourced events,
-.I event_ns
-is this receipt timestamp.
-.TP
-.I source
-One of the
-.I tact_timestamp_source
-values describing whether
-.I event_ns
-is a native timestamp or a receipt fallback.
-.TP
-.I resolution_ns
-Best-known granularity of the event time in nanoseconds, or zero when
-unknown.  Receipt timestamps report zero granularity.  Backends with
-native timestamps report the source granularity when known, such as 1000 for
-microsecond-based libinput/evdev timestamps or a converted platform
-timebase period.
-.TP
-.I sequence
-Global enqueue sequence number assigned when the event was accepted into the
-ring.  Sequence values start at one, increase by one for every accepted
-event across all devices, and provide a deterministic tie-breaker when
-distinct events share the same timestamp.  Sequence zero is not emitted for a
-queued event; wrapping behavior after the unsigned 64-bit range is not
-practical during a process lifetime.
-.SS "tact_statistics \- ring and timestamp telemetry snapshot"
-.nf
-typedef struct tact_statistics {
-    uint64_t dropped;
-    uint64_t ordinary_dropped;
-    uint64_t critical_dropped;
-    uint64_t enqueue_attempts;
-    uint64_t enqueued;
-    uint64_t ring_high_water;
-    uint64_t ring_occupancy;
-    uint64_t last_event_ns;
-    uint64_t last_receipt_ns;
-    uint64_t last_sequence;
-    uint32_t last_source;
-    uint32_t last_resolution_ns;
-    uint64_t source_counts[TACT_TIMESTAMP_HARDWARE + 1];
-    uint32_t ring_capacity;
-    uint32_t ring_ordinary_limit;
-} tact_statistics;
-.fi
-.I tact_statistics
-is filled by
-.BR tact_statistics_get ().
-All counters cover the lifetime of the handle and are not reset by draining:
-.TP
-.I dropped
-Total events offered to the ring that were not accepted.  It equals
-.I ordinary_dropped
-plus
-.IR critical_dropped .
-.TP
-.I ordinary_dropped
-Ordinary live control and axis events rejected because ordinary ring
-occupancy had reached
-.IR ring_ordinary_limit .
-.TP
-.I critical_dropped
-Critical topology, synthetic, and resync events rejected because the full
-.IR ring_capacity
-was occupied.
-.TP
-.I enqueue_attempts
-Number of event productions offered to the ring, including events later
-dropped.  For a quiescent handle, this equals
-.I enqueued
-plus
-.IR dropped .
-.TP
-.I enqueued
-Number of events accepted into the ring, including events already drained
-and events still queued.
-.TP
-.I ring_high_water
-Maximum ring occupancy observed over the handle lifetime.
-.TP
-.I ring_occupancy
-Current number of events waiting in the ring at the instant of the snapshot.
-.TP
-.I last_event_ns
-.I event_ns
-of the last event accepted into the ring, or zero before any event is
-accepted.
-.TP
-.I last_receipt_ns
-.I receipt_ns
-of the last accepted event, or zero before any event is accepted.
-.TP
-.I last_sequence
-Global enqueue sequence of the last accepted event, or zero before any event
-is accepted.
-.TP
-.I last_source
-Timestamp source of the last accepted event, or
-.B TACT_TIMESTAMP_RECEIPT
-before any event is accepted.
-.TP
-.I last_resolution_ns
-Timestamp resolution of the last accepted event.
-.TP
-.I source_counts
-Array indexed by
-.I tact_timestamp_source
-values counting accepted events by source.  Entries above
-.B TACT_TIMESTAMP_HARDWARE
-are not part of the structure; current built-ins populate the receipt,
-kernel, and any other reported source buckets.
-.TP
-.I ring_capacity
-Total ring entries available, currently 2048.
-.TP
-.I ring_ordinary_limit
-Ordinary traffic occupancy threshold, currently 1536, leaving 512 reserved
-entries for critical traffic.
-.PP
-The snapshot is assembled from atomic reads and is not a single coherent
-transaction under concurrent production; each field is individually
-consistent, but totals can differ slightly from a simultaneous state.  Use
-the cumulative counters for diagnostics and tuning rather than as a
-synchronization primitive.
-.SS "tact_backend_info \- selected backend and initialization diagnostics"
-.nf
-typedef struct tact_backend_info {
-    tact_backend requested;
-    tact_backend backend;
-    uint32_t flags;
-    const char *backend_name;
-    const char *unavailable_reason;
-    uint32_t timestamp_source;
-    uint32_t timestamp_resolution_ns;
-    uint32_t fallback_attempts;
-    const char *diagnostics;
-} tact_backend_info;
-.fi
-.I tact_backend_info
-is filled by
-.BR tact_backend_info_get ().
-Fields are:
-.TP
-.I requested
-Original request passed to
-.BR tact_create ().
-For
-.BR tact_create_preferred (),
-this is
-.BR TACT_BACKEND_AUTO
-because the candidate array selects the ordered policy.
-.TP
-.I backend
-Resolved concrete backend, never
-.BR TACT_BACKEND_AUTO ,
-and
-.B TACT_BACKEND_NONE
-when no backend is available.
-.TP
-.I flags
-Capability flag bitmask for the chosen backend, matching
-.IR tact_capabilities.flags .
-.TP
-.I backend_name
-Stable, non-NULL human-readable backend name, such as
-.BR "evdev" ,
-.BR "wayland" ,
-.BR "x11_xi2" ,
-.BR "win32" ,
-.BR "macos_hid" ,
-.BR "fake" ,
-or
-.BR "none" .
-.TP
-.I unavailable_reason
-Non-NULL when
-.I backend
-is
-.B TACT_BACKEND_NONE
-and
-.B NULL
-for a working backend.
-.TP
-.I timestamp_source
-Default or current backend timestamp source hint as a
-.I tact_timestamp_source
-value.  This is a hint only; inspect each event's
-.I tact_event_time.source
-because per-device fallbacks can differ, such as an evdev node that rejects
-the monotonic clock selection.
-.TP
-.I timestamp_resolution_ns
-Best-known timestamp granularity hint in nanoseconds, or zero when unknown.
-.TP
-.I fallback_attempts
-Number of candidate backend start attempts that failed before a backend was
-chosen or all candidates were exhausted.  Candidates skipped because they
-were not compiled for the target are reported in
-.I diagnostics
-but are not failed start attempts.
-.TP
-.I diagnostics
-A NUL-terminated human-readable log of candidate selection, skipped
-backends, startup failures, and fallback notes.  It is an empty string when
-nothing has been recorded, is owned by the handle, and remains valid until
-.BR tact_destroy ().
-.SH FUNCTIONS
-.SS "tact_create \- create, destroy, and inspect input handles"
-.BR tact_create ()
-allocates a handle, selects a backend according to
-.IR requested,
-starts the backend input thread when needed, and waits for backend
-initialization to finish before returning.  The handle starts with capture
-inactive; enable capture with
-.BR tact_set_capture ().
-.PP
-The
-.I tact_backend
-enumeration values are:
-.TP
-.B TACT_BACKEND_NONE
-Value 0.  Null backend: no devices, no events, no capabilities.  A handle is
-still returned, with
-.I unavailable_reason
-describing why input is disabled.
-.TP
-.B TACT_BACKEND_AUTO
-Value 1.  Request-only selection of the best compiled backend for the
-platform.  It is never selected as a concrete backend and never chooses the
-fake backend.
-.TP
-.B TACT_BACKEND_X11_XI2
-Value 2.  Linux/X11 XInput2 2.1/2.2 raw input backend with touch contacts and
-active-layout text.
-.TP
-.B TACT_BACKEND_EVDEV
-Value 3.  Linux
-.I /dev/input/evdev
-backend.
-.TP
-.B TACT_BACKEND_WIN32
-Value 4.  Windows Raw Input backend.
-.TP
-.B TACT_BACKEND_MACOS_HID
-Value 5.  macOS IOHIDManager backend with digitizer contacts, active-layout
-text, HID outputs, and dynamic GameController gamepads.
-.TP
-.B TACT_BACKEND_FAKE
-Value 6.  Deterministic test backend; must be requested explicitly.
-.TP
-.B TACT_BACKEND_WAYLAND
-Value 7.  Linux/Wayland libinput backend with touch contacts, gestures, and
-evdev-node outputs.
-.PP
-An explicit backend that is not compiled into the library, or an unrecognized
-enum value, makes
-.BR tact_create ()
-return
-.BR NULL
-without allocating a handle.  A compiled backend whose runtime
-initialization fails (for example missing permissions, an unavailable X
-display, Input Monitoring denial, or input-thread creation failure) instead
-returns a valid handle whose capabilities report
-.B TACT_BACKEND_NONE
-and a non-NULL
-.IR unavailable_reason.
-Explicit requested backends remain strict: an invalid or uncompiled request
-returns
-.BR NULL
-and is never silently replaced by another backend.
-For
-.BR TACT_BACKEND_AUTO,
-Windows tries Win32, macOS tries macOS HID, and Linux/Unix tries compiled
-backends in the fixed order
-.BR EVDEV ,
-.BR WAYLAND ,
-then
-.BR X11_XI2 ,
-then reports
-.B TACT_BACKEND_NONE
-if none can start.  Each candidate is actually initialized in order until one
-succeeds; an initialization failure is logged in diagnostics and the next
-compiled candidate is attempted.  The fake backend is never chosen by
-.BR TACT_BACKEND_AUTO .
-If no backend is compiled for the target, the returned handle reports
-.B TACT_BACKEND_NONE
-with a reason.
-.PP
-For explicit ordered backend selection, use
-.BR tact_create_preferred ()
-with an explicit ordered candidate array.  Use
-.BR tact_backend_info_get ()
-to inspect the original request, resolved backend, timestamp hints, number of
-failed start attempts, and the initialization diagnostic log.
-.PP
-.BR tact_destroy ()
-stops the input thread, releases backend resources, and frees the handle and
-its internal device registry.  Passing
-.B NULL
-is a no-op.  Snapshots already obtained with
-.BR tact_load_devices ()
-remain valid until unloaded with
-.BR tact_unload_devices ().
-.PP
-.BR tact_capabilities_get ()
-returns a borrowed pointer to the handle's capabilities, or
-.B NULL
-when
-.I input
-is
-.BR NULL.
-The returned
-.I tact_capabilities
-structure is owned by the handle, remains valid until
-.BR tact_destroy (),
-and contains:
-.TP
-.I backend
-The resolved concrete
-.I tact_backend
-value.  It is never
-.B TACT_BACKEND_AUTO
-and is
-.B TACT_BACKEND_NONE
-when the handle has no working backend.
-.TP
-.I flags
-Bitmask of capability flags:
-.B TACT_CAP_HOTPLUG
-(value
-.BR "1u << 0" )
-means device addition and removal events can occur after creation;
-.B TACT_CAP_STATE_QUERY
-(value
-.BR "1u << 1" )
-means the backend can query current control state on capture entry and emit
-resync frames.
-.B TACT_CAP_CONTACTS
-(value
-.BR "1u << 2" )
-means normalized contact events are supported.
-.B TACT_CAP_GESTURES
-(value
-.BR "1u << 3" )
-means gesture events are supported.
-.B TACT_CAP_TEXT
-(value
-.BR "1u << 4" )
-means active-layout Unicode text events are supported.
-.B TACT_CAP_OUTPUT
-(value
-.BR "1u << 5" )
-means asynchronous device output requests are supported.  The field is zero
-when a backend has no capabilities.
-.TP
-.I backend_name
-A stable human-readable backend name owned by the library, valid for the
-handle lifetime.  It is
-.B "none"
-for an unavailable backend.
-.TP
-.I unavailable_reason
-A NUL-terminated diagnostic string owned by the library, valid for the handle
-lifetime, that is non-NULL when
-.I backend
-is
-.B TACT_BACKEND_NONE
-and NULL for a working backend.
-.PP
-The backend status and capability fields are fixed after
-.BR tact_create ()
-returns.  Connected devices are dynamic and change through hotplug events
-and snapshots even though the backend capabilities do not change.
-.PP
-.B "Return Value"
-.br
-.BR tact_create ()
-returns a new handle on success, including a handle reporting
-.B TACT_BACKEND_NONE
-when an automatic or compiled backend is unavailable at runtime.  It returns
-.B NULL
-for an invalid or explicitly requested uncompiled backend, or on allocation
-failure.
-.PP
-.BR tact_capabilities_get ()
-returns a borrowed pointer to immutable handle capabilities, or
-.B NULL
-when
-.I input
-is
-.BR NULL.
-.BR tact_destroy ()
-has no return value.
-.PP
-.B "Errors"
-.br
-No errno values are part of the public contract.  Allocation failure or an
-invalid/uncompiled explicit backend request is reported by
-.B NULL
-from
-.BR tact_create ().
-Runtime backend startup failures are reported through the returned handle's
-.I backend
-and
-.I unavailable_reason
-fields rather than by returning
-.BR NULL.
-.BR tact_capabilities_get ()
-returns
-.B NULL
-for a
-.B NULL
-handle.  Passing
-.B NULL
-to
-.BR tact_destroy ()
-is safe and has no effect.
-.PP
-.B "Behavior"
-.br
-The returned capabilities pointer and its strings are borrowed from the
-handle; do not free them, and do not use them after
-.BR tact_destroy ().
-The pointer is immutable while the handle is alive.  Backend coverage and
-permission limitations are described in
-.BR tact (3).
-.PP
-.B "Threading"
-.br
-.BR tact_create ()
-and
-.BR tact_destroy ()
-must be called by one owner thread at startup and shutdown and must not race
-with any other call on the same handle.  Stop the consumer and any other users
-of the handle before destroying it.
-.BR tact_capabilities_get ()
-may be called from any thread while the handle is alive, provided the handle
-is not being destroyed concurrently.  The returned pointer is read-only.
-.SS "tact_create_preferred \- create a handle with ordered backend fallback"
-.nf
-tact *tact_create_preferred(const tact_backend *candidates, size_t count);
-.fi
-.BR tact_create_preferred ()
-allocates a handle and attempts the explicit backend candidates in the
-caller-supplied order, falling back to the next candidate when a candidate's
-runtime initialization fails.  It is intended for applications that want a
-specific compatibility policy rather than the platform default from
-.BR TACT_BACKEND_AUTO .
-.PP
-.I candidates
-must point to a non-empty array of
-.I count
-concrete backend values.  Entries may be any concrete backend except
-.B TACT_BACKEND_AUTO
-and
-.BR TACT_BACKEND_NONE ;
-the fake backend is allowed when explicitly listed.  An invalid enum value,
-.BR TACT_BACKEND_AUTO ,
-.BR TACT_BACKEND_NONE ,
-a
-.B NULL
-array, or a zero
-.I count
-makes the function return
-.BR NULL
-without allocating a handle.
-.PP
-Candidates that are valid but not compiled for the current target are skipped
-and recorded in diagnostics; they are not counted as failed start attempts.
-Compiled candidates that fail runtime initialization are logged and counted in
-.IR tact_backend_info.fallback_attempts ,
-and the next candidate is attempted.  If no candidate can start, a valid
-handle is returned whose backend is
-.B TACT_BACKEND_NONE
-and whose
-.I unavailable_reason
-and diagnostics explain the failures.
-.PP
-.B "Return Value"
-.br
-Returns a new handle on success or when all candidates fail at runtime, or
-.B NULL
-for invalid arguments or allocation failure.  The chosen concrete backend is
-reported by
-.BR tact_capabilities_get ()
-and
-.BR tact_backend_info_get (),
-which also reports the original request as
-.BR TACT_BACKEND_AUTO
-and the fallback attempt count.
-.PP
-.B "Errors"
-.br
-No errno values are part of the public contract.  Invalid candidate arrays
-and allocation failure are reported by
-.BR NULL ;
-runtime candidate startup failures are reported through the returned handle's
-backend status, unavailable reason, and diagnostics.
-.PP
-.B "Behavior"
-.br
-The candidate order is authoritative and is never reordered by environment
-variables or display-server detection.  Each candidate is started on the
-dedicated input thread and the function waits for selection to finish before
-returning.  The returned handle, capability, and diagnostic strings follow the
-same ownership and lifetime rules as
-.BR tact_create ().
-.PP
-.B "Threading"
-.br
-Called by one owner thread at startup, like
-.BR tact_create (),
-and must not race with any other call on a handle being created.  The
-returned handle may be used as described in
-.BR tact (3).
-.SS "tact_set_capture \- set focus/capture state and neutralize input"
-.BR tact_set_capture ()
-updates the logical focus and capture state of
-.IR input.
-Every non-zero
-.I focused
-or
-.I captured
-argument is treated as true; zero is false.  Capture is active only when both
-arguments are non-zero.  A cached event classifies state changes as follows:
-.TP
-inactive to active
-The input thread flushes stale pending backend input.  If the backend
-advertises
-.BR TACT_CAP_STATE_QUERY,
-it then queries current control state; the resulting values are delivered as
-frames whose entries carry
-.BR TACT_EVENT_FLAG_SYNTHETIC | TACT_EVENT_FLAG_RESYNC.
-Backends without state-query support emit no synthetic resync frame.
-.TP
-active to inactive
-The input thread synthesizes neutral values for every currently valid,
-non-neutral button, hat, and absolute-axis control.  Button and hat neutral
-values are zero; an absolute axis uses its
-.I neutral_value
-metadata.  These events are marked
-.B TACT_EVENT_FLAG_SYNTHETIC
-and have frame zero.  They are emitted in control order before any later
-device removal event.  Switches retain their physical state, relative axes
-are never neutralized, and already-neutral controls produce no duplicate
-event.
-.TP
-when active
-Normal frame submission accepts live reports.  Events sense-checked against
-the current capture epoch are discarded if capture or focus changes
-concurrently.
-.TP
-when inactive
-Live control and axis events are discarded and do not update snapshot values.
-Device addition and removal topology events are still delivered.
-.PP
-Calling
-.BR tact_set_capture ()
-with values whose active/inactive classification is unchanged does not
-duplicate resync or neutralization events.  Supplying exactly the current
-focus/capture state returns immediately as a no-op.  State changes wake the
-backend input thread, but the function does not block until the input thread
-has processed the transition and does not drain the event ring.
-.PP
-If
-.I input
-is
-.BR NULL,
-the call changes nothing and returns
-.BR -1.
-.PP
-.B "Return Value"
-.br
-Returns 0 on success, including for idempotent calls, or \-1 when
-.I input
-is
-.BR NULL.
-.PP
-.B "Errors"
-.br
-The only public error condition is a
-.B NULL
-.I input
-pointer, reported as \-1.  No errno value is set as part of the contract.
-Failure of the input thread to wake is not reported as a return error; backend
-startup failures are reflected in
-.BR tact_capabilities_get ()
-when the handle is created.
-.PP
-.B "Behavior"
-.br
-Transitions are processed by the input thread, which also performs the backend
-flush and optional state query.  Synthetic neutralization updates snapshot
-state as well as enqueuing critical events, and is subject to the same event
-ring reserve as other synthetic traffic.  If a device is removed while
-capture is active, its controls are neutralized in control order before
-.B TACT_EVENT_DEVICE_REMOVED
-is emitted.  Capturing or releasing focus does not grab, warp, or otherwise
-control the OS cursor or devices.
-.PP
-Use one controlling thread (typically the window or main thread) for state
-updates.  Calls that change state may be made while a separate consumer
-thread drains events and while any thread loads device snapshots.
-.PP
-.B "Threading"
-.br
-This function is intended to be called from one thread at a time; concurrent
-calls from multiple threads must be serialized by the caller.  Internally,
-state publication and epoch tracking are synchronized against the backend
-input thread, so the input thread promptly observes the change without
-blocking the caller until processing completes.  Calling from the consumer
-thread is permitted, but calling from multiple threads without external
-synchronization is not safe and must not race with
-.BR tact_destroy ().
-.SS "tact_drain \- dequeue events from the bounded input ring"
-.BR tact_drain ()
-removes and copies up to
-.I capacity
-events from the single-consumer input ring of
-.I input
-into the caller-owned array
-.IR out,
-oldest first.  The function performs no allocation and never frees or owns
-.I out
-or the events copied into it.  A single frame may be split across calls if
-.I capacity
-is smaller than the number of queued events; remaining events stay in the
-ring in production order.
-.PP
-If
-.I input
-or
-.I out
-is
-.BR NULL,
-the call returns zero without modifying anything.  A zero
-.I capacity
-is permitted and returns zero without modifying
-.IR out.
-The consumer should drain frequently and use a buffer large enough for bursts.
-The ring stores at most 2048 events and ordinary live traffic is refused once
-ordinary occupancy reaches 1536, leaving 512 slots reserved for topology,
-synthetic, and resync events.
-.PP
-Each returned event is a
-.I tact_event
-value containing a timestamp on the
-.BR tact_now_ns ()
-clock, a type, optional
-.B TACT_EVENT_FLAG_SYNTHETIC
-or
-.BR TACT_EVENT_FLAG_RESYNC
-flags, device and control identifiers, a semantic role, an integer value, and
-a per-device frame sequence.  See
-.BR tact_event
-for field meanings, value encoding, helpers, and event ordering.
-.BR tact_drain_timed ()
-returns the same events together with parallel
-.I tact_event_time
-metadata containing timestamp provenance, receipt time, resolution, and
-global enqueue sequence.
-.PP
-Snapshot state is updated when accepted input enters the core, not when it is
-drained; loading a device snapshot may therefore already reflect values whose
-events are still queued.  Similarly, a dropped event does not roll back
-already-updated snapshot state.
-.PP
-.B "Return Value"
-.br
-Returns the number of events copied, from zero through
-.IR capacity.
-Zero is returned for a
-.B NULL
-handle, a
-.B NULL
-output array, a zero capacity, or an empty ring.
-.PP
-.B "Errors"
-.br
-No errno values are set and no allocation failure is possible inside
-.BR tact_drain ().
-Invalid arguments are handled by returning zero rather than reporting an
-error.  Returning fewer events than available does not indicate an error; it
-can mean the ring was momentarily empty or the consumer must call again.
-.PP
-.B "Behavior"
-.br
-The ring is a bounded FIFO: events are returned in production order.  Device
-addition, device removal, synthetic neutralization, and resync events are
-classified as critical and may use the reserved upper 512 slots; they are
-never overwritten or displaced by ordinary live traffic.  Ordinary control
-and axis events are accepted only below an occupancy of 1536 and otherwise
-dropped and counted by
-.BR tact_dropped_count ().
-Critical events are dropped and counted only when all 2048 slots are full.
-The producer never overwrites queued events, never coalesces events on the hot
-path, and performs no allocation while accepting input.  Events sharing a
-timestamp are returned in enqueue order and can be separated deterministically
-using
-.I tact_event_time.sequence
-from
-.BR tact_drain_timed ().
-.PP
-Accepted live input updates the device registry before or as its event is
-enqueued.  A snapshot loaded via
-.BR tact_load_devices ()
-therefore reports current registry state rather than replaying queued events.
-Topology events for devices that have already been removed can still be
-waiting in the ring, while snapshots no longer list those devices.
-.PP
-.B "Threading"
-.br
-The ring is single-producer/single-consumer.  Only one consumer thread may
-call
-.BR tact_drain ()
-or
-.BR tact_drain_timed ()
-on a handle at a time; do not mix callers on different threads.  Draining
-may run concurrently with snapshot loading, state-query/capture transitions,
-and backend input on other threads, but the same handle must not be drained by
-multiple threads concurrently and must not be destroyed while draining.
-.SS "tact_drain_timed \- dequeue events with timestamp metadata"
-.nf
-size_t tact_drain_timed(
-    tact *input, tact_event *out, tact_event_time *time, size_t capacity);
-.fi
-.BR tact_drain_timed ()
-removes and copies up to
-.I capacity
-events from the single-consumer input ring into
-.IR out
-and writes the matching timestamp metadata into the parallel array
-.IR time .
-Index
-.I i
-of
-.I time
-describes
-.IR out[i] ;
-in particular
-.IR time[i].event_ns
-equals
-.IR out[i].timestamp_ns ,
-and
-.IR time[i].sequence
-is the global enqueue sequence used to order events that share a timestamp.
-The operation is allocation-free and preserves the same production order as
-.BR tact_drain ().
-.PP
-All three of
-.IR input ,
-.IR out ,
-and
-.I time
-must be non-NULL, and
-.I capacity
-must be non-zero; otherwise zero is returned without modifying output arrays.
-Capacity is shared by both arrays, each of which must be able to hold
-.I capacity
-elements.  As with
-.BR tact_drain (),
-a single report frame may be split across calls and remaining events stay
-queued in order.
-.PP
-.B "Return Value"
-.br
-Returns the number of events copied, from zero through
-.IR capacity.
-Zero is returned for NULL arguments, zero capacity, or an empty ring.
-.PP
-.B "Errors"
-.br
-No errno values are set; invalid arguments and an empty ring return zero.
-There is no partial write beyond the returned count.
-.PP
-.B "Behavior"
-.br
-The metadata reflects the event as accepted into the core: native timestamps
-carry their source and resolution, receipt fallbacks report
-.BR TACT_TIMESTAMP_RECEIPT ,
-and synthetic or topology traffic report receipt timing as described in
-.BR tact_event_time .
-.PP
-.B "Threading"
-.br
-Shares the single-consumer restriction with
-.BR tact_drain ().
-Any one consumer thread may call
-.BR tact_drain ()
-or
-.BR tact_drain_timed ()
-at a time, but concurrent drain calls on the same handle are not supported.
-The output arrays are caller-owned plain data after return.
-.SS "tact_dropped_count \- report events dropped by the bounded ring"
-.BR tact_dropped_count ()
-returns the cumulative number of event productions that could not be enqueued
-into the event ring of
-.IR input.
-Ordinary live control and axis events are accepted only while ordinary ring
-occupancy is below 1536 and are otherwise dropped and counted.  Critical
-events (device additions/removals, synthetic neutralization, and resync
-frames) may use the reserved upper 512 slots and are dropped and counted only
-when the full 2048-entry ring is occupied.
-.PP
-Live control and axis traffic discarded because capture is inactive is
-generally discarded before the ring and is not counted as a drop.  The count
-is monotonic for the lifetime of the handle, is independent of events removed
-by
-.BR tact_drain (),
-and is not reset by draining.  A dropped event is not retried and does not
-displace an already queued event.
-.BR tact_statistics_get ()
-reports the same total together with the ordinary versus critical split,
-enqueue attempts, high-water occupancy, and last-event metadata.
-.PP
-If
-.I input
-is
-.BR NULL,
-zero is returned.
-.PP
-.B "Return Value"
-.br
-Returns the cumulative drop count as an unsigned 64-bit integer.  Returns zero
-when
-.I input
-is
-.BR NULL.
-.PP
-.B "Errors"
-.br
-No errno values are set and the function cannot fail.  A growing count is a
-diagnostic signal that the consumer is not draining fast enough or that a
-burst exceeds the ordinary capacity; snapshot loading does not drain the ring
-and is not a substitute for calling
-.BR tact_drain ().
-.PP
-.B "Behavior"
-.br
-The count includes ordinary events rejected at the 1536-entry ordinary limit
-and critical events rejected when the ring is completely full.  Because
-snapshot state may be updated when accepted input enters the core, a counted
-drop can still have updated snapshot metadata, but the corresponding event is
-lost to the consumer.  Missing input or release events can leave application
-state stale; re-synchronize using device snapshots or capture resync behavior
-when drops occur.
-.PP
-.B "Threading"
-.br
-Safe to call from any thread while the handle is alive, including
-concurrently with the input thread, capture changes, draining, and snapshot
-loading.  It uses an atomic read and requires no external lock; it must not
-race with
-.BR tact_destroy ().
-.SS "tact_statistics_get \- read ring and timestamp telemetry"
-.nf
-int tact_statistics_get(const tact *input, tact_statistics *out);
-.fi
-.BR tact_statistics_get ()
-writes a snapshot of the handle's ring and timestamp counters into
-.IR out .
-The structure is described in
-.BR tact_statistics ;
-it includes total, ordinary, and critical drops, enqueue attempts and
-accepted count, current and high-water occupancy, last accepted event
-metadata, accepted-event counts by timestamp source, and ring capacity
-limits.
-.PP
-.B "Return Value"
-.br
-Returns 0 on success or \-1 when
-.I input
-or
-.I out
-is
-.BR NULL .
-.PP
-.B "Errors"
-.br
-No errno values are set.  A NULL handle or output pointer is reported as
-.BR \-1 ;
-the output is untouched on failure.
-.PP
-.B "Behavior"
-.br
-Fields are read atomically, so the snapshot is not a single transaction
-under concurrent production: each value is individually valid, but
-.I ring_occupancy
-or the last-event fields may not correspond to a single instant relative to
-cumulative counters.  Counters are lifetime-cumulative and are not reset by
-draining or backend changes.
-.PP
-.B "Threading"
-.br
-Safe to call from any thread after
-.BR tact_create ()
-or
-.BR tact_create_preferred ()
-returned and while the handle is alive, including concurrently with the
-input thread, draining, capture changes, and snapshot loading.  It must not
-race with
-.BR tact_destroy ().
-.SS "tact_backend_info_get \- inspect backend selection and timestamp hints"
-.nf
-int tact_backend_info_get(const tact *input, tact_backend_info *out);
-.fi
-.BR tact_backend_info_get ()
-fills
-.IR out
-with the handle's original backend request, resolved backend and capability
-flags, backend name, unavailable reason when no backend works, timestamp
-source and resolution hints, failed start attempt count, and the diagnostic
-log.
-.PP
-The strings referenced by
-.IR out
-are borrowed from the handle and remain valid until
-.BR tact_destroy ().
-The
-.I diagnostics
-string is a human-readable log that records selected, skipped, or failed
-candidates and backend notes such as a per-device timestamp fallback.
-.PP
-.B "Return Value"
-.br
-Returns 0 on success or \-1 when
-.I input
-or
-.I out
-is
-.BR NULL .
-.PP
-.B "Errors"
-.br
-No errno values are set.  A NULL handle or output pointer is reported as
-.BR \-1 ;
-the output is untouched on failure.
-.PP
-.B "Behavior"
-.br
-The resolved backend, flags, name, and fallback attempt count are fixed
-before
-.BR tact_create ()
-or
-.BR tact_create_preferred ()
-returns.  Timestamp hint fields and diagnostics may reflect backend startup
-details, while per-event provenance should still be read through
-.BR tact_drain_timed ().
-The selected backend is also available through
-.BR tact_capabilities_get ().
-.PP
-.B "Threading"
-.br
-Safe to call from any thread after creation returns and while the handle is
-alive; the returned structure is a caller-owned copy while the pointed-to
-strings are borrowed from the handle and must not be used after
-.BR tact_destroy ().
-It must not race with
-.BR tact_destroy ().
-.SS "tact_now_ns \- read the monotonic timestamp clock"
-.BR tact_now_ns ()
-returns a monotonic timestamp in nanoseconds from the clock shared by every
-event emitted by Tactus.  Live frames, synthetic neutralization events, resync
-frames, and device addition/removal events all carry timestamps from this
-clock.  The value is an unsigned 64-bit tick intended for elapsed-time
-measurement and event ordering, not calendar or wall-clock time; it is not
-guaranteed to fit in a signed 64-bit type.
-.PP
-The function is global and does not require a
-.I tact
-handle.  The clock has an unspecified epoch and may wrap only after the
-unsigned range is exhausted; within a process it does not decrease between
-calls.
-.PP
-.B "Return Value"
-.br
-Returns the current monotonic tick in nanoseconds as a
-.I uint64_t
-value.  There is no failure sentinel; do not treat a particular numeric value
-(such as zero) as an error indicator.
-.PP
-.B "Errors"
-.br
-There is no error return and no errno value is part of the contract.  The
-function allocates nothing and cannot fail with an allocation error.
-.PP
-.B "Behavior"
-.br
-This clock defines the nanosecond time base for all event timestamps.  Native
-backend event times are converted onto it when available; otherwise events use
-the receipt time sampled with this function.  All events produced from one
-backend report/frame share the same timestamp as well as the same per-device
-frame sequence; topology and synthetic events carry receipt timestamps when
-emitted.  Use
-.BR tact_drain_timed ()
-and
-.BR tact_event_time
-to distinguish native timestamps from receipt fallbacks and to read the
-per-event resolution and global enqueue sequence.  See
-.BR tact_event
-for timestamp and frame semantics.
-.PP
-.B "Threading"
-.br
-Safe to call from any thread at any time, with or without a live handle.  The
-clock is process-wide and does not require synchronization.
-.SS "tact_load_devices \- load, unload, and search device/control metadata snapshots"
-.BR tact_load_devices ()
-takes a point-in-time snapshot of all devices currently registered in
-.IR input
-and returns a newly allocated, caller-owned
-.I tact_device_list
-containing deep copies of device metadata, control metadata, names, and
-units.  If there are no registered devices, it returns a non-NULL list with
-.I count
-zero and
-.I items
-.BR NULL.
-The snapshot does not drain the event ring and is independent of the handle's
-future device registry and lifetime.
-.PP
-The snapshot captures each control's current
-.I value
-and
-.B TACT_CONTROL_FLAG_VALUE_VALID
-flag as of the snapshot instant.  Accepted input updates registry values when
-it enters the core, even if its ring event is still queued or later dropped;
-loading devices therefore reflects current state, not an event replay.
-.PP
-.BR tact_unload_devices ()
-frees a snapshot returned by
 .BR tact_load_devices (),
-including every device array, control array, and copied string.  Passing
-.B NULL
-is a no-op.  Do not use the list, its items, its controls, or any borrowed
-pointer returned by the search functions after unloading it, and unload each
-list exactly once.
-.PP
-.BR tact_find_device ()
-searches
-.I devices
-for the device whose
-.I id
-equals
-.I device_id
-and returns a borrowed pointer to that device, or
-.B NULL
-when
-.I devices
-is
-.BR NULL,
-.I device_id
-is zero, no matching device exists, or the ID is out of range.
-.PP
-.BR tact_find_control ()
-searches
-.I device
-for the control whose
-.I id
-equals
-.I control_id
-and returns a borrowed pointer to that control, or
-.B NULL
-when
-.I device
-is
-.BR NULL,
-.I control_id
-is zero, the device has no controls, or the ID is out of range.  Control IDs
-are local to the device and assigned densely from one; an ID from one device
-is never valid for another device.
-.PP
-.BR tact_find_control_by_role ()
-returns a borrowed pointer to the first control in
-.IR device,
-in control order, whose
-.I role
-equals
-.IR role,
-or
-.B NULL
-when
-.I device
-is
-.BR NULL,
-has no controls, or no control matches.  Role comparison includes
-.B TACT_ROLE_NONE
-literally, so searching for
-.B TACT_ROLE_NONE
-returns the first control that also has no standard role if one exists;
-applications normally search for a standard
-.B TACT_ROLE_*
-value from
-.BR tact_control_info.
-.PP
-.B "Return Value"
-.br
-.BR tact_load_devices ()
-returns a new owned snapshot, or
-.B NULL
-when
-.I input
-is
-.BR NULL
-or allocation of the list, device array, control array, or copied string
-fails.  On allocation failure all partially allocated snapshot storage is
-released before returning
-.BR NULL.
-.PP
-.BR tact_unload_devices ()
-has no return value.
-.PP
-The three search functions return a borrowed pointer owned by the snapshot, or
-.B NULL
-when no matching entry exists or an input argument is
-.BR NULL
-or invalid.
-.PP
-.B "Errors"
-.br
-No errno values are set as part of the public contract.
-.BR tact_load_devices ()
-reports invalid input or allocation failure with
-.BR NULL;
-callers must not assume an empty snapshot when
-.B NULL
-is returned.  Out-of-range or zero IDs are reported by
-.B NULL
-from the find functions, as is a
-.B NULL
-list/device pointer.  Passing
-.B NULL
-to
-.BR tact_unload_devices ()
-is safe and does nothing.
-.PP
-.B "Behavior"
-.br
-Snapshots are deep copies: strings and control arrays belong to the returned
-list and remain readable after new hotplug events, after the handle's registry
-changes, and even after
-.BR tact_destroy ()
-destroys the handle, until
-.BR tact_unload_devices ()
-is called.  Multiple snapshots loaded at different times are independent and
-may be unloaded in any order.  Search functions return pointers into the
-snapshot; those pointers are valid only until that snapshot is unloaded.
-.PP
-Device IDs are session-scoped identifiers for the handle and match
-.I event.device_id
-on events.  They are not stable across sessions or processes and do not
-identify a product;
-.I vendor_id
-,
-.I product_id
-, and
-.I bus
-hold backend-native identifiers when available, while control
-.I usage_page
-/
-.I usage
-and
-.I native_type
-/
-.I native_code
-hold optional HID and backend metadata.  Controls are the source of truth
-even when device class flags are present.
-.PP
-For hotplug, the core publishes a new device to snapshots before emitting
-.B TACT_EVENT_DEVICE_ADDED
-and removes a device from snapshots before emitting
-.B TACT_EVENT_DEVICE_REMOVED
-(with synthetic neutralization enqueued before the removal event while
-capture is active).  A snapshot loaded later therefore may include a device
-whose addition event is still queued, or may omit a device whose removal
-event is still queued.  Events themselves remain in production order in the
-ring and are drained with
-.BR tact_drain ().
-.PP
-.B "Threading"
-.br
-.BR tact_load_devices ()
-may be called from any thread while the handle is alive; internally it locks
-the device registry only for the snapshot copy.  It must not race with
-.BR tact_destroy ().
-.PP
-The returned snapshot has no shared ownership with the handle and should be
-owned by one caller at a time.  Searching a snapshot is read-only and safe
-from any thread as long as the snapshot is not unloaded or mutated
-concurrently.  A thread unloading a snapshot must ensure no other thread is
-using that snapshot or any pointer borrowed from it.
-.SS "tact_set_output \- queue an LED/scalar device output change"
-Validates that
-.I device_id
-and
-.I output_id
-refer to a declared LED output, clamps
-.I value
-to its range, and queues the write to the backend input thread.  Returns 0
-when accepted for asynchronous best-effort delivery, -1 when the backend or
-output is unsupported/invalid or allocation fails.  Delivery happens on the
-input thread; wait for subsequent input or destroy before assuming hardware
-completion.  Rumble uses
-.BR tact_rumble ();
-reports use
-.BR tact_send_output_report ().
-.SS "tact_rumble \- queue a best-effort force-feedback/rumble request"
-Queues a force-feedback rumble command for the input thread.  Low- and
-high-frequency intensities are clamped to 0..65535; a zero duration or zero
-intensities stops an active rumble.  Returns 0 when queued, -1 for an unknown
-device or backend without rumble support.  Output delivery is asynchronous
-and failures after queuing are not reported synchronously.
-.SS "tact_send_output_report \- queue a feature or output report"
-Copies
-.I size
-bytes from
-.I data
-and queues a report write for a declared FEATURE_REPORT or OUTPUT_REPORT
-output.  Returns -1 for invalid/unsupported outputs, empty data, allocation
-failure, or when the declared nonzero
-.I report_size
-does not equal
-.I size
-.PP
-The data buffer may be reused after return because it is copied.
-Delivery is asynchronous best effort on the backend input thread.
-.SS "tact_gamepad_button_label \- layout-specific labels for physical gamepad roles"
-Returns a static, human-readable label for a physical gamepad role under a
-chosen layout (generic, Xbox, PlayStation, or Nintendo).  For example the
-south face button is A on Xbox, Cross on PlayStation, and B on Nintendo.
-Returns
-.B NULL
-for roles without a label or unknown layouts.  Labels are for display and
-binding hints only; applications should compare semantic physical roles for
-logic.  Backends may expose vendor-specific controls through metadata/HID
-rather than this helper.
-.PP
-The
-.I tact_gamepad_layout
-enumeration values are:
+.B tact_unload_devices (),
+.B tact_find_device (),
+.B tact_find_control (),
+.B tact_find_control_by_role ()
+Load an owned deep-copied device/control/output snapshot (NULL input or
+allocation failure returns NULL).  Snapshots refresh when topology events are
+handled and do not become invalid when the handle is destroyed.  The find
+helpers return borrowed pointers into a loaded snapshot or NULL.  Unload NULL
+is a no-op.
 .TP
-.B TACT_GAMEPAD_LAYOUT_GENERIC
-Value 0.  Layout-neutral semantic labels.
+.BR tact_set_output (),
+.B tact_rumble (),
+.B tact_send_output_report ()
+Queue best-effort asynchronous output commands.  Return 0 once queued; -1 for
+NULL input, unknown device/output, unsupported output kind, invalid size, or
+allocation/queue failure.  The input thread invokes backend callbacks later;
+late failures increment
+.I output_failures
+and record the last non-zero status in
+.I last_output_error
+in
+.BR tact_statistics_get ().
+Output calls may be used by one caller thread but must not race destroy.
 .TP
-.B TACT_GAMEPAD_LAYOUT_XBOX
-Value 1.  Xbox layout labels.
+.BR tact_event_is_* ()
+Inline predicates test event type/flags or return false for NULL.  They do not
+alter events.
+.SS Optional deterministic fake backend
 .TP
-.B TACT_GAMEPAD_LAYOUT_PLAYSTATION
-Value 2.  PlayStation layout labels.
+.BR tact_fake_add_device (),
+.B tact_fake_remove_device ()
+Synchronously register/remove a fake device on a handle created with
+.BR TACT_BACKEND_FAKE ;
+return 0 or -1.  The fake backend is never selected by AUTO.
 .TP
-.B TACT_GAMEPAD_LAYOUT_NINTENDO
-Value 3.  Nintendo layout labels.
+.BR tact_fake_submit_frame (),
+.B tact_fake_submit_frame_timed (),
+.B tact_fake_submit_contact (),
+.B tact_fake_submit_contact_timed (),
+.B tact_fake_submit_gesture (),
+.B tact_fake_submit_gesture_timed (),
+.B tact_fake_submit_text (),
+.B tact_fake_submit_text_timed (),
+.B tact_fake_set_resync ()
+Queue normalized frames, contacts, gestures, or text for input-thread
+dispatch, or configure state-query resync entries.  Submission functions are
+asynchronous and ordered before a later barrier; returns 0 or -1 for invalid
+arguments/handle.  The timed variants accept full provenance metadata.
+.TP
+.BR tact_fake_output_count (),
+.B tact_fake_last_output ()
+Inspect output callbacks received by the fake backend; return 0/zero for NULL
+or non-fake handles.
+.TP
+.BR tact_fake_barrier (),
+.B tact_fake_pause (),
+.B tact_fake_resume ()
+Wait until prior commands/capture transitions are processed (timeout_ms 0
+waits indefinitely; returns 0 or -1 on timeout/invalid handle), and pause or
+resume input dispatch so capture transitions can be observed deterministically.
 .SH BEHAVIOR
 .SS Capture and focus
-A handle starts with capture inactive.  Capture is active only when
-.BR tact_set_capture ()
-has been called with both
-.I focused
-and
-.I captured
-non-zero.  While capture is inactive, live control and axis events are
-discarded and do not update snapshot state; device addition and removal
-topology events are still delivered.
-.PP
-On transition from inactive to active, the input thread flushes stale pending
-backend input and, when the backend advertises
-.BR TACT_CAP_STATE_QUERY,
-queries current device state.  Queried values are emitted with
+A handle starts inactive.  Capture is active only when both focus and capture
+flags are non-zero.  While inactive, live control/axis events are discarded and
+do not update snapshot values; device topology events still flow.  On entry,
+the input thread flushes stale backend input and, if the backend advertises
+.B TACT_FEATURE_STATE_QUERY,
+queries current state and emits it with
 .B TACT_EVENT_FLAG_SYNTHETIC | TACT_EVENT_FLAG_RESYNC
-so applications can resynchronize held state.  Backends without state-query
-support emit no synthetic resync frame on entry.
-.PP
-On transition from active to inactive (including loss of focus or capture),
-Tactus synthesizes neutral values for every valid, non-neutral button, hat,
-and absolute axis.  These events carry
-.B TACT_EVENT_FLAG_SYNTHETIC
-and frame zero, and are emitted in control order.  Switches retain their
-physical state, relative axes are never neutralized, and already-neutral
-controls produce no duplicate event.  Removing a device while capture is
-active performs the same neutralization before emitting
-.BR TACT_EVENT_DEVICE_REMOVED.
-Repeating the current focus/capture state is a no-op and does not duplicate
-resynchronization or neutralization events.
-.SS Hotplug, snapshots, and overflow
-Backends that advertise
-.B TACT_CAP_HOTPLUG
-deliver device addition and removal events during the handle lifetime.
-.BR tact_load_devices ()
-returns an owned, deep-copied snapshot of all devices and controls currently
-registered.  Snapshots remain valid until
-.BR tact_unload_devices ()
-even if the handle is destroyed.  Snapshot control values are updated when
-accepted input enters the core, not when events are drained, so a snapshot can
-already reflect values whose events are still queued.
-.PP
-The event ring holds 2048 events.  The upper 512 slots are reserved for
-topology, synthetic, and resync traffic.  Ordinary live input is accepted only
-while ordinary occupancy is below 1536; additional ordinary events are dropped
-and counted rather than overwriting queued data.  Critical events may use the
-reserve and are also dropped and counted only if all 2048 slots are occupied.
-Dropped events are not retried and can leave gaps in an application's stream;
-.BR tact_dropped_count ()
-reports the cumulative count.  Events are drained oldest first in production
-order by
-.BR tact_drain ()
-or
-.BR tact_drain_timed ().
-.PP
-.BR tact_statistics_get ()
-exposes cumulative telemetry for the same bounded ring: enqueue attempts and
-accepted events, total drops split into
-.I ordinary_dropped
-and
-.IR critical_dropped ,
-maximum observed occupancy in
-.I ring_high_water
-and current
-.IR ring_occupancy ,
-accepted-event counts by timestamp source in
-.IR source_counts ,
-and the last accepted event's timestamp, receipt time, source, resolution, and
-sequence.  These counters are diagnostic and do not change ring admission or
-coalesce events.
-.SS Timestamps, provenance, and ordering
-Every event carries a best available event time in
-.IR tact_event.timestamp_ns ;
-.BR tact_drain_timed ()
-returns the complete
-.I tact_event_time
-record alongside it.  A backend with a native event clock converts it to the
+(and the core adds SYNTHETIC to backend resync entries).  On exit, every valid
+non-neutral button, hat, and absolute axis is emitted once as a synthetic
+neutral value in control order with frame zero; switches retain state,
+relative axes are untouched, and already-neutral controls are not duplicated.
+Removing a device while active performs the same neutralization before
+emitting DEVICE_REMOVED.  Repeating current capture state is a no-op.
+.SS Devices, controls, and encoding
+Device IDs are session-scoped, nonzero, and monotonically assigned; control IDs
+are device-local, dense, one-based, and opaque.  Device class flags are hints;
+controls are authoritative.  Button values are 0/1; switches persistent 0/1;
+hats 0 neutral then 1..8 clockwise from north.  Absolute axes use
+.B TACT_AXIS_FULL_SCALE
+(1<<30): bipolar in [\-FULL_SCALE, FULL_SCALE] with no deadzone, unilateral in
+[0, FULL_SCALE]; relative axes carry raw integer deltas in metadata units.
+Contacts use normalized x/y/pressure and bipolar tilt; gesture positions/deltas
+use FULL_SCALE as 1.0, pinch scale uses FULL_SCALE for 1.0, rotation is
+millidegrees.  Text is one Unicode scalar value per event.
+.SS Ring, snapshots, and overflow
+The ring holds 2048 events; the upper 512 slots reserve capacity for topology,
+synthetic neutralization, and resync.  Ordinary live events are accepted only
+while ordinary occupancy is below 1536 (ordinary limit), otherwise dropped and
+counted instead of overwriting queued data.  Critical events may use the
+reserve and are dropped/counted only when all 2048 slots are occupied.  Ring
+admission never allocates; dropping leaves gaps in the stream.  Snapshots copy
+all metadata deeply and reflect accepted state updates before those events are
+drained.  They remain valid after handle destruction until unloaded.
+.SS Timestamps and ordering
+Every event carries best-available event time on the
 .BR tact_now_ns ()
-time base and reports
+monotonic clock; timed drain exposes event time, receipt time, source,
+resolution, and a global enqueue sequence starting at 1.  Native backend
+timestamps convert to that time base and report
 .BR TACT_TIMESTAMP_KERNEL
-(with the known resolution when available).  Receipt-only paths, failed clock
-selection, invalid or overflowing native conversion, synthetic
-neutralization/resync, device topology, and recovery events report
-.BR TACT_TIMESTAMP_RECEIPT
-with
-.I event_ns
-equal to
-.IR receipt_ns .
-.B TACT_TIMESTAMP_OS_SERVER
+(usually resolution 1000ns for evdev/libinput; 1ns-class converted macOS
+kernel timestamps) or
+.BR TACT_TIMESTAMP_HARDWARE .
+Receipt-only paths, invalid/failed/overflowing native conversion, topology,
+synthetic neutralization, and resync use
+.B TACT_TIMESTAMP_RECEIPT
+with event_ns == receipt_ns and resolution 0.  OS_SERVER/HARDWARE remain
+reserved provenance values.  Non-receipt native timestamps are clamped
+per-device so that device's times never decrease; receipt and synthetic events
+are not clamped.  Timestamps are not globally monotonic between devices or
+native/receipt paths; production order, enqueue sequence, and frame numbers are
+authoritative tie-breakers.  Events from one report share timestamp and frame;
+the ring does not coalesce or drop duplicate values on the hot path.
+.SS Backends and capabilities
+Structured features are
+.BR TACT_FEATURE_HOTPLUG ,
+.BR TACT_FEATURE_STATE_QUERY ,
+.BR TACT_FEATURE_CONTACTS ,
+.BR TACT_FEATURE_GESTURES ,
+.BR TACT_FEATURE_TEXT ,
+.BR TACT_FEATURE_OUTPUT ,
+.BR TACT_FEATURE_FRAME_GROUPING ,
+.BR TACT_FEATURE_GAMEPAD ,
+.BR TACT_FEATURE_ACTIVE_LAYOUT_TEXT ,
+.BR TACT_FEATURE_OUTPUT_LED ,
+.BR TACT_FEATURE_OUTPUT_RUMBLE ,
 and
-.B TACT_TIMESTAMP_HARDWARE
-are reserved provenance values for a mapped server clock or device-provided
-timestamp if a backend ever supplies one.
-.PP
-Native non-receipt timestamps are clamped per device so that device's event
-times never decrease, even when a driver reports a slightly older value.
-Receipt timestamps and synthetic events are not clamped.  Timestamps are not
-promised to be globally monotonic across different devices or between native
-and receipt events; production order is authoritative.  Events accepted into
-the ring receive a global
-.I sequence
-starting at one, and events from one report share
-.IR timestamp_ns
-and
-.IR frame .
-The enqueue sequence provides a deterministic tie-breaker for events with the
-same timestamp, and frame ties within a device follow enqueue order.  The ring
-does not coalesce or drop duplicate values on the hot path.
-.SS Backends and availability
-Requesting a backend selects one of these values; the resolved backend is
-reported in
-.BR tact_capabilities_get ().
-.TP
-.B TACT_BACKEND_NONE
-Null backend (value 0).  The handle is valid but has no devices, no events,
-and no capabilities.  It is used when
-.B TACT_BACKEND_NONE
-is requested or when no requested/automatic backend can start;
-.I unavailable_reason
-explains the condition.
+.BR TACT_FEATURE_OUTPUT_REPORT ;
+legacy TACT_CAP_* aliases cover the first six for source compatibility.
+Capabilities advertise implemented runtime behavior, not merely compiled code;
+query per-device output/record features with tact_device_features_get.
 .TP
 .B TACT_BACKEND_AUTO
-Request-only value (1).  Tries compiled backends in platform order:
-.BR EVDEV ,
-.BR WAYLAND ,
-.BR X11_XI2
-on Linux/Unix; Win32 on Windows; macOS HID on macOS.  Initialization failure
-of one candidate falls through to the next, recording diagnostic text and a
-failed start-attempt count.  It is never reported as the active backend,
-never selects the fake backend, and if no candidate starts the handle reports
-.B TACT_BACKEND_NONE
-with a reason.
+Request-only value.  Candidate order prioritizes current platform backends
+(Wayland then X11-XI2 then evdev on Linux, Win32 on Windows, macOS IOHID on
+macOS), then registered backends with positive auto_priority in descending
+priority.  Each failed start is recorded and the next candidate tried; if all
+fail the handle is usable as NONE with a combined reason.  Runtime mid-session
+failures do not silently switch backends; diagnostic/backend status reports the
+condition and the stream stops rather than pretending success.
 .TP
-.B TACT_BACKEND_X11_XI2
-Linux/X11 XInput2 2.1 raw input for dynamically enumerated slave pointer,
-slave keyboard, and floating slave devices (2).
-Requires an X display with XInput2 2.1 (touch contacts need XI2 2.2); no
-elevated privileges are required.
-Capabilities are
-.BR "TACT_CAP_HOTPLUG | TACT_CAP_CONTACTS | TACT_CAP_TEXT"
-(no state-query or output capability).  Raw pointer motion and buttons,
-physical keyboard keys, relative and scroll-class valuators, and absolute
-valuators are mapped to generic controls; absolute valuators are normalized.
-Scroll-class valuators are scaled to 120 units per detent, and buttons 4\(en7
-produce wheel deltas when a device has no scroll class (or as pointer wheel
-buttons).  XI2 2.2 touch events produce normalized
-.B TACT_EVENT_CONTACT
-events using the core contact phases (including synthetic cancellation on
-capture loss or removal).  Keyboard controls retain physical roles while
-active-layout Unicode text, including dead-key handling, is delivered through
-XIM/XLookupString as
-.B TACT_EVENT_TEXT
-events.  XI2 hierarchy and device-change events trigger rescans for hotplug and
-removal.  Raw delivery is server- and driver-dependent; gestures are not
-modeled.  X11 event delivery does not provide a portable useful raw event
-timestamp, so events use userspace receipt time
-.RB ( TACT_TIMESTAMP_RECEIPT )
-with zero resolution; native hardware timing should use evdev or Wayland.
+.B TACT_BACKEND_NONE
+Valid silent handle with no devices, events, or capabilities; used by explicit
+NONE or when AUTO/preferred exhausted candidates.
 .TP
 .B TACT_BACKEND_EVDEV
-Linux evdev backend reading
-.I /dev/input/event*
-directly (3).  Covers keyboards, media keys, pointer buttons and relative
-axes, gamepad/joystick buttons and axes, hats, switches, and generic controls.
-Capabilities are
-.B "TACT_CAP_HOTPLUG | TACT_CAP_STATE_QUERY | TACT_CAP_CONTACTS | TACT_CAP_OUTPUT"
-.
-It uses inotify for hotplug and does not grab devices, so other applications
-still receive input.  Read permission is required (typically root, the
-.I input
-group, or a logind/uaccess ACL).  Protocol-B multi-touch devices produce
-normalized
-.B TACT_EVENT_CONTACT
-events with tool type and pressure/tilt where exposed; writable LED outputs and
-force-feedback rumble are advertised as device outputs.  Gestures and
-active-layout text are not provided.  Device objects follow kernel device nodes
-rather than a guaranteed physical grouping; virtual devices may appear.
-Physical keyboard identity is layout independent.  Each opened evdev node
-selects
-.B CLOCK_MONOTONIC
-with
-.BR EVIOCSCLOCKID ;
-report frames use the kernel
-.I input_event
-timestamp from
-.BR SYN_REPORT
-converted from seconds/microseconds to
-.BR TACT_TIMESTAMP_KERNEL
-nanoseconds (resolution 1000).  If the ioctl is rejected, a diagnostic is
-recorded and that device falls back to receipt timestamps instead of
-pretending its clock conversion is native.  Dropped-report recovery and
-state-query frames use receipt timestamps.
-.TP
-.B TACT_BACKEND_WIN32
-Windows Raw Input via a message-only window (4), with an optional dynamically
-loaded XInput adapter.
-Standard raw mouse and keyboard reports form two aggregate devices, and
-readable Raw Input HID top-level collections (Generic Desktop joystick,
-gamepad, keypad, multi-axis, and system control; Consumer Control; Digitizer
-generic, pen, touch screen, and touch pad) are parsed through the Windows HID
-parser and exposed per collection path.  Capabilities are
-.B "TACT_CAP_HOTPLUG | TACT_CAP_CONTACTS | TACT_CAP_TEXT | TACT_CAP_OUTPUT"
-(no state-query or gesture capability).  Device-change notifications trigger
-rescans; unreadable or unparseable HID collections and capabilities beyond
-fixed parser limits are skipped.  Only one window per process can receive raw
-input from a given device class, so Tactus conflicts with other Raw Input
-registrations in the same process.  Standard absolute mouse reports are
-ignored and raw wheel deltas are passed through (possibly sub-detent);
-stateful HID values are emitted on change only.  Digitizer finger/stylus
-collections produce normalized
-.B TACT_EVENT_CONTACT
-events, physical keyboard roles are complemented by active-layout
-.B TACT_EVENT_TEXT
-events with dead-key state through the active Windows keyboard layout, and
-writable HID LED/output/feature reports are exposed as device outputs.
-Controllers available through XInput or WinRT Windows.Gaming.Input are
-exposed as gamepad devices with buttons, sticks, triggers, and
-duration-limited rumble; native gestures and vendor protocols are not
-covered.  Raw Input does not provide a portable raw event timestamp here, so
-events use receipt timestamps
-.RB ( TACT_TIMESTAMP_RECEIPT ,
-resolution 0); the backend info hint reports the nominal QueryPerformanceCounter
-granularity.
-.TP
-.B TACT_BACKEND_MACOS_HID
-macOS IOHIDManager backend (5) matching Generic Desktop pointer, mouse,
-keyboard, keypad, joystick, gamepad, multi-axis, and system-control devices,
-Consumer Control devices, and digitizer generic, pen, touch-screen, and
-touch-pad collections.  Per-device HID elements become generic buttons, hats,
-and relative or normalized absolute axes, with initial non-relative values and
-match/removal hotplug callbacks.  Capabilities are
-.B "TACT_CAP_HOTPLUG | TACT_CAP_CONTACTS | TACT_CAP_TEXT | TACT_CAP_OUTPUT"
-(no state-query, gesture, or rumble capability).  Requires Input Monitoring
-permission in System Settings; without permission initialization fails and
-the handle reports
-.B TACT_BACKEND_NONE
-with an explanatory
-.IR unavailable_reason.
-Digitizer finger/stylus collections produce normalized
-.B TACT_EVENT_CONTACT
-events.  Keyboard controls keep physical HID usages while active-layout Unicode
-text, including dead-key state, is delivered through Carbon TIS/UCKeyTranslate
-as
-.B TACT_EVENT_TEXT
-events.  Writable HID LED elements and output/feature report elements are
-exposed as device outputs.  A dynamic Objective-C runtime GameController
-adapter exposes GCController gamepads as ordinary gamepad devices with buttons,
-sticks, and triggers (no haptics/rumble); AppKit-only devices and native
-gestures are not covered.  IOHID values use their kernel timestamp converted
-through the mach time base and reported as
-.B TACT_TIMESTAMP_KERNEL
-with the converted resolution; when the timestamp or time base is unavailable,
-or for the GameController adapter path, events fall back to receipt timing and
-report
-.BR TACT_TIMESTAMP_RECEIPT .
-.TP
-.B TACT_BACKEND_FAKE
-Deterministic in-process backend for tests (6).  Capabilities are
-.B "TACT_CAP_HOTPLUG | TACT_CAP_STATE_QUERY | TACT_CAP_CONTACTS | TACT_CAP_GESTURES | TACT_CAP_TEXT | TACT_CAP_OUTPUT"
-.
-It is never selected by
-.B TACT_BACKEND_AUTO
-and must be requested explicitly.  Default test-clock injection labels events
-as
-.BR TACT_TIMESTAMP_RECEIPT ;
-internal test helpers can explicitly exercise other timestamp metadata and
-ordering.
+Linux /dev/input/event* backend.  Caps: hotplug, state-query, contacts, output,
+frame grouping, gamepad, LED and rumble outputs.  Uses inotify hotplug, does
+not grab devices, needs read permission (root/input group/uaccess ACL).
+Protocol-B contacts normalized; LED/rumble via writable evdev nodes; no
+gestures or active-layout text.  Reports kernel SYN_REPORT timestamps after
+EVIOCSCLOCKID; ioctl rejection or recovery frames fall back to receipt time.
 .TP
 .B TACT_BACKEND_WAYLAND
-Linux/Wayland backend using libinput and udev rather than a Wayland raw-input
-protocol (7).  Covers relative unaccelerated pointer motion and buttons, wheel
-v120 and continuous/finger scroll axes (continuous relative units, without
-invented detents), physical keyboard controls, lid and tablet-mode switches,
-tablet-tool axes/proximity/tip/buttons/tool types, tablet-pad
-buttons/rings/strips, touch contacts, touchpad swipe/pinch/hold gestures with
-core gesture phases, and device add/remove.  Capabilities are
-.B "TACT_CAP_HOTPLUG | TACT_CAP_CONTACTS | TACT_CAP_GESTURES | TACT_CAP_OUTPUT"
-(no state-query capability).  Writable LED and force-feedback nodes associated
-with the libinput device are exposed as device outputs and driven through the
-corresponding evdev node.  Wayland has no global raw device protocol, so this
-backend reads the Linux input stack and requires permission to open
-.IR /dev/input/event*
-devices, plus a libinput build with the required support (libinput 1.19 or
-newer).  Gamepads, joysticks, and active-layout text are not mapped.  Physical
-key roles are layout independent.  All mapped libinput event paths convert the
-libinput microsecond event timestamp to nanoseconds and report
-.B TACT_TIMESTAMP_KERNEL
-with resolution 1000; a zero, invalid, or overflowing timestamp falls back to
-receipt timing and reports
-.BR TACT_TIMESTAMP_RECEIPT .
+Linux libinput/udev backend (not a Wayland raw protocol).  Caps: hotplug,
+contacts, gestures, output, frame grouping, LED/rumble.  Maps unaccelerated
+pointer/wheel, physical keyboards, lid/tablet switches, tablet axes/buttons,
+touch, swipe/pinch/hold gestures, and libinput/evdev LED/rumble outputs;
+requires libinput >= 1.19 and read access to /dev/input/event*.  No gamepad,
+joystick, active-layout text, or state-query; input timestamps convert from
+libinput microseconds to kernel provenance (1000ns resolution), falling back to
+receipt on invalid/zero.
+.TP
+.B TACT_BACKEND_X11_XI2
+X11 XInput2 2.1/2.2 backend.  Caps: hotplug, contacts, text, frame grouping,
+active-layout text.  Enumerates slave pointer/keyboard/floating devices, touch
+contacts, relative/absolute/scroll valuators, XIM/XLookupString active-layout
+text with dead keys; no output, state-query, or gestures.  Raw X11 provides no
+portable native event clock, so timestamps are receipt-time with 0 resolution.
+.TP
+.B TACT_BACKEND_WIN32
+Windows Raw Input message-only backend.  Caps: hotplug, contacts, text, output,
+frame grouping, gamepad, active-layout text, LED, rumble, report.  Handles
+standard mouse/keyboard, HID collections via Windows HID parser, digitizer
+contacts, active-layout text with dead keys, XInput/WinRT gamepads, and
+LED/report outputs; conflicts with other Raw Input registrations in the same
+process for a device class.  Native timestamps are not portable here: events
+use receipt time and the info hint is nominal QPC granularity.
+.TP
+.B TACT_BACKEND_MACOS_HID
+macOS IOHIDManager backend.  Caps: hotplug, contacts, text, output, frame
+grouping, gamepad, active-layout text, LED, report; rumble is not implemented.
+Requires Input Monitoring permission; failure produces a NONE handle with
+reason.  Matches Generic Desktop/Consumer/digitizer HID collections, Carbon
+active-layout text with dead keys, IOHID kernel timestamps (mach time base
+conversion), and an Objective-C GameController gamepad adapter without
+haptics; unavailable timestamp conversion falls back to receipt.
+.TP
+.B TACT_BACKEND_FAKE
+Explicit-only deterministic test backend (never AUTO).  Caps: hotplug,
+state-query, contacts, gestures, text, output, frame grouping, gamepad,
+active-layout text, LED/rumble/report.  Test helpers in
+.I tactus_fake.h
+provide clock injection, command barriers, raw frame/typed event submission,
+resync configuration, and output inspection.
+.TP
+.B TACT_BACKEND_CUSTOM
+Explicit selection placeholder used by
+.BR tact_create_registered ()
+for registered out-of-tree backends; its runtime capabilities and name come
+from the registered descriptor.  The backend interface owns its own state and
+mutates core state only through the
+.I tact_host
+callbacks.
 .PP
-An explicitly requested backend that is invalid or not compiled into the
-library makes
-.BR tact_create ()
-return
-.BR NULL.
-A compiled backend whose runtime initialization fails (for example missing
-permissions, unavailable display, or failed input thread creation) still
-yields a handle whose capabilities report
-.B TACT_BACKEND_NONE
-and a non-NULL
-.IR unavailable_reason.
-For
-.BR TACT_BACKEND_AUTO
-and
-.BR tact_create_preferred (),
-runtime failures advance to the next candidate; inspect
-.BR tact_backend_info_get ()
-for
-.I fallback_attempts
-and the
-.I diagnostics
-log of every skipped, failed, and selected backend.
-.SS Raw transport and physical keyboard identity
-Events are raw transport: Tactus does not apply deadzones, axis acceleration,
-key bindings, action names, or game semantics.  Semantic roles describe
-physical controls and never active-layout translated symbols.  Keyboard role
-names follow physical key identity (for example the key at the US-QWERTY A
-position is
-.B TACT_ROLE_KEY_A
-regardless of the active layout).  Backends that advertise
-.B TACT_CAP_TEXT
-separately emit active-layout Unicode scalars as
-.B TACT_EVENT_TEXT
-events, with dead keys handled by that backend's native translator; full IME
-composition belongs to the application.  Keys or buttons without a
-trustworthy standard role use
-.BR TACT_ROLE_NONE
-and must be matched by
-.IR control_id,
-HID usage, or backend-native metadata.
+An explicitly requested invalid/uncompiled backend returns NULL.  A compiled
+explicit backend whose runtime initialization fails returns NULL as well;
+.B TACT_BACKEND_AUTO
+and preferred lists instead advance candidates and end in a usable NONE handle
+with reasons.  External backends register with
+.BR tact_register_backend ()
+and compile against public headers only; backend state is isolated behind
+.I tact_backend_ops
+and host callbacks.
+.SS Raw transport and output
+Tactus does not apply deadzones, acceleration, key bindings, or action names.
+Physical keyboard roles follow physical key identity; active-layout text is a
+separate optional TACT_EVENT_TEXT stream.  Output requests are queued
+asynchronously and accepted only for declared output IDs/kinds with valid
+sizes; completion/failure is observed through
+.BR tact_statistics_get ()
+counters, and unsupported features are visible through capability bits and
+.BR tact_features_get ().
 .SH THREADING
 .TP
-.BR tact_create ()
-and
+.BR tact_create (),
+.BR tact_create_ex (),
+.BR tact_create_preferred (),
+.BR tact_create_preferred_ex (),
+.BR tact_create_registered (),
 .BR tact_destroy ()
-One owner thread, at startup and shutdown.  They must not race with other calls
-on the same handle.
+One owner thread, at startup/shutdown; do not race other calls on the same
+handle.  Registered backend tables must outlive handles created from them.
 .TP
 .BR tact_set_capture ()
-One controlling thread, usually the window or main thread.  Calls that change
-capture state wake the input thread; concurrent calls from multiple threads
-must be serialized by the caller.
+One controller thread (usually main/window); wakes the input thread
+asynchronously.  May run concurrently with a drain thread; repeated state is a
+no-op.
 .TP
-.BR tact_drain ()
-Exactly one consumer thread at a time on a handle.
+.BR tact_drain (),
+.BR tact_drain_timed ()
+Exactly one consumer thread at a time; the two functions may be mixed by that
+consumer.  Allocation-free.
 .TP
-.BR tact_load_devices ()
-Any thread while the handle is alive.  Each returned snapshot is independently
-owned by the caller and can be read or unloaded without holding the handle.
+.BR tact_load_devices (),
+.BR tact_unload_devices ()
+Any thread while the handle lives; each snapshot is independently owned and
+may be read/unloaded without holding the handle.
 .TP
 .BR tact_capabilities_get (),
+.BR tact_features_get (),
+.BR tact_device_features_get (),
 .BR tact_dropped_count (),
 .BR tact_statistics_get (),
 .BR tact_backend_info_get (),
 .BR tact_now_ns ()
-Safe to call from any thread while the relevant handle is alive (or without a
-handle for the clock).  Backend info strings are borrowed from the handle and
-remain valid until
-.BR tact_destroy ().
+Safe from any thread.  Capability/backend-info pointers are borrowed until
+destroy; statistics output is copied.  Output request APIs are safe from one
+caller thread but not synchronized against destroy.
 .TP
-.BR tact_drain_timed ()
-Shares the single-consumer rule with
-.BR tact_drain ();
-only one consumer thread may drain a handle at a time, but the two functions
-may be used by that same consumer.
+.BR tact_register_backend (),
+.B tact_unregister_backend ()
+Thread-safe registry mutations; do not unregister while an ops table can be
+called by live handles (existing handles keep their entry alive, but the caller
+still owns ops/string lifetime).  Fake helpers and all backend callbacks run
+on or synchronize with the input thread as documented in
+.IR tactus_backend.h .
 .PP
-The input thread produces events; a single consumer drains them.  Snapshot
-loading, capture transitions, event draining, and backend input may proceed
-concurrently.  Destroying a handle does not invalidate snapshots that were
-already loaded.  Stop the consumer before destroying the handle.
+Snapshots loaded before destroy remain valid.  Stop the consumer before
+destroying a handle.  Backend callbacks except wake/now_ns/stopping execute on
+the input thread; wake may run from any thread.
+.SH SEE ALSO
+.BR tact (3)
 .SH EXAMPLE
 .nf
 #include <inttypes.h>
@@ -3066,34 +1182,20 @@ int main(void) {
     if (!caps || caps->backend == TACT_BACKEND_NONE) {
         fprintf(stderr, "no input backend: %s\\n",
                 (caps && caps->unavailable_reason)
-                    ? caps->unavailable_reason: "unavailable");
+                    ? caps->unavailable_reason : "unavailable");
         tact_destroy(input);
         return 1;
     }
-
     tact_device_list *devices = tact_load_devices(input);
     if (!devices) {
         tact_destroy(input);
         return 1;
     }
-    for (uint32_t i = 0; i < devices->count; ++i) {
-        const tact_device_info *dev = &devices->items[i];
-        printf("device %u: %s (%u controls)\\n",
-               dev->id, dev->name ? dev->name: "(unnamed)",
-               dev->control_count);
-        for (uint32_t c = 0; c < dev->control_count; ++c) {
-            const tact_control_info *ctl = &dev->controls[c];
-            printf("  control %u: kind %d role %d\\n",
-                   ctl->id, (int)ctl->kind, (int)ctl->role);
-        }
-    }
-
     if (tact_set_capture(input, 1, 1) != 0) {
         tact_unload_devices(devices);
         tact_destroy(input);
         return 1;
     }
-
     tact_event events[64];
     for (;;) {
         size_t n = tact_drain(input, events, 64);
@@ -3109,20 +1211,9 @@ int main(void) {
             } else if (tact_event_is_axis(ev) &&
                        ev->role == TACT_ROLE_GAMEPAD_LEFT_STICK_X) {
                 printf("left stick X: %d\\n", ev->value);
-            } else if (tact_event_is_control(ev) ||
-                       tact_event_is_axis(ev)) {
-                const tact_device_info *dev =
-                    tact_find_device(devices, ev->device_id);
-                const tact_control_info *ctl =
-                    tact_find_control(dev, ev->control_id);
-                if (ctl) {
-                    printf("custom %s = %d\\n",
-                           ctl->name ? ctl->name: "(unnamed)", ev->value);
-                }
             }
         }
     }
-
     printf("dropped: %" PRIu64 "\\n", tact_dropped_count(input));
     tact_unload_devices(devices);
     tact_destroy(input);

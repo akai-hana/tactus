@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-project(tactus VERSION 1.1.0 LANGUAGES C)
+project(tactus VERSION 2.0.0 LANGUAGES C)
 
 include(GNUInstallDirs)
 include(CMakePackageConfigHelpers)
@@ -14,97 +14,189 @@ option(TACTUS_INSTALL_MAN "Install section 3 man pages" ON)
 option(TACTUS_BUILD_FUZZ "Build fuzz/edge-case harness" ${TACTUS_BUILD_TESTS_DEFAULT})
 option(TACTUS_BUILD_BENCH "Build fake-backend benchmark harness" ${TACTUS_BUILD_TESTS_DEFAULT})
 
-set(TACTUS_SOURCES
-    src/tactus.c
-    src/tactus_fake.c
-    src/tactus_hid.c
-)
+option(TACTUS_ENABLE_WIN32 "Build the Windows Raw Input backend" ON)
+option(TACTUS_ENABLE_MACOS "Build the macOS IOHID backend" ON)
+option(TACTUS_ENABLE_EVDEV "Build the Linux evdev backend" ON)
+option(TACTUS_ENABLE_X11 "Build the Linux X11/XInput2 backend" ON)
+option(TACTUS_ENABLE_WAYLAND "Build the Linux Wayland/libinput backend" ON)
+
+set(TACTUS_SOURCES "")
 set(TACTUS_PLATFORM_DEFINES "")
 set(TACTUS_PLATFORM_LIBS "")
 set(TACTUS_PC_LIBS "")
 set(TACTUS_PC_CFLAGS "")
 set(TACTUS_CMAKE_DEPS "")
-
 set(TACTUS_BUILT_X11 OFF)
 set(TACTUS_BUILT_EVDEV OFF)
 set(TACTUS_BUILT_WAYLAND OFF)
 set(TACTUS_BUILT_WIN32 OFF)
 set(TACTUS_BUILT_MACOS OFF)
 
-if(WIN32)
-    list(APPEND TACTUS_SOURCES src/tactus_win32.c)
-    set(TACTUS_BUILT_WIN32 ON)
-    list(APPEND TACTUS_PLATFORM_DEFINES TACTUS_HAS_WIN32=1)
-    list(APPEND TACTUS_PLATFORM_LIBS user32 hid)
-    set(TACTUS_PC_LIBS "-luser32 -lhid")
-elseif(APPLE)
-    list(APPEND TACTUS_SOURCES src/tactus_macos.c)
-    set(TACTUS_BUILT_MACOS ON)
-    list(APPEND TACTUS_PLATFORM_DEFINES TACTUS_HAS_MACOS=1)
-    list(APPEND TACTUS_PLATFORM_LIBS
-        "-framework IOKit"
-        "-framework CoreFoundation"
-        "-framework Carbon"
-        "-framework CoreServices"
-        "-framework Foundation"
-        "-framework GameController"
-        "-lobjc"
-    )
-    set(TACTUS_PC_LIBS "-framework IOKit -framework CoreFoundation -framework Carbon -framework CoreServices -framework Foundation -framework GameController -lobjc")
-elseif(UNIX)
-    find_package(Threads REQUIRED)
-    list(APPEND TACTUS_PLATFORM_LIBS Threads::Threads)
-    set(TACTUS_PC_LIBS "-lpthread")
-    string(APPEND TACTUS_CMAKE_DEPS "find_dependency(Threads)\n")
-    if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
-        # evdev has no external dependency beyond Linux input headers and pthreads.
-        list(APPEND TACTUS_SOURCES src/tactus_evdev.c)
-        set(TACTUS_BUILT_EVDEV ON)
-        list(APPEND TACTUS_PLATFORM_DEFINES TACTUS_HAS_EVDEV=1)
+# Both CMake and Zig consume src/backends.manifest. Adding a backend therefore
+# updates sources, defines, feature flags, and platform guard in one place.
+set(TACTUS_MANIFEST "${CMAKE_CURRENT_SOURCE_DIR}/src/backends.manifest")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${TACTUS_MANIFEST}")
+file(STRINGS "${TACTUS_MANIFEST}" TACTUS_MANIFEST_LINES)
+foreach(line IN LISTS TACTUS_MANIFEST_LINES)
+    if(line STREQUAL "" OR line MATCHES "^#")
+        continue()
     endif()
-
-    find_package(X11 QUIET)
-    if(X11_FOUND AND TARGET X11::Xi)
-        list(APPEND TACTUS_SOURCES src/tactus_x11.c)
-        set(TACTUS_BUILT_X11 ON)
-        list(APPEND TACTUS_PLATFORM_DEFINES TACTUS_HAS_X11=1)
-        list(APPEND TACTUS_PLATFORM_LIBS X11::X11 X11::Xi)
-        set(TACTUS_PC_LIBS "${TACTUS_PC_LIBS} -lX11 -lXi")
-        string(APPEND TACTUS_CMAKE_DEPS "find_dependency(X11)\n")
-    else()
-        message(STATUS "Tactus: X11/Xi not found; X11 backend disabled")
+    if(line MATCHES "^core\\|([^|]+)$")
+        list(APPEND TACTUS_SOURCES "${CMAKE_MATCH_1}")
+        continue()
     endif()
-
-    if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
-        find_package(PkgConfig QUIET)
-        if(PkgConfig_FOUND)
-            pkg_check_modules(LIBINPUT QUIET IMPORTED_TARGET libinput>=1.19)
-            pkg_check_modules(LIBUDEV QUIET IMPORTED_TARGET libudev)
-            if(LIBINPUT_FOUND AND LIBUDEV_FOUND)
-                list(APPEND TACTUS_SOURCES src/tactus_wayland.c)
-                set(TACTUS_BUILT_WAYLAND ON)
-                list(APPEND TACTUS_PLATFORM_DEFINES TACTUS_HAS_WAYLAND=1)
-                if(LIBINPUT_VERSION VERSION_GREATER_EQUAL 1.26)
-                    list(APPEND TACTUS_PLATFORM_DEFINES
-                        TACTUS_LIBINPUT_HAS_BUSTYPE=1)
-                endif()
-                list(APPEND TACTUS_PLATFORM_LIBS
-                    PkgConfig::LIBINPUT
-                    PkgConfig::LIBUDEV
-                )
-                set(TACTUS_PC_LIBS "${TACTUS_PC_LIBS} -linput -ludev")
-                string(APPEND TACTUS_CMAKE_DEPS
-                    "find_dependency(PkgConfig)\n"
-                    "pkg_check_modules(LIBINPUT REQUIRED IMPORTED_TARGET libinput>=1.19)\n"
-                    "pkg_check_modules(LIBUDEV REQUIRED IMPORTED_TARGET libudev)\n"
-                )
-            else()
-                message(STATUS "Tactus: libinput/libudev not found; Wayland backend disabled")
-            endif()
-        else()
-            message(STATUS "Tactus: pkg-config not found; Wayland backend disabled")
+    if(line MATCHES "^backend\\|([^|]*)\\|([^|]*)\\|([^|]*)\\|([^|]*)\\|([^|]*)\\|([^|]*)\\|(.*)$")
+        set(b_id "${CMAKE_MATCH_1}")
+        set(b_source "${CMAKE_MATCH_2}")
+        set(b_define "${CMAKE_MATCH_3}")
+        set(b_os "${CMAKE_MATCH_4}")
+        set(b_zig_os "${CMAKE_MATCH_5}")
+        set(b_libs "${CMAKE_MATCH_6}")
+        set(b_cond "${CMAKE_MATCH_7}")
+        if(NOT TACTUS_ENABLE_${b_id} AND DEFINED TACTUS_ENABLE_${b_id})
+            continue()
         endif()
+        # Inline expansion keeps CMake 3.16 compatibility (no nested function
+        # capture of parent variables).
+        string(TOUPPER "${b_id}" b_id_upper)
+        if(DEFINED TACTUS_ENABLE_${b_id_upper} AND NOT TACTUS_ENABLE_${b_id_upper})
+            message(STATUS "Tactus: ${b_id} backend disabled by TACTUS_ENABLE_${b_id_upper}")
+            continue()
+        endif()
+        set(os_ok OFF)
+        if(b_os STREQUAL "win32" AND WIN32)
+            set(os_ok ON)
+        elseif(b_os STREQUAL "macos" AND APPLE)
+            set(os_ok ON)
+        elseif(b_os STREQUAL "linux" AND UNIX AND NOT APPLE AND
+               CMAKE_SYSTEM_NAME STREQUAL "Linux")
+            set(os_ok ON)
+        elseif(b_os STREQUAL "unix" AND UNIX AND NOT APPLE)
+            set(os_ok ON)
+        elseif(b_os STREQUAL "any")
+            set(os_ok ON)
+        endif()
+        if(NOT os_ok)
+            continue()
+        endif()
+        set(ok ON)
+        set(tok_libs "")
+        set(tok_pc "")
+        set(tok_deps "")
+        set(tok_defs "${b_define}")
+        string(REPLACE "," ";" lib_tokens "${b_libs}")
+        foreach(token IN LISTS lib_tokens)
+            if(token STREQUAL "")
+                continue()
+            elseif(token STREQUAL "pthread")
+                find_package(Threads REQUIRED)
+                list(APPEND tok_libs Threads::Threads)
+                list(APPEND tok_pc "-lpthread")
+                string(APPEND tok_deps "find_dependency(Threads)\n")
+            elseif(token STREQUAL "user32" OR token STREQUAL "hid")
+                list(APPEND tok_libs "${token}")
+                list(APPEND tok_pc "-l${token}")
+            elseif(token STREQUAL "x11" OR token STREQUAL "xi")
+                find_package(X11 QUIET)
+                if(X11_FOUND AND TARGET X11::X11 AND TARGET X11::Xi)
+                    list(APPEND tok_libs X11::X11 X11::Xi)
+                    list(APPEND tok_pc "-lX11 -lXi")
+                    string(APPEND tok_deps "find_dependency(X11)\n")
+                else()
+                    set(ok OFF)
+                endif()
+            elseif(token STREQUAL "macos-frameworks")
+                list(APPEND tok_libs
+                    "-framework IOKit"
+                    "-framework CoreFoundation"
+                    "-framework Carbon"
+                    "-framework CoreServices"
+                    "-framework Foundation"
+                    "-framework GameController"
+                )
+                list(APPEND tok_pc
+                    "-framework IOKit -framework CoreFoundation -framework Carbon -framework CoreServices -framework Foundation -framework GameController"
+                )
+            elseif(token STREQUAL "objc")
+                list(APPEND tok_libs "-lobjc")
+                list(APPEND tok_pc "-lobjc")
+            elseif(token MATCHES "^pkg:(.+)$")
+                set(spec "${CMAKE_MATCH_1}")
+                find_package(PkgConfig QUIET)
+                if(NOT PkgConfig_FOUND)
+                    set(ok OFF)
+                    continue()
+                endif()
+                string(REGEX REPLACE "[^A-Za-z0-9]" "_" clean_spec "${spec}")
+                string(TOUPPER "${clean_spec}" pkg_var)
+                pkg_check_modules(${pkg_var} QUIET IMPORTED_TARGET "${spec}")
+                if(NOT ${pkg_var}_FOUND)
+                    set(ok OFF)
+                    continue()
+                endif()
+                list(APPEND tok_libs "PkgConfig::${pkg_var}")
+                if(spec MATCHES "^([^><=]+)")
+                    set(pkg_name "${CMAKE_MATCH_1}")
+                else()
+                    set(pkg_name "${spec}")
+                endif()
+                if(pkg_name MATCHES "^lib(.+)$")
+                    list(APPEND tok_pc "-l${CMAKE_MATCH_1}")
+                else()
+                    list(APPEND tok_pc "-l${pkg_name}")
+                endif()
+                string(APPEND tok_deps
+                    "find_dependency(PkgConfig)\n"
+                    "pkg_check_modules(${pkg_var} REQUIRED IMPORTED_TARGET ${spec})\n"
+                )
+                set(TACTUS_PKG_VERSION_${pkg_name} "${${pkg_var}_VERSION}")
+            endif()
+        endforeach()
+        if(b_cond)
+            string(REPLACE "," ";" cond_tokens "${b_cond}")
+            foreach(cond IN LISTS cond_tokens)
+                if(cond STREQUAL "")
+                    continue()
+                endif()
+                string(REPLACE ":" ";" cond_parts "${cond}")
+                list(GET cond_parts 0 version_spec)
+                list(GET cond_parts 1 def)
+                if(version_spec MATCHES "^([^><=]+)>=([0-9.]+)$")
+                    set(c_pkg "${CMAKE_MATCH_1}")
+                    set(c_ver "${CMAKE_MATCH_2}")
+                    if(DEFINED TACTUS_PKG_VERSION_${c_pkg} AND
+                       TACTUS_PKG_VERSION_${c_pkg} VERSION_GREATER_EQUAL "${c_ver}")
+                        list(APPEND tok_defs ${def})
+                    endif()
+                endif()
+            endforeach()
+        endif()
+        if(NOT ok)
+            message(STATUS "Tactus: dependencies missing; ${b_id} backend disabled")
+            continue()
+        endif()
+        set(TACTUS_BUILT_${b_id_upper} ON)
+        string(REPLACE "," ";" b_sources "${b_source}")
+        foreach(b_source_file IN LISTS b_sources)
+            if(NOT b_source_file STREQUAL "")
+                list(APPEND TACTUS_SOURCES "${b_source_file}")
+            endif()
+        endforeach()
+        list(APPEND TACTUS_PLATFORM_DEFINES ${tok_defs})
+        list(APPEND TACTUS_PLATFORM_LIBS ${tok_libs})
+        foreach(pc_part IN LISTS tok_pc)
+            set(TACTUS_PC_LIBS "${TACTUS_PC_LIBS} ${pc_part}")
+        endforeach()
+        string(APPEND TACTUS_CMAKE_DEPS "${tok_deps}")
     endif()
+endforeach()
+
+# Remove duplicate platform definitions/tokens while preserving order.
+if(TACTUS_PLATFORM_DEFINES)
+    list(REMOVE_DUPLICATES TACTUS_PLATFORM_DEFINES)
+endif()
+if(TACTUS_PC_LIBS)
+    string(STRIP "${TACTUS_PC_LIBS}" TACTUS_PC_LIBS)
 endif()
 
 if(BUILD_SHARED_LIBS)
@@ -211,7 +303,12 @@ install(TARGETS tactus EXPORT tactusTargets
     LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR}
     RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR}
 )
-install(FILES include/tactus.h DESTINATION ${CMAKE_INSTALL_INCLUDEDIR})
+install(FILES
+    include/tactus.h
+    include/tactus_backend.h
+    include/tactus_fake.h
+    DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}
+)
 install(EXPORT tactusTargets
     FILE tactusTargets.cmake
     NAMESPACE tactus::
@@ -257,6 +354,40 @@ if(TACTUS_BUILD_TESTS)
     endif()
     add_test(NAME test_tactus COMMAND test_tactus)
 
+    add_executable(test_fake_public tests/test_fake_public.c)
+    target_link_libraries(test_fake_public PRIVATE tactus)
+    target_include_directories(test_fake_public PRIVATE
+        "${CMAKE_CURRENT_SOURCE_DIR}/include")
+    if(NOT MSVC)
+        target_compile_options(test_fake_public PRIVATE
+            -Wall -Wextra -Wpedantic)
+    endif()
+    add_test(NAME test_fake_public COMMAND test_fake_public)
+    set_tests_properties(test_fake_public PROPERTIES TIMEOUT 30)
+
+    # Compile every public example against the installed production API.
+    add_executable(example_generic examples/generic.c)
+    target_link_libraries(example_generic PRIVATE tactus)
+    set_property(TARGET example_generic PROPERTY C_STANDARD 11)
+    add_executable(example_capture examples/capture.c)
+    target_link_libraries(example_capture PRIVATE tactus)
+    set_property(TARGET example_capture PROPERTY C_STANDARD 11)
+    if(NOT MSVC)
+        target_compile_options(example_generic PRIVATE -Wall -Wextra -Wpedantic)
+        target_compile_options(example_capture PRIVATE -Wall -Wextra -Wpedantic)
+    endif()
+
+    add_executable(test_custom_backend tests/test_custom_backend.c)
+    target_link_libraries(test_custom_backend PRIVATE tactus)
+    target_include_directories(test_custom_backend PRIVATE
+        "${CMAKE_CURRENT_SOURCE_DIR}/include")
+    if(NOT MSVC)
+        target_compile_options(test_custom_backend PRIVATE
+            -Wall -Wextra -Wpedantic)
+    endif()
+    add_test(NAME test_custom_backend COMMAND test_custom_backend)
+    set_tests_properties(test_custom_backend PROPERTIES TIMEOUT 30)
+
     if(TACTUS_BUILT_EVDEV)
         add_executable(test_uinput tests/test_uinput.c)
         target_link_libraries(test_uinput PRIVATE tactus_testlib)
@@ -297,6 +428,16 @@ endif()
 if(TACTUS_BUILD_TESTS)
     find_package(Python3 COMPONENTS Interpreter QUIET)
     if(Python3_FOUND)
+        add_test(NAME test_header_docs
+            COMMAND "${Python3_EXECUTABLE}"
+                "${CMAKE_CURRENT_SOURCE_DIR}/tools/check_header_docs.py"
+                "${CMAKE_CURRENT_SOURCE_DIR}/include"
+        )
+        add_test(NAME test_capability_matrix
+            COMMAND "${Python3_EXECUTABLE}"
+                "${CMAKE_CURRENT_SOURCE_DIR}/tools/check_capability_matrix.py"
+                "${CMAKE_CURRENT_SOURCE_DIR}"
+        )
         add_test(NAME test_man_coverage
             COMMAND "${Python3_EXECUTABLE}"
                 "${CMAKE_CURRENT_SOURCE_DIR}/tools/check_man_coverage.py"
@@ -307,7 +448,7 @@ if(TACTUS_BUILD_TESTS)
             add_test(NAME test_abi_exports
                 COMMAND "${Python3_EXECUTABLE}"
                     "${CMAKE_CURRENT_SOURCE_DIR}/tools/check_exports.py"
-                    "${CMAKE_CURRENT_SOURCE_DIR}/include/tactus.h"
+                    "${CMAKE_CURRENT_SOURCE_DIR}/include"
                     "$<TARGET_FILE:tactus>"
             )
         endif()

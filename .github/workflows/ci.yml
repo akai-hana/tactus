@@ -70,6 +70,8 @@ jobs:
           zig build install --prefix zig-install
           test -f zig-install/lib/libtactus.a
           test -f zig-install/include/tactus.h
+          test -f zig-install/include/tactus_backend.h
+          test -f zig-install/include/tactus_fake.h
           test -f zig-install/share/man/man3/tact.3
 
   sanitizers:

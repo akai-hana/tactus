@@ -69,14 +69,24 @@ def main(argv: list[str]) -> int:
         return 2
     header = Path(argv[1])
     library = Path(argv[2])
-    if not header.is_file():
-        print(f"error: header not found: {header}", file=sys.stderr)
-        return 2
     if not library.is_file():
         print(f"error: shared library not found: {library}", file=sys.stderr)
         return 2
+    if header.is_dir():
+        headers = sorted(header.glob("tactus*.h"))
+    elif header.is_file():
+        headers = sorted(header.parent.glob("tactus*.h"))
+        if header not in headers:
+            headers.append(header)
+    else:
+        headers = []
+    if not headers:
+        print(f"error: public headers not found: {header}", file=sys.stderr)
+        return 2
 
-    expected = public_functions(header.read_text(encoding="utf-8"))
+    expected: set[str] = set()
+    for public_header in headers:
+        expected |= public_functions(public_header.read_text(encoding="utf-8"))
     if not expected:
         print("error: no TACT_API functions found in header", file=sys.stderr)
         return 2

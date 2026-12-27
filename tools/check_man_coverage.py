@@ -7,8 +7,10 @@ each one appears as a whole token in at least one shipped man/*.3 page.
 Also fails on known legacy 0.1 symbols and unresolved SEE ALSO section-3
 references, and verifies that every shipped man page has a NAME section.
 
-With no arguments, checks the repository's include/tactus.h and man directory.
-Alternatively pass an explicit header path and man-page directory.
+With no arguments, checks all public headers in the repository include
+directory and the man directory.  Alternatively pass an explicit header path
+(or directory) and a man-page directory; when a tactus.h path is supplied,
+sibling public headers in the same directory are included automatically.
 """
 
 from __future__ import annotations
@@ -57,11 +59,11 @@ def extract_public_identifiers(header_text: str):
     text = strip_comments(header_text)
     identifiers = []
 
-    # Public object-like macros (exclude the header include guard).
+    # Public object-like macros (exclude include guards).
     for match in re.finditer(r"^\s*#\s*define\s+([A-Za-z_][A-Za-z0-9_]*)",
                              text, flags=re.M):
         name = match.group(1)
-        if name != "TACT_H":
+        if not name.endswith("_H"):
             identifiers.append(name)
 
     # All tact/tact_* spellings: typedefs, functions, helpers, tags.
@@ -129,24 +131,60 @@ def extract_see_also(text: str):
     return unique_in_order(refs)
 
 
+REQUIRED_MAN_MARKERS = (
+    ("ring capacity 2048", r"\b2048\b"),
+    ("reserve 512", r"\b512\b"),
+    ("ordinary limit 1536", r"\b1536\b"),
+    ("synthetic flag", r"\bSYNTHETIC\b"),
+    ("resync flag", r"\bRESYNC\b"),
+    ("receipt timing fallback", r"\breceipt\b"),
+    ("null-handle behavior", r"\bNULL\b"),
+    ("borrowed ownership", r"\bborrowed\b"),
+    ("owned snapshots", r"\bowned\b"),
+    ("threading section", r"^\.SH\s+THREADING\s*$"),
+    ("behavior section", r"^\.SH\s+BEHAVIOR\s*$"),
+    ("example section", r"^\.SH\s+EXAMPLE\s*$"),
+)
+
+
+def public_api_functions(header_text: str):
+    text = strip_comments(header_text)
+    return unique_in_order(re.findall(
+        r"TACT_API\s+[^;]*?\b(tact_[A-Za-z0-9_]+)\s*\(", text, flags=re.S
+    ))
+
+
 def main(argv: list[str] | None = None) -> int:
     args = sys.argv[1:] if argv is None else argv
     if not args:
         root = Path(__file__).resolve().parent.parent
-        header = root / "include" / "tactus.h"
+        header = root / "include"
         man_dir = root / "man"
     elif len(args) == 2:
         header = Path(args[0])
         man_dir = Path(args[1])
     else:
         print(
-            f"usage: {Path(sys.argv[0]).name} [include/tactus.h man-dir]",
+            f"usage: {Path(sys.argv[0]).name} [include-dir man-dir]",
             file=sys.stderr,
         )
         return 2
 
-    if not header.is_file():
+    header_paths: list[Path]
+    if header.is_dir():
+        header_paths = sorted(header.glob("tactus*.h"))
+    elif header.is_file():
+        header_paths = [header]
+        if header.name == "tactus.h":
+            for sibling in ("tactus_backend.h", "tactus_fake.h"):
+                candidate = header.parent / sibling
+                if candidate.is_file():
+                    header_paths.append(candidate)
+    else:
         print(f"error: header not found: {header}", file=sys.stderr)
+        return 2
+    if not header_paths:
+        print(f"error: no public headers found in: {header}", file=sys.stderr)
         return 2
     if not man_dir.is_dir():
         print(f"error: man directory not found: {man_dir}", file=sys.stderr)
@@ -162,10 +200,26 @@ def main(argv: list[str] | None = None) -> int:
     all_man_text = "\n".join(pages.values())
     page_names = {path.stem for path in page_paths}
 
-    public_ids = extract_public_identifiers(header.read_text(encoding="utf-8"))
+    public_ids = []
+    api_functions = []
+    for header_path in header_paths:
+        header_text = header_path.read_text(encoding="utf-8")
+        public_ids.extend(extract_public_identifiers(header_text))
+        api_functions.extend(public_api_functions(header_text))
+    public_ids = unique_in_order(public_ids)
+    api_functions = unique_in_order(api_functions)
 
     missing = [ident for ident in public_ids
                if not contains_token(all_man_text, ident)]
+    functions_match = re.search(
+        r"^\.SH\s+FUNCTIONS\s*$(.*?)(?=^\.SH\s+|\Z)",
+        all_man_text, flags=re.S | re.M)
+    functions_text = functions_match.group(1) if functions_match else ""
+    undocumented_functions = [name for name in api_functions
+                              if not contains_token(functions_text, name)]
+    missing_markers = [label for label, pattern in REQUIRED_MAN_MARKERS
+                       if re.search(pattern, all_man_text,
+                                    flags=re.I | re.M) is None]
     legacy = [ident for ident in LEGACY_IDENTIFIERS
               if contains_token(all_man_text, ident)]
 
@@ -184,6 +238,16 @@ def main(argv: list[str] | None = None) -> int:
         print(f"FAIL: {len(missing)} public identifier(s) missing from man pages:")
         for ident in missing:
             print(f"  - {ident}")
+    if undocumented_functions:
+        failures += 1
+        print("FAIL: public function(s) missing from man FUNCTIONS section:")
+        for name in undocumented_functions:
+            print(f"  - {name}")
+    if missing_markers:
+        failures += 1
+        print("FAIL: required behavioral/edge-case marker(s) missing from man:")
+        for label in missing_markers:
+            print(f"  - {label}")
     if legacy:
         failures += 1
         print(f"FAIL: legacy 0.1 identifier(s) found in man pages:")
@@ -205,8 +269,11 @@ def main(argv: list[str] | None = None) -> int:
               f"{len(page_paths)} man pages; checks FAILED.")
         return 1
 
-    print(f"OK: all {len(public_ids)} public identifiers from include/tactus.h "
-          f"are documented in {len(page_paths)} man pages.")
+    print(f"OK: all {len(public_ids)} public identifiers from "
+          f"{len(header_paths)} public header(s) are documented in "
+          f"{len(page_paths)} man page(s).")
+    print(f"OK: all {len(api_functions)} public functions have FUNCTIONS entries.")
+    print("OK: behavioral and edge-case markers are present.")
     print("OK: no legacy 0.1 identifiers found.")
     print("OK: all SEE ALSO (3) references resolve to shipped page names.")
     print("OK: every shipped man page has a NAME section.")

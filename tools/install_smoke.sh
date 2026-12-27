@@ -65,7 +65,7 @@ else
     export PKG_CONFIG_PATH
     pkg_cflags=$(pkg-config --cflags tactus)
     pkg_libs=$(pkg-config --libs tactus)
-    for example_src in "$src_dir/examples/generic.c" "$readme_src" "$man_src"; do
+    for example_src in "$src_dir/examples/generic.c" "$src_dir/examples/capture.c" "$readme_src" "$man_src"; do
         example_name=$(basename "$example_src" .c)
         cc -std=c11 -O2 -Wall -Wextra -Wpedantic \
             "$example_src" $pkg_cflags $pkg_libs \
@@ -81,6 +81,9 @@ find_package(tactus CONFIG REQUIRED)
 add_executable(consumer "$src_dir/examples/generic.c")
 target_link_libraries(consumer PRIVATE tactus::tactus)
 set_property(TARGET consumer PROPERTY C_STANDARD 11)
+add_executable(capture_consumer "$src_dir/examples/capture.c")
+target_link_libraries(capture_consumer PRIVATE tactus::tactus)
+set_property(TARGET capture_consumer PROPERTY C_STANDARD 11)
 add_executable(readme_consumer "$readme_src")
 target_link_libraries(readme_consumer PRIVATE tactus::tactus)
 set_property(TARGET readme_consumer PROPERTY C_STANDARD 11)
@@ -100,6 +103,8 @@ fi
 if command -v c++ >/dev/null 2>&1; then
     cat > "$work_dir/header_check.cpp" <<'EOF'
 #include <tactus.h>
+#include <tactus_backend.h>
+#include <tactus_fake.h>
 int main() {
     tact *input = tact_create(TACT_BACKEND_NONE);
     if (input) tact_destroy(input);

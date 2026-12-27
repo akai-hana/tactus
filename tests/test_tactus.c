@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 /*
- * Tactus 1.0.0 core, fake backend, registry, ring, capture, and mapping tests.
+ * Tactus 2.0.0 core, fake backend, registry, ring, capture, and mapping tests.
  * The test executable compiles the internal contract and the platform backends
  * included by the build system.
  */
@@ -87,10 +87,10 @@ static tact *new_fake(void) {
 /* ------------------------------------------------------------------------- */
 
 static int test_constants_and_helpers(void) {
-    CHECK_EQ(TACT_VERSION_MAJOR, 1);
-    CHECK_EQ(TACT_VERSION_MINOR, 1);
+    CHECK_EQ(TACT_VERSION_MAJOR, 2);
+    CHECK_EQ(TACT_VERSION_MINOR, 0);
     CHECK_EQ(TACT_VERSION_PATCH, 0);
-    CHECK(strcmp(TACT_VERSION_STRING, "1.1.0") == 0);
+    CHECK(strcmp(TACT_VERSION_STRING, "2.0.0") == 0);
 
     CHECK_EQ(TACT_BACKEND_NONE, 0);
     CHECK_EQ(TACT_BACKEND_AUTO, 1);
@@ -100,6 +100,7 @@ static int test_constants_and_helpers(void) {
     CHECK_EQ(TACT_BACKEND_MACOS_HID, 5);
     CHECK_EQ(TACT_BACKEND_FAKE, 6);
     CHECK_EQ(TACT_BACKEND_WAYLAND, 7);
+    CHECK_EQ(TACT_BACKEND_CUSTOM, 8);
     CHECK_EQ(TACT_EVENT_DEVICE_ADDED, 1);
     CHECK_EQ(TACT_EVENT_DEVICE_REMOVED, 2);
     CHECK_EQ(TACT_EVENT_CONTROL, 3);
@@ -138,10 +139,6 @@ static int test_constants_and_helpers(void) {
     CHECK_EQ(TACT_OUTPUT_KIND_LED, 2);
     CHECK_EQ(TACT_OUTPUT_KIND_FEATURE_REPORT, 3);
     CHECK_EQ(TACT_OUTPUT_KIND_OUTPUT_REPORT, 4);
-    CHECK_EQ(TACT_GAMEPAD_LAYOUT_GENERIC, 0);
-    CHECK_EQ(TACT_GAMEPAD_LAYOUT_XBOX, 1);
-    CHECK_EQ(TACT_GAMEPAD_LAYOUT_PLAYSTATION, 2);
-    CHECK_EQ(TACT_GAMEPAD_LAYOUT_NINTENDO, 3);
     CHECK_EQ(TACT_EVENT_FLAG_SYNTHETIC, 1u << 0);
     CHECK_EQ(TACT_EVENT_FLAG_RESYNC, 1u << 1);
     CHECK_EQ(TACT_DEVICE_CLASS_KEYBOARD, 1u << 0);
@@ -663,7 +660,10 @@ static int test_backend_selection(void) {
     CHECK_EQ(caps->backend, TACT_BACKEND_FAKE);
     CHECK_EQ(caps->flags, TACT_CAP_HOTPLUG | TACT_CAP_STATE_QUERY |
         TACT_CAP_CONTACTS | TACT_CAP_GESTURES | TACT_CAP_TEXT |
-        TACT_CAP_OUTPUT);
+        TACT_CAP_OUTPUT | TACT_FEATURE_FRAME_GROUPING |
+        TACT_FEATURE_GAMEPAD | TACT_FEATURE_ACTIVE_LAYOUT_TEXT |
+        TACT_FEATURE_OUTPUT_LED | TACT_FEATURE_OUTPUT_RUMBLE |
+        TACT_FEATURE_OUTPUT_REPORT);
     CHECK(caps->backend_name != NULL);
     CHECK(strcmp(caps->backend_name, "fake") == 0);
     CHECK(caps->unavailable_reason == NULL);
@@ -1063,18 +1063,13 @@ static int test_backend_fallback(void) {
     tact_destroy(pref);
 
     tactus_test_fail_backend_start(TACT_BACKEND_FAKE);
-    tact *failed = tact_create(TACT_BACKEND_FAKE);
-    CHECK(failed != NULL);
-    caps = tact_capabilities_get(failed);
-    CHECK(caps && caps->backend == TACT_BACKEND_NONE);
-    CHECK(caps->unavailable_reason != NULL);
-    CHECK_EQ(tact_backend_info_get(failed, &info), 0);
-    CHECK_EQ(info.requested, TACT_BACKEND_FAKE);
-    CHECK_EQ(info.backend, TACT_BACKEND_NONE);
-    CHECK_EQ(info.fallback_attempts, 1);
-    CHECK(strstr(info.diagnostics, "fake") != NULL);
-    CHECK(strstr(info.diagnostics, "test-injected") != NULL);
-    tact_destroy(failed);
+    char create_error[256];
+    tact *failed = tact_create_ex(
+        TACT_BACKEND_FAKE, create_error, sizeof create_error);
+    CHECK(failed == NULL);
+    CHECK(strstr(create_error, "fake") != NULL);
+    CHECK(strstr(create_error, "test-injected") != NULL);
+    CHECK(tact_create(TACT_BACKEND_FAKE) == NULL);
     tactus_test_clear_backend_failures();
 
 #ifdef TACTUS_HAS_EVDEV
@@ -2957,22 +2952,6 @@ static int test_contacts_gestures_text_outputs(void) {
     CHECK_EQ(events[0].data.contact.contact_id, 8);
     CHECK_EQ(events[0].data.contact.phase, TACT_CONTACT_PHASE_CANCEL);
 
-    CHECK(tact_gamepad_button_label(
-              TACT_ROLE_GAMEPAD_SOUTH, TACT_GAMEPAD_LAYOUT_XBOX) &&
-          strcmp(tact_gamepad_button_label(
-              TACT_ROLE_GAMEPAD_SOUTH, TACT_GAMEPAD_LAYOUT_XBOX),
-              "A") == 0);
-    CHECK(strcmp(tact_gamepad_button_label(
-              TACT_ROLE_GAMEPAD_EAST, TACT_GAMEPAD_LAYOUT_PLAYSTATION),
-              "Circle") == 0);
-    CHECK(strcmp(tact_gamepad_button_label(
-              TACT_ROLE_GAMEPAD_SOUTH, TACT_GAMEPAD_LAYOUT_NINTENDO),
-              "B") == 0);
-    CHECK(strcmp(tact_gamepad_button_label(
-              TACT_ROLE_GAMEPAD_DPAD_UP, TACT_GAMEPAD_LAYOUT_GENERIC),
-              "D-Pad Up") == 0);
-    CHECK(tact_gamepad_button_label(
-              TACT_ROLE_KEY_A, TACT_GAMEPAD_LAYOUT_XBOX) == NULL);
 
     tact_destroy(t);
     return 0;
