@@ -95,6 +95,35 @@ static size_t wait_device_events(
     return total;
 }
 
+static size_t wait_device_events_timed(
+    tact *t, tact_event *out, tact_event_time *out_time,
+    size_t cap, uint32_t device_id, size_t want) {
+    const uint64_t deadline =
+        tact_now_ns() + (uint64_t)WAIT_TIMEOUT_MS * 1000000ULL;
+    size_t total = 0;
+    tact_event batch[128];
+    tact_event_time batch_time[128];
+    while (total < want && tact_now_ns() < deadline) {
+        size_t n = 0;
+        for (;;) {
+            const size_t got = tact_drain_timed(
+                t, batch + n, batch_time + n, 128 - n);
+            n += got;
+            if (got == 0 || n == 128) break;
+        }
+        for (size_t i = 0; i < n; ++i) {
+            if (batch[i].device_id == device_id && total < cap) {
+                out[total] = batch[i];
+                out_time[total] = batch_time[i];
+                ++total;
+            }
+        }
+        if (total >= want) break;
+        if (n == 0) (void)sleep_ms(2);
+    }
+    return total;
+}
+
 static void drain_quiet(tact *t, tact_event *out, size_t cap) {
     (void)sleep_ms(5);
     for (unsigned pass = 0; pass < 4; ++pass) {
@@ -396,8 +425,31 @@ int main(void) {
     rc |= emit_event(ui, EV_SYN, SYN_REPORT, 0);
     CHECK_EQ(rc, 0);
 
-    n = wait_device_events(t, events, MAX_EVENTS, device_id, 4);
+    tact_event_time event_times[MAX_EVENTS];
+    n = wait_device_events_timed(
+        t, events, event_times, MAX_EVENTS, device_id, 4);
     CHECK(n >= 4);
+    tact_backend_info binfo;
+    CHECK_EQ(tact_backend_info_get(t, &binfo), 0);
+    const int clock_ok = binfo.diagnostics == NULL ||
+        strstr(binfo.diagnostics, "EVIOCSCLOCKID") == NULL;
+    const uint64_t report_timestamp = events[0].timestamp_ns;
+    for (size_t i = 1; i < n; ++i) {
+        CHECK_EQ(events[i].timestamp_ns, report_timestamp);
+    }
+    for (size_t i = 0; i < n; ++i) {
+        CHECK_EQ(event_times[i].event_ns, events[i].timestamp_ns);
+        CHECK(event_times[i].receipt_ns > 0);
+        CHECK_EQ(event_times[i].source,
+                 clock_ok ? TACT_TIMESTAMP_KERNEL : TACT_TIMESTAMP_RECEIPT);
+        CHECK_EQ(event_times[i].resolution_ns, clock_ok ? 1000u : 0u);
+        if (i > 0) {
+            CHECK(event_times[i].sequence > event_times[i - 1].sequence);
+        }
+        if (!clock_ok) {
+            CHECK_EQ(event_times[i].event_ns, event_times[i].receipt_ns);
+        }
+    }
     const tact_event *ev_south = find_event(
         events, n, TACT_EVENT_CONTROL, device_id, id_south);
     CHECK(ev_south != NULL);

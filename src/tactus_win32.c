@@ -3311,6 +3311,15 @@ static void win32_wait(tact *core) {
 }
 
 static int win32_start(tact *core, char *err, size_t err_cap) {
+    LARGE_INTEGER qpc_freq;
+    uint32_t qpc_resolution = 0;
+    if (QueryPerformanceFrequency(&qpc_freq) && qpc_freq.QuadPart > 0) {
+        const uint64_t freq = (uint64_t)qpc_freq.QuadPart;
+        qpc_resolution = freq >= 1000000000ull
+            ? 1u : (uint32_t)(1000000000ull / freq);
+    }
+    tactus_core_set_timestamp_hint(
+        core, TACT_TIMESTAMP_RECEIPT, qpc_resolution);
     win32_state *st = (win32_state *)calloc(1, sizeof(*st));
     if (!st) {
         if (err && err_cap) snprintf(err, err_cap, "Win32: out of memory");

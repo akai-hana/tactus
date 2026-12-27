@@ -15,7 +15,10 @@
  *   - tact_capabilities_get, tact_dropped_count, tact_now_ns: any thread.
  *
  * Values:
- *   - timestamp_ns: monotonic nanoseconds, same clock as tact_now_ns().
+ *   - timestamp_ns: best available event timestamp in monotonic nanoseconds on
+ *     the same clock as tact_now_ns(). Providers that have no native event
+ *     timestamp use the receipt time. Use tact_drain_timed() to inspect the
+ *     timestamp source, receipt time, resolution, and sequence number.
  *   - Button: 0 up, 1 down. Switch: persistent 0/1. Hat: 0 neutral, then
  *     1..8 clockwise from north (N, NE, E, SE, S, SW, W, NW).
  *   - Absolute axes: fixed-point in [-TACT_AXIS_FULL_SCALE,
@@ -58,9 +61,9 @@
 #endif
 
 #define TACT_VERSION_MAJOR 1
-#define TACT_VERSION_MINOR 0
+#define TACT_VERSION_MINOR 1
 #define TACT_VERSION_PATCH 0
-#define TACT_VERSION_STRING "1.0.0"
+#define TACT_VERSION_STRING "1.1.0"
 
 #ifdef __cplusplus
 extern "C" {
@@ -105,6 +108,57 @@ typedef struct tact_capabilities {
 #define TACT_CAP_GESTURES    (1u << 3)
 #define TACT_CAP_TEXT        (1u << 4)
 #define TACT_CAP_OUTPUT      (1u << 5)
+
+/*
+ * Timestamp provenance. Native OS timestamps are converted to the same
+ * monotonic nanosecond clock as tact_now_ns(). Applications must treat the
+ * values as informational rather than as a guarantee of sensor time.
+ */
+typedef enum tact_timestamp_source {
+    TACT_TIMESTAMP_RECEIPT = 0,   /* userspace tact_now_ns() receipt time */
+    TACT_TIMESTAMP_OS_SERVER = 1, /* mapped OS/server clock, if ever available */
+    TACT_TIMESTAMP_KERNEL = 2,    /* kernel/libinput/driver timestamp */
+    TACT_TIMESTAMP_HARDWARE = 3   /* device-provided timestamp */
+} tact_timestamp_source;
+
+typedef struct tact_event_time {
+    uint64_t event_ns;      /* same value as tact_event.timestamp_ns */
+    uint64_t receipt_ns;    /* when Tactus accepted the event */
+    uint32_t source;        /* tact_timestamp_source value */
+    uint32_t resolution_ns; /* best-known native granularity, 0 unknown */
+    uint64_t sequence;      /* global enqueue sequence, starts at 1 */
+} tact_event_time;
+
+typedef struct tact_statistics {
+    uint64_t dropped;              /* total dropped events */
+    uint64_t ordinary_dropped;     /* drops when ordinary ring was full */
+    uint64_t critical_dropped;     /* drops when full critical ring was full */
+    uint64_t enqueue_attempts;     /* events offered to the ring */
+    uint64_t enqueued;             /* events accepted into the ring */
+    uint64_t ring_high_water;      /* maximum observed occupancy */
+    uint64_t ring_occupancy;       /* current occupancy snapshot */
+    uint64_t last_event_ns;        /* event time of last accepted event */
+    uint64_t last_receipt_ns;      /* receipt time of last accepted event */
+    uint64_t last_sequence;        /* sequence of last accepted event */
+    uint32_t last_source;          /* tact_timestamp_source of last accepted */
+    uint32_t last_resolution_ns;   /* resolution of last accepted event */
+    uint64_t source_counts[TACT_TIMESTAMP_HARDWARE + 1];
+                                   /* accepted events by timestamp source */
+    uint32_t ring_capacity;
+    uint32_t ring_ordinary_limit;
+} tact_statistics;
+
+typedef struct tact_backend_info {
+    tact_backend requested;         /* original create request */
+    tact_backend backend;           /* chosen backend, or NONE */
+    uint32_t flags;                 /* chosen backend TACT_CAP_* flags */
+    const char *backend_name;       /* stable name, never NULL */
+    const char *unavailable_reason; /* non-NULL when backend == NONE */
+    uint32_t timestamp_source;      /* default/current source hint */
+    uint32_t timestamp_resolution_ns;
+    uint32_t fallback_attempts;     /* number of failed start attempts */
+    const char *diagnostics;        /* stable human-readable attempt log */
+} tact_backend_info;
 
 typedef enum tact_device_class {
     TACT_DEVICE_CLASS_NONE = 0,
@@ -479,11 +533,25 @@ typedef enum tact_gamepad_layout {
 } tact_gamepad_layout;
 
 TACT_API tact *tact_create(tact_backend requested);
+/* Try explicit candidate backends in the supplied order, falling back on
+ * initialization failures. Invalid entries are rejected; unsupported compiled
+ * backends are skipped and reported in diagnostics. Candidates may not contain
+ * AUTO or NONE. Returns NULL for invalid arguments/count == 0. */
+TACT_API tact *tact_create_preferred(
+    const tact_backend *candidates, size_t count);
 TACT_API void tact_destroy(tact *input);
 TACT_API const tact_capabilities *tact_capabilities_get(const tact *input);
 TACT_API int tact_set_capture(tact *input, int focused, int captured);
 TACT_API size_t tact_drain(tact *input, tact_event *out, size_t capacity);
+/* Drain events and parallel timestamp metadata in the same order. Both output
+ * arrays must be non-NULL and have capacity entries. Allocation-free. */
+TACT_API size_t tact_drain_timed(
+    tact *input, tact_event *out, tact_event_time *time, size_t capacity);
 TACT_API uint64_t tact_dropped_count(const tact *input);
+TACT_API int tact_statistics_get(
+    const tact *input, tact_statistics *out);
+TACT_API int tact_backend_info_get(
+    const tact *input, tact_backend_info *out);
 TACT_API uint64_t tact_now_ns(void);
 TACT_API tact_device_list *tact_load_devices(const tact *input);
 TACT_API void tact_unload_devices(tact_device_list *devices);

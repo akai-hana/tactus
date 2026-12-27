@@ -699,6 +699,7 @@ static void x11_init_input_method(x11_state *st) {
 }
 
 static int x11_start(tact *core, char *err, size_t err_cap) {
+    tactus_core_set_timestamp_hint(core, TACT_TIMESTAMP_RECEIPT, 0);
     Display *dpy = XOpenDisplay(NULL);
     if (!dpy) {
         snprintf(err, err_cap, "X11: cannot open display (%s)", XDisplayName(NULL));

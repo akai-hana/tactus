@@ -54,7 +54,7 @@ typedef struct fake_command {
     union {
         struct {
             uint32_t device_id;
-            uint64_t timestamp_ns;
+            tact_event_time time;
             uint32_t frame;
             tactus_frame_entry *entries;
             size_t count;
@@ -70,17 +70,17 @@ typedef struct fake_command {
         } resync;
         struct {
             uint32_t device_id;
-            uint64_t timestamp_ns;
+            tact_event_time time;
             tact_contact_event contact;
         } contact;
         struct {
             uint32_t device_id;
-            uint64_t timestamp_ns;
+            tact_event_time time;
             tact_gesture_event gesture;
         } gesture;
         struct {
             uint32_t device_id;
-            uint64_t timestamp_ns;
+            tact_event_time time;
             uint32_t codepoint;
         } text;
     } as;
@@ -414,6 +414,24 @@ static void fake_flush(tact *core) {
     fake_unlock(st);
 }
 
+static tact_event_time fake_legacy_time(uint64_t timestamp_ns) {
+    tact_event_time time;
+    memset(&time, 0, sizeof(time));
+    time.event_ns = timestamp_ns;
+    time.receipt_ns = timestamp_ns;
+    time.source = TACT_TIMESTAMP_RECEIPT;
+    return time;
+}
+
+static tactus_submit_time fake_submit_time(const tact_event_time *time) {
+    tactus_submit_time out;
+    out.event_ns = time->event_ns;
+    out.receipt_ns = time->receipt_ns;
+    out.source = time->source;
+    out.resolution_ns = time->resolution_ns;
+    return out;
+}
+
 static void fake_process_command(
     tact *core, fake_state *st, fake_command *cmd) {
     switch (cmd->kind) {
@@ -456,10 +474,10 @@ static void fake_process_command(
             fake_known_device *known =
                 fake_find_device(st, cmd->as.frame.device_id);
             if (known) {
-                tactus_core_submit_frame(
-                    core,
-                    known->token,
-                    cmd->as.frame.timestamp_ns,
+                const tactus_submit_time time =
+                    fake_submit_time(&cmd->as.frame.time);
+                tactus_core_submit_frame_timed(
+                    core, known->token, &time,
                     cmd->as.frame.frame,
                     cmd->as.frame.entries,
                     cmd->as.frame.count);
@@ -470,9 +488,10 @@ static void fake_process_command(
             fake_known_device *known =
                 fake_find_device(st, cmd->as.contact.device_id);
             if (known) {
-                tactus_core_submit_contact(
-                    core, known->token,
-                    cmd->as.contact.timestamp_ns, 0,
+                const tactus_submit_time time =
+                    fake_submit_time(&cmd->as.contact.time);
+                tactus_core_submit_contact_timed(
+                    core, known->token, &time, 0,
                     &cmd->as.contact.contact);
             }
             break;
@@ -481,9 +500,10 @@ static void fake_process_command(
             fake_known_device *known =
                 fake_find_device(st, cmd->as.gesture.device_id);
             if (known) {
-                tactus_core_submit_gesture(
-                    core, known->token,
-                    cmd->as.gesture.timestamp_ns, 0,
+                const tactus_submit_time time =
+                    fake_submit_time(&cmd->as.gesture.time);
+                tactus_core_submit_gesture_timed(
+                    core, known->token, &time, 0,
                     &cmd->as.gesture.gesture);
             }
             break;
@@ -492,9 +512,10 @@ static void fake_process_command(
             fake_known_device *known =
                 fake_find_device(st, cmd->as.text.device_id);
             if (known) {
-                tactus_core_submit_text(
-                    core, known->token,
-                    cmd->as.text.timestamp_ns, 0,
+                const tactus_submit_time time =
+                    fake_submit_time(&cmd->as.text.time);
+                tactus_core_submit_text_timed(
+                    core, known->token, &time, 0,
                     cmd->as.text.codepoint);
             }
             break;
@@ -712,7 +733,36 @@ int tactus_fake_submit_frame(
     if (!cmd) return -1;
     cmd->kind = FAKE_CMD_FRAME;
     cmd->as.frame.device_id = device_id;
-    cmd->as.frame.timestamp_ns = timestamp_ns;
+    cmd->as.frame.time = fake_legacy_time(timestamp_ns);
+    cmd->as.frame.frame = frame;
+    cmd->as.frame.count = count;
+    if (count > 0) {
+        cmd->as.frame.entries = (tactus_frame_entry *)malloc(
+            count * sizeof(*cmd->as.frame.entries));
+        if (!cmd->as.frame.entries) {
+            free(cmd);
+            return -1;
+        }
+        memcpy(
+            cmd->as.frame.entries, entries,
+            count * sizeof(*cmd->as.frame.entries));
+    }
+    fake_enqueue(st, cmd, NULL);
+    return 0;
+}
+
+int tactus_fake_submit_frame_timed(
+    tact *input, uint32_t device_id, const tact_event_time *time,
+    uint32_t frame, const tactus_frame_entry *entries, size_t count) {
+    fake_state *st = fake_state_for(input);
+    if (!st || device_id == 0 || !time) return -1;
+    if (count > 0 && !entries) return -1;
+
+    fake_command *cmd = (fake_command *)calloc(1, sizeof(*cmd));
+    if (!cmd) return -1;
+    cmd->kind = FAKE_CMD_FRAME;
+    cmd->as.frame.device_id = device_id;
+    cmd->as.frame.time = *time;
     cmd->as.frame.frame = frame;
     cmd->as.frame.count = count;
     if (count > 0) {
@@ -806,7 +856,7 @@ int tactus_fake_submit_contact(
     if (!cmd) return -1;
     cmd->kind = FAKE_CMD_CONTACT;
     cmd->as.contact.device_id = device_id;
-    cmd->as.contact.timestamp_ns = timestamp_ns;
+    cmd->as.contact.time = fake_legacy_time(timestamp_ns);
     cmd->as.contact.contact = *contact;
     fake_enqueue(st, cmd, NULL);
     return 0;
@@ -822,7 +872,7 @@ int tactus_fake_submit_gesture(
     if (!cmd) return -1;
     cmd->kind = FAKE_CMD_GESTURE;
     cmd->as.gesture.device_id = device_id;
-    cmd->as.gesture.timestamp_ns = timestamp_ns;
+    cmd->as.gesture.time = fake_legacy_time(timestamp_ns);
     cmd->as.gesture.gesture = *gesture;
     fake_enqueue(st, cmd, NULL);
     return 0;
@@ -837,7 +887,54 @@ int tactus_fake_submit_text(
     if (!cmd) return -1;
     cmd->kind = FAKE_CMD_TEXT;
     cmd->as.text.device_id = device_id;
-    cmd->as.text.timestamp_ns = timestamp_ns;
+    cmd->as.text.time = fake_legacy_time(timestamp_ns);
+    cmd->as.text.codepoint = codepoint;
+    fake_enqueue(st, cmd, NULL);
+    return 0;
+}
+
+int tactus_fake_submit_contact_timed(
+    tact *input, uint32_t device_id, const tact_event_time *time,
+    const tact_contact_event *contact) {
+    if (!contact) return -1;
+    fake_state *st = fake_state_for(input);
+    if (!st || device_id == 0 || !time) return -1;
+    fake_command *cmd = (fake_command *)calloc(1, sizeof(*cmd));
+    if (!cmd) return -1;
+    cmd->kind = FAKE_CMD_CONTACT;
+    cmd->as.contact.device_id = device_id;
+    cmd->as.contact.time = *time;
+    cmd->as.contact.contact = *contact;
+    fake_enqueue(st, cmd, NULL);
+    return 0;
+}
+
+int tactus_fake_submit_gesture_timed(
+    tact *input, uint32_t device_id, const tact_event_time *time,
+    const tact_gesture_event *gesture) {
+    if (!gesture) return -1;
+    fake_state *st = fake_state_for(input);
+    if (!st || device_id == 0 || !time) return -1;
+    fake_command *cmd = (fake_command *)calloc(1, sizeof(*cmd));
+    if (!cmd) return -1;
+    cmd->kind = FAKE_CMD_GESTURE;
+    cmd->as.gesture.device_id = device_id;
+    cmd->as.gesture.time = *time;
+    cmd->as.gesture.gesture = *gesture;
+    fake_enqueue(st, cmd, NULL);
+    return 0;
+}
+
+int tactus_fake_submit_text_timed(
+    tact *input, uint32_t device_id, const tact_event_time *time,
+    uint32_t codepoint) {
+    fake_state *st = fake_state_for(input);
+    if (!st || device_id == 0 || !time) return -1;
+    fake_command *cmd = (fake_command *)calloc(1, sizeof(*cmd));
+    if (!cmd) return -1;
+    cmd->kind = FAKE_CMD_TEXT;
+    cmd->as.text.device_id = device_id;
+    cmd->as.text.time = *time;
     cmd->as.text.codepoint = codepoint;
     fake_enqueue(st, cmd, NULL);
     return 0;

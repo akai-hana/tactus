@@ -42,6 +42,7 @@
  */
 typedef struct tactus_ring_slot {
     tact_event event;
+    tact_event_time time;
     _Atomic uint64_t stamp; /* write index + 1 once event is published */
 } tactus_ring_slot;
 
@@ -50,6 +51,17 @@ typedef struct tactus_ring {
     TACTUS_ALIGNAS(64) _Atomic uint64_t head; /* producer-owned write index */
     TACTUS_ALIGNAS(64) _Atomic uint64_t tail; /* consumer-owned read index */
     TACTUS_ALIGNAS(64) _Atomic uint64_t dropped;
+    TACTUS_ALIGNAS(64) _Atomic uint64_t ordinary_dropped;
+    TACTUS_ALIGNAS(64) _Atomic uint64_t critical_dropped;
+    TACTUS_ALIGNAS(64) _Atomic uint64_t attempts;
+    TACTUS_ALIGNAS(64) _Atomic uint64_t enqueued;
+    TACTUS_ALIGNAS(64) _Atomic uint64_t high_water;
+    TACTUS_ALIGNAS(64) _Atomic uint64_t last_event_ns;
+    TACTUS_ALIGNAS(64) _Atomic uint64_t last_receipt_ns;
+    TACTUS_ALIGNAS(64) _Atomic uint64_t last_sequence;
+    TACTUS_ALIGNAS(64) _Atomic uint32_t last_source;
+    TACTUS_ALIGNAS(64) _Atomic uint32_t last_resolution_ns;
+    _Atomic uint64_t source_counts[TACT_TIMESTAMP_HARDWARE + 1];
 } tactus_ring;
 
 /*
@@ -106,6 +118,16 @@ typedef struct tactus_frame_entry {
     int32_t value;
     uint32_t flags; /* TACT_EVENT_FLAG_*; 0 for live OS input */
 } tactus_frame_entry;
+
+/* Timestamp metadata supplied by platform backends. Zero event_ns/receipt_ns
+ * means tact_now_ns() is used for the missing value; RECEIPT forces
+ * event_ns == receipt_ns. resolution_ns == 0 is unknown. */
+typedef struct tactus_submit_time {
+    uint64_t event_ns;
+    uint64_t receipt_ns;
+    uint32_t source;
+    uint32_t resolution_ns;
+} tactus_submit_time;
 
 typedef struct tactus_device_token tactus_device_token;
 
@@ -164,6 +186,20 @@ struct tact {
     const tactus_backend_ops *ops;
     void *backend;
     tact_backend resolved_backend;
+    tact_backend requested_backend;
+
+    /* Candidate chain for AUTO/preferred backend fallback. */
+    tact_backend *candidate_backends;
+    const tactus_backend_ops **candidate_ops;
+    size_t candidate_count;
+    size_t candidate_index;
+    uint32_t fallback_attempts;
+    char diagnostics[1024];
+    char diagnostic_line[TACTUS_REASON_CAPACITY];
+
+    /* Backend timestamp hint, set during start or by core defaults. */
+    _Atomic uint32_t timestamp_source;
+    _Atomic uint32_t timestamp_resolution_ns;
 
     tactus_ring ring;
 
@@ -208,8 +244,23 @@ struct tact {
 void tactus_ring_init(tactus_ring *ring);
 int tactus_ring_push(tactus_ring *ring, const tact_event *event);
 int tactus_ring_push_critical(tactus_ring *ring, const tact_event *event);
+int tactus_ring_push_timed(
+    tactus_ring *ring, const tact_event *event,
+    const tact_event_time *time, int critical);
 size_t tactus_ring_drain(tactus_ring *ring, tact_event *out, size_t capacity);
+size_t tactus_ring_drain_timed(
+    tactus_ring *ring, tact_event *out, tact_event_time *time,
+    size_t capacity);
 uint64_t tactus_ring_dropped(const tactus_ring *ring);
+void tactus_ring_get_stats(const tactus_ring *ring, tact_statistics *out);
+
+/* Shared checked timestamp conversion helpers. Return 1 on success, 0 on
+ * invalid/overflowing input. All outputs are nanoseconds. */
+int tactus_timestamp_from_usec(uint64_t usec, uint64_t *out_ns);
+int tactus_timestamp_from_timespec(
+    int64_t sec, int64_t usec, uint64_t *out_ns);
+int tactus_timestamp_from_ticks(
+    uint64_t ticks, uint64_t numer, uint64_t denom, uint64_t *out_ns);
 
 /* Core registration and input submission (input thread, or fake setup before
  * start). Registration allocates a stable token and queues DEVICE_ADDED after
@@ -253,6 +304,25 @@ void tactus_core_submit_frame(
     uint32_t frame,
     const tactus_frame_entry *entries,
     size_t count);
+void tactus_core_submit_contact_timed(
+    tact *core, tactus_device_token *device,
+    const tactus_submit_time *time, uint32_t frame,
+    const tact_contact_event *contact);
+void tactus_core_submit_gesture_timed(
+    tact *core, tactus_device_token *device,
+    const tactus_submit_time *time, uint32_t frame,
+    const tact_gesture_event *gesture);
+void tactus_core_submit_text_timed(
+    tact *core, tactus_device_token *device,
+    const tactus_submit_time *time, uint32_t frame,
+    uint32_t codepoint);
+void tactus_core_submit_frame_timed(
+    tact *core, tactus_device_token *device,
+    const tactus_submit_time *time, uint32_t frame,
+    const tactus_frame_entry *entries, size_t count);
+void tactus_core_set_timestamp_hint(
+    tact *core, uint32_t source, uint32_t resolution_ns);
+void tactus_core_append_diagnostic(tact *core, const char *line);
 uint32_t tactus_core_device_id(const tactus_device_token *device);
 
 /* Non-zero once tact_destroy has requested shutdown. */
@@ -410,6 +480,9 @@ tact_control_role tactus_hid_control_role(
 /* Clock override for deterministic C tests. Not thread-safe with live input. */
 void tactus_test_clock_set(uint64_t ns);
 void tactus_test_clock_clear(void);
+/* Deterministically fail a backend's start() once or until cleared. */
+void tactus_test_fail_backend_start(tact_backend backend);
+void tactus_test_clear_backend_failures(void);
 #endif
 
 /* Fake backend helpers for deterministic tests (requires TACT_BACKEND_FAKE).
@@ -425,6 +498,18 @@ int tactus_fake_submit_frame(
     uint32_t frame,
     const tactus_frame_entry *entries,
     size_t count);
+int tactus_fake_submit_frame_timed(
+    tact *input, uint32_t device_id, const tact_event_time *time,
+    uint32_t frame, const tactus_frame_entry *entries, size_t count);
+int tactus_fake_submit_contact_timed(
+    tact *input, uint32_t device_id, const tact_event_time *time,
+    const tact_contact_event *contact);
+int tactus_fake_submit_gesture_timed(
+    tact *input, uint32_t device_id, const tact_event_time *time,
+    const tact_gesture_event *gesture);
+int tactus_fake_submit_text_timed(
+    tact *input, uint32_t device_id, const tact_event_time *time,
+    uint32_t codepoint);
 int tactus_fake_set_resync(
     tact *input,
     uint32_t device_id,
@@ -485,6 +570,8 @@ extern const tactus_backend_ops tactus_evdev_ops;
 tact_control_role tactus_evdev_keycode_to_role(unsigned keycode);
 tact_control_role tactus_evdev_button_to_role(unsigned button);
 tact_control_role tactus_evdev_gamepad_button_to_role(unsigned button);
+int tactus_evdev_timestamp_from_input_event(
+    int64_t tv_sec, int64_t tv_usec, uint64_t *out_ns);
 uint32_t tactus_evdev_keycode_to_hid_usage(unsigned keycode);
 uint32_t tactus_evdev_media_keycode_to_hid_usage(unsigned keycode);
 #endif

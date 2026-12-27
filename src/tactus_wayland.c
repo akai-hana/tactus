@@ -997,29 +997,51 @@ static void wayland_append_entry(
     ++*count;
 }
 
+static tactus_submit_time wayland_time_usec(uint64_t usec) {
+    tactus_submit_time time;
+    memset(&time, 0, sizeof(time));
+    time.receipt_ns = tact_now_ns();
+    uint64_t ns = 0;
+    if (usec != 0 && tactus_timestamp_from_usec(usec, &ns) && ns != 0) {
+        time.event_ns = ns;
+        time.source = TACT_TIMESTAMP_KERNEL;
+        time.resolution_ns = 1000;
+    } else {
+        time.event_ns = time.receipt_ns;
+        time.source = TACT_TIMESTAMP_RECEIPT;
+        time.resolution_ns = 0;
+    }
+    return time;
+}
+
 static void wayland_emit_pointer_axes(
-    tact *core, wayland_device *dev, int32_t x, int32_t y) {
+    tact *core, wayland_device *dev, int32_t x, int32_t y,
+    const tactus_submit_time *time) {
     tactus_frame_entry entries[2];
     size_t count = 0;
     if (x != 0) wayland_append_entry(entries, &count, 2, dev->x_id, x);
     if (y != 0) wayland_append_entry(entries, &count, 2, dev->y_id, y);
     if (count == 0) return;
-    tactus_core_submit_frame(core, dev->token, 0, 0, entries, count);
+    tactus_core_submit_frame_timed(
+        core, dev->token, time, 0, entries, count);
 }
 
 static int wayland_emit_wheel(
-    tact *core, wayland_device *dev, int32_t x, int32_t y) {
+    tact *core, wayland_device *dev, int32_t x, int32_t y,
+    const tactus_submit_time *time) {
     tactus_frame_entry entries[2];
     size_t count = 0;
     if (x != 0) wayland_append_entry(entries, &count, 2, dev->wheel_x_id, x);
     if (y != 0) wayland_append_entry(entries, &count, 2, dev->wheel_y_id, y);
     if (count == 0) return 0;
-    tactus_core_submit_frame(core, dev->token, 0, 0, entries, count);
+    tactus_core_submit_frame_timed(
+        core, dev->token, time, 0, entries, count);
     return 0;
 }
 
 static int wayland_emit_continuous_scroll(
-    tact *core, wayland_device *dev, int32_t x, int32_t y) {
+    tact *core, wayland_device *dev, int32_t x, int32_t y,
+    const tactus_submit_time *time) {
     const uint32_t x_id = wayland_find_control_id(
         dev, WAYLAND_NATIVE_SCROLL_CONTINUOUS, WAYLAND_SCROLL_CONT_X);
     const uint32_t y_id = wayland_find_control_id(
@@ -1029,7 +1051,8 @@ static int wayland_emit_continuous_scroll(
     if (x != 0) wayland_append_entry(entries, &count, 2, x_id, x);
     if (y != 0) wayland_append_entry(entries, &count, 2, y_id, y);
     if (count == 0) return 0;
-    tactus_core_submit_frame(core, dev->token, 0, 0, entries, count);
+    tactus_core_submit_frame_timed(
+        core, dev->token, time, 0, entries, count);
     return 0;
 }
 
@@ -1104,14 +1127,17 @@ static void wayland_append_tablet_axes(
 
 static void wayland_submit_entries(
     tact *core, wayland_device *dev,
-    const tactus_frame_entry *entries, size_t count) {
+    const tactus_frame_entry *entries, size_t count,
+    const tactus_submit_time *time) {
     if (count == 0) return;
-    tactus_core_submit_frame(core, dev->token, 0, 0, entries, count);
+    tactus_core_submit_frame_timed(
+        core, dev->token, time, 0, entries, count);
 }
 
 static void wayland_submit_tablet_contact(
     tact *core, wayland_device *dev,
     struct libinput_event_tablet_tool *te,
+    const tactus_submit_time *time,
     tact_contact_phase phase, uint32_t tablet_contact_id);
 
 static uint32_t wayland_tablet_contact_id(const wayland_device *dev) {
@@ -1133,16 +1159,18 @@ static void wayland_handle_tablet_event(
         libinput_event_get_tablet_tool_event(event);
     if (!te) return;
 
+    const tactus_submit_time time = wayland_time_usec(
+        libinput_event_tablet_tool_get_time_usec(te));
     tactus_frame_entry entries[12];
     size_t count = 0;
 
     if (type == LIBINPUT_EVENT_TABLET_TOOL_AXIS) {
         wayland_append_tablet_axes(
             dev, te, entries, &count, sizeof(entries) / sizeof(entries[0]));
-        wayland_submit_entries(core, dev, entries, count);
+        wayland_submit_entries(core, dev, entries, count, &time);
         if (dev->tool_contact_active) {
             wayland_submit_tablet_contact(
-                core, dev, te, TACT_CONTACT_PHASE_UPDATE,
+                core, dev, te, &time, TACT_CONTACT_PHASE_UPDATE,
                 wayland_tablet_contact_id(dev));
         }
         return;
@@ -1163,7 +1191,7 @@ static void wayland_handle_tablet_event(
         if (state == LIBINPUT_TABLET_TOOL_PROXIMITY_STATE_OUT) {
             if (dev->tool_contact_active) {
                 wayland_submit_tablet_contact(
-                    core, dev, te, TACT_CONTACT_PHASE_CANCEL,
+                    core, dev, te, &time, TACT_CONTACT_PHASE_CANCEL,
                     wayland_tablet_contact_id(dev));
             }
             if (dev->active_tool_id != 0) {
@@ -1190,7 +1218,7 @@ static void wayland_handle_tablet_event(
                 dev->active_tool_id = tool_id;
             }
         }
-        wayland_submit_entries(core, dev, entries, count);
+        wayland_submit_entries(core, dev, entries, count, &time);
         return;
     }
 
@@ -1205,18 +1233,18 @@ static void wayland_handle_tablet_event(
         wayland_append_entry(
             entries, &count, sizeof(entries) / sizeof(entries[0]),
             tip_id, pressed ? 1 : 0);
-        wayland_submit_entries(core, dev, entries, count);
+        wayland_submit_entries(core, dev, entries, count, &time);
         if (pressed && !dev->tool_contact_active) {
             wayland_submit_tablet_contact(
-                core, dev, te, TACT_CONTACT_PHASE_BEGIN,
+                core, dev, te, &time, TACT_CONTACT_PHASE_BEGIN,
                 wayland_tablet_contact_id(dev));
         } else if (!pressed && dev->tool_contact_active) {
             wayland_submit_tablet_contact(
-                core, dev, te, TACT_CONTACT_PHASE_END,
+                core, dev, te, &time, TACT_CONTACT_PHASE_END,
                 wayland_tablet_contact_id(dev));
         } else if (pressed && dev->tool_contact_active) {
             wayland_submit_tablet_contact(
-                core, dev, te, TACT_CONTACT_PHASE_UPDATE,
+                core, dev, te, &time, TACT_CONTACT_PHASE_UPDATE,
                 wayland_tablet_contact_id(dev));
         }
         return;
@@ -1232,7 +1260,7 @@ static void wayland_handle_tablet_event(
         wayland_append_entry(
             entries, &count, sizeof(entries) / sizeof(entries[0]),
             id, pressed ? 1 : 0);
-        wayland_submit_entries(core, dev, entries, count);
+        wayland_submit_entries(core, dev, entries, count, &time);
     }
 }
 
@@ -1242,7 +1270,8 @@ static void wayland_handle_tablet_pad_event(
     struct libinput_event_tablet_pad *pe =
         libinput_event_get_tablet_pad_event(event);
     if (!pe) return;
-
+    const tactus_submit_time time = wayland_time_usec(
+        libinput_event_tablet_pad_get_time_usec(pe));
     tactus_frame_entry entry = { .control_id = 0, .value = 0, .flags = 0 };
     if (type == LIBINPUT_EVENT_TABLET_PAD_BUTTON) {
         const uint32_t index =
@@ -1276,7 +1305,7 @@ static void wayland_handle_tablet_pad_event(
         return;
     }
     if (entry.control_id == 0) return;
-    tactus_core_submit_frame(core, dev->token, 0, 0, &entry, 1);
+    tactus_core_submit_frame_timed(core, dev->token, &time, 0, &entry, 1);
 }
 
 static uint32_t wayland_switch_code(unsigned sw) {
@@ -1293,6 +1322,8 @@ static void wayland_handle_switch_event(
     struct libinput_event_switch *se =
         libinput_event_get_switch_event(event);
     if (!se) return;
+    const tactus_submit_time time = wayland_time_usec(
+        libinput_event_switch_get_time_usec(se));
     const uint32_t code =
         wayland_switch_code((unsigned)libinput_event_switch_get_switch(se));
     if (code == 0) return;
@@ -1310,7 +1341,7 @@ static void wayland_handle_switch_event(
             LIBINPUT_SWITCH_STATE_ON ? 1 : 0,
         .flags = 0,
     };
-    tactus_core_submit_frame(core, dev->token, 0, 0, &entry, 1);
+    tactus_core_submit_frame_timed(core, dev->token, &time, 0, &entry, 1);
 }
 
 static tact_contact_tool wayland_tablet_tool_kind(
@@ -1334,6 +1365,7 @@ static tact_contact_tool wayland_tablet_tool_kind(
 static void wayland_submit_tablet_contact(
     tact *core, wayland_device *dev,
     struct libinput_event_tablet_tool *te,
+    const tactus_submit_time *time,
     tact_contact_phase phase, uint32_t tablet_contact_id) {
     const double width = dev->tablet_width;
     const double height = dev->tablet_height;
@@ -1380,10 +1412,8 @@ static void wayland_submit_tablet_contact(
         .tilt_x = tilt_x,
         .tilt_y = tilt_y,
     };
-    tactus_core_submit_contact(
-        core, dev->token,
-        libinput_event_tablet_tool_get_time_usec(te) * 1000u,
-        0, &dev->tool_contact);
+    tactus_core_submit_contact_timed(
+        core, dev->token, time, 0, &dev->tool_contact);
     if (phase == TACT_CONTACT_PHASE_END ||
         phase == TACT_CONTACT_PHASE_CANCEL) {
         dev->tool_contact_active = 0;
@@ -1402,8 +1432,8 @@ static void wayland_handle_touch_event(
     if (index >= (int32_t)TACTUS_MAX_CONTACTS) index = 0;
     wayland_touch_contact *slot = &dev->touch_contacts[index];
     const uint32_t contact_id = (uint32_t)seat_slot + 1u;
-    const uint64_t timestamp_ns =
-        libinput_event_touch_get_time_usec(te) * 1000u;
+    const tactus_submit_time time = wayland_time_usec(
+        libinput_event_touch_get_time_usec(te));
     tact_contact_event contact;
     memset(&contact, 0, sizeof(contact));
     contact.contact_id = contact_id;
@@ -1429,8 +1459,8 @@ static void wayland_handle_touch_event(
             if (type == LIBINPUT_EVENT_TOUCH_DOWN ||
                 slot->active) {
                 slot->active = 1;
-                tactus_core_submit_contact(
-                    core, dev->token, timestamp_ns, 0, &contact);
+                tactus_core_submit_contact_timed(
+                    core, dev->token, &time, 0, &contact);
             }
             break;
         }
@@ -1443,8 +1473,8 @@ static void wayland_handle_touch_event(
             contact.x = slot->x;
             contact.y = slot->y;
             slot->active = 0;
-            tactus_core_submit_contact(
-                core, dev->token, timestamp_ns, 0, &contact);
+            tactus_core_submit_contact_timed(
+                core, dev->token, &time, 0, &contact);
             break;
         }
         default:
@@ -1527,10 +1557,10 @@ static void wayland_handle_gesture_event(
         gesture.rotation = wayland_round_to_i32(
             libinput_event_gesture_get_angle_delta(ge) * 1000.0);
     }
-    tactus_core_submit_gesture(
-        core, dev->token,
-        libinput_event_gesture_get_time_usec(ge) * 1000u,
-        0, &gesture);
+    const tactus_submit_time time = wayland_time_usec(
+        libinput_event_gesture_get_time_usec(ge));
+    tactus_core_submit_gesture_timed(
+        core, dev->token, &time, 0, &gesture);
 }
 
 static void wayland_handle_event(
@@ -1567,7 +1597,10 @@ static void wayland_handle_event(
                 .value = pressed ? 1 : 0,
                 .flags = 0,
             };
-            tactus_core_submit_frame(core, dev->token, 0, 0, &entry, 1);
+            const tactus_submit_time time = wayland_time_usec(
+                libinput_event_keyboard_get_time_usec(ke));
+            tactus_core_submit_frame_timed(
+                core, dev->token, &time, 0, &entry, 1);
             break;
         }
 
@@ -1579,7 +1612,9 @@ static void wayland_handle_event(
                 libinput_event_pointer_get_dx_unaccelerated(pe));
             const int32_t dy = wayland_round_to_i32(
                 libinput_event_pointer_get_dy_unaccelerated(pe));
-            wayland_emit_pointer_axes(core, dev, dx, dy);
+            const tactus_submit_time time = wayland_time_usec(
+                libinput_event_pointer_get_time_usec(pe));
+            wayland_emit_pointer_axes(core, dev, dx, dy, &time);
             break;
         }
 
@@ -1603,7 +1638,10 @@ static void wayland_handle_event(
                 .value = pressed ? 1 : 0,
                 .flags = 0,
             };
-            tactus_core_submit_frame(core, dev->token, 0, 0, &entry, 1);
+            const tactus_submit_time time = wayland_time_usec(
+                libinput_event_pointer_get_time_usec(pe));
+            tactus_core_submit_frame_timed(
+                core, dev->token, &time, 0, &entry, 1);
             break;
         }
 
@@ -1617,7 +1655,9 @@ static void wayland_handle_event(
             const int32_t horizontal = wayland_round_to_i32(
                 libinput_event_pointer_get_scroll_value_v120(
                     pe, LIBINPUT_POINTER_AXIS_SCROLL_HORIZONTAL));
-            wayland_emit_wheel(core, dev, horizontal, vertical);
+            const tactus_submit_time time = wayland_time_usec(
+                libinput_event_pointer_get_time_usec(pe));
+            wayland_emit_wheel(core, dev, horizontal, vertical, &time);
             break;
         }
 
@@ -1632,8 +1672,10 @@ static void wayland_handle_event(
             const int32_t horizontal = wayland_round_to_i32(
                 libinput_event_pointer_get_scroll_value(
                     pe, LIBINPUT_POINTER_AXIS_SCROLL_HORIZONTAL));
+            const tactus_submit_time time = wayland_time_usec(
+                libinput_event_pointer_get_time_usec(pe));
             wayland_emit_continuous_scroll(
-                core, dev, horizontal, vertical);
+                core, dev, horizontal, vertical, &time);
             break;
         }
 
@@ -1730,6 +1772,7 @@ static void wayland_destroy_state(wayland_state *st) {
 }
 
 static int wayland_start(tact *core, char *err, size_t err_cap) {
+    tactus_core_set_timestamp_hint(core, TACT_TIMESTAMP_KERNEL, 1000);
     wayland_state *st = (wayland_state *)calloc(1, sizeof(*st));
     if (!st) {
         snprintf(err, err_cap, "Wayland: state allocation failed");

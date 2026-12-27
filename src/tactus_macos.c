@@ -275,9 +275,36 @@ static uint64_t macos_value_timestamp(
         st->timebase_numer == 0) {
         return 0;
     }
-    return (ticks / st->timebase_denom) * st->timebase_numer +
-           ((ticks % st->timebase_denom) * st->timebase_numer) /
-               st->timebase_denom;
+    uint64_t ns = 0;
+    if (!tactus_timestamp_from_ticks(
+            ticks, st->timebase_numer, st->timebase_denom, &ns)) {
+        return 0;
+    }
+    return ns;
+}
+
+static uint32_t macos_timestamp_resolution(const macos_state *st) {
+    if (!st || st->timebase_denom == 0 || st->timebase_numer == 0) return 1;
+    const uint64_t r = st->timebase_numer / st->timebase_denom;
+    if (r == 0) return 1;
+    return r > UINT32_MAX ? UINT32_MAX : (uint32_t)r;
+}
+
+static tactus_submit_time macos_hid_time(
+    const macos_state *st, uint64_t timestamp_ns) {
+    tactus_submit_time time;
+    memset(&time, 0, sizeof(time));
+    time.receipt_ns = tact_now_ns();
+    if (timestamp_ns != 0) {
+        time.event_ns = timestamp_ns;
+        time.source = TACT_TIMESTAMP_KERNEL;
+        time.resolution_ns = macos_timestamp_resolution(st);
+    } else {
+        time.event_ns = time.receipt_ns;
+        time.source = TACT_TIMESTAMP_RECEIPT;
+        time.resolution_ns = 0;
+    }
+    return time;
 }
 
 static int macos_convert_value(
@@ -901,8 +928,9 @@ static void macos_emit_contact(
         .tilt_y = slot->tilt_y_value,
     };
     (void)index;
-    tactus_core_submit_contact(
-        st->core, dev->token, timestamp, 0, &event);
+    const tactus_submit_time time = macos_hid_time(st, timestamp);
+    tactus_core_submit_contact_timed(
+        st->core, dev->token, &time, 0, &event);
 }
 
 static void macos_handle_contact_element(
@@ -1100,8 +1128,9 @@ static void macos_submit_text_scalar(
     } else if (st->pending_high_surrogate != 0) {
         st->pending_high_surrogate = 0;
     }
-    (void)tactus_core_submit_text(
-        st->core, token, timestamp, 0, codepoint);
+    const tactus_submit_time time = macos_hid_time(st, timestamp);
+    (void)tactus_core_submit_text_timed(
+        st->core, token, &time, 0, codepoint);
 }
 
 static void macos_translate_key(
@@ -1378,8 +1407,9 @@ static void macos_input_value_callback(
         .value = normalized,
         .flags = 0,
     };
-    tactus_core_submit_frame(
-        st->core, dev->token, timestamp, 0, &entry, 1);
+    const tactus_submit_time time = macos_hid_time(st, timestamp);
+    tactus_core_submit_frame_timed(
+        st->core, dev->token, &time, 0, &entry, 1);
 }
 
 static void macos_wake_perform(void *info) {
@@ -1433,9 +1463,12 @@ static void macos_free_all_devices(macos_state *st) {
 static uint64_t macos_now_ns(const macos_state *st) {
     const uint64_t ticks = mach_absolute_time();
     if (!st || st->timebase_denom == 0 || st->timebase_numer == 0) return 0;
-    return (ticks / st->timebase_denom) * st->timebase_numer +
-           ((ticks % st->timebase_denom) * st->timebase_numer) /
-               st->timebase_denom;
+    uint64_t ns = 0;
+    if (!tactus_timestamp_from_ticks(
+            ticks, st->timebase_numer, st->timebase_denom, &ns)) {
+        return 0;
+    }
+    return ns;
 }
 
 static void *macos_objc_id(void *obj, const char *name) {
@@ -1799,6 +1832,8 @@ static int macos_start(tact *core, char *err, size_t err_cap) {
         st->timebase_numer = (uint64_t)timebase.numer;
         st->timebase_denom = (uint64_t)timebase.denom;
     }
+    tactus_core_set_timestamp_hint(
+        core, TACT_TIMESTAMP_KERNEL, macos_timestamp_resolution(st));
     st->run_loop = CFRunLoopGetCurrent();
     CFRetain(st->run_loop);
 

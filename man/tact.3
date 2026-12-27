@@ -1,22 +1,30 @@
-.TH TACT 3 "2026-12-26" "Tactus 1.0.0" "Library Functions Manual"
+.TH TACT 3 "2026-12-27" "Tactus 1.1.0" "Library Functions Manual"
 .SH NAME
-tact, tact_create, tact_destroy, tact_capabilities_get, tact_set_capture,
-tact_drain, tact_dropped_count, tact_now_ns, tact_load_devices,
-tact_unload_devices, tact_find_device, tact_find_control,
+tact, tact_create, tact_create_preferred, tact_destroy,
+tact_capabilities_get, tact_set_capture, tact_drain, tact_drain_timed,
+tact_dropped_count, tact_statistics_get, tact_backend_info_get, tact_now_ns,
+tact_load_devices, tact_unload_devices, tact_find_device, tact_find_control,
 tact_find_control_by_role, tact_gamepad_button_label, tact_set_output,
 tact_rumble, tact_send_output_report, tact_device_info, tact_control_info,
-tact_event, tact_contact_event, tact_gesture_event, tact_output_info
-\- portable raw input devices, generic controls, and capture semantics
+tact_event, tact_timestamp_source, tact_event_time, tact_statistics,
+tact_backend_info, tact_contact_event, tact_gesture_event, tact_output_info
+\- portable raw input devices, generic controls, timestamped events, and
+capture semantics
 .SH SYNOPSIS
 .nf
 .B #include <tactus.h>
 
 tact *tact_create(tact_backend requested);
+tact *tact_create_preferred(const tact_backend *candidates, size_t count);
 void tact_destroy(tact *input);
 const tact_capabilities *tact_capabilities_get(const tact *input);
 int tact_set_capture(tact *input, int focused, int captured);
 size_t tact_drain(tact *input, tact_event *out, size_t capacity);
+size_t tact_drain_timed(tact *input, tact_event *out, tact_event_time *time,
+    size_t capacity);
 uint64_t tact_dropped_count(const tact *input);
+int tact_statistics_get(const tact *input, tact_statistics *out);
+int tact_backend_info_get(const tact *input, tact_backend_info *out);
 uint64_t tact_now_ns(void);
 tact_device_list *tact_load_devices(const tact *input);
 void tact_unload_devices(tact_device_list *devices);
@@ -70,14 +78,14 @@ The public header defines:
 1
 .TP
 .B TACT_VERSION_MINOR
-0
+1
 .TP
 .B TACT_VERSION_PATCH
 0
 .TP
 .B TACT_VERSION_STRING
 The string
-.BR "1.0.0".
+.BR "1.1.0".
 .TP
 .B TACT_API
 Symbol visibility/export decoration applied to public prototypes by the
@@ -92,11 +100,15 @@ directly.
 .PP
 The public surface consists of:
 .BR tact_create (),
+.BR tact_create_preferred (),
 .BR tact_destroy (),
 .BR tact_capabilities_get (),
 .BR tact_set_capture (),
 .BR tact_drain (),
+.BR tact_drain_timed (),
 .BR tact_dropped_count (),
+.BR tact_statistics_get (),
+.BR tact_backend_info_get (),
 .BR tact_now_ns (),
 .BR tact_load_devices (),
 .BR tact_unload_devices (),
@@ -836,9 +848,20 @@ int tact_event_is_text(const tact_event *event);
 A
 .I tact_event
 is a plain scalar value returned by
-.BR tact_drain ().
+.BR tact_drain ()
+or
+.BR tact_drain_timed ().
 It describes either a device topology change or one scalar control/axis
-observation.  Events are values: copying or storing a
+observation.  Events from one report share
+.I timestamp_ns
+and
+.I frame
+so callers can group multi-control updates.  The paired
+.I tact_event_time
+metadata available through
+.BR tact_drain_timed ()
+adds timestamp provenance, receipt time, and global enqueue ordering.
+Events are values: copying or storing a
 .I tact_event
 copies all of its fields, and no event owns allocated memory.
 .PP
@@ -921,11 +944,24 @@ The fields of
 are:
 .TP
 .I timestamp_ns
-Monotonic timestamp in nanoseconds from the same clock as
+Best available event timestamp in nanoseconds on the same monotonic clock as
 .BR tact_now_ns ().
-All events from one backend report/frame share a timestamp.  Synthetic and
-topology events carry the time they were emitted.  The value records when
-Tactus read or synthesized the event, not a device-supplied timestamp.
+For native-timestamp backends this is the kernel, libinput, OS-server, or
+driver event timestamp converted to the shared nanosecond clock; when no
+native timestamp is available or a conversion fails, it is the userspace
+receipt time.  All events from one backend report/frame share a timestamp.
+Synthetic neutralization, state-query resync, dropped-report recovery, and
+topology events carry receipt timestamps when emitted.  Non-receipt native
+timestamps are clamped per device so they never decrease within that device;
+receipt timestamps are not clamped.
+.BR tact_drain_timed ()
+reports the exact
+.IR tact_event_time.source ,
+.I resolution_ns
+(0 when unknown), and
+.I receipt_ns
+for each event because a backend or individual report may fall back to
+receipt timing.
 .TP
 .I type
 One of the
@@ -1333,6 +1369,269 @@ backend accepts variable lengths.
 .TP
 .I name
 Optional diagnostic name valid while the snapshot that owns the entry lives.
+.SS "tact_timestamp_source \- timestamp provenance"
+.nf
+typedef enum tact_timestamp_source {
+    TACT_TIMESTAMP_RECEIPT = 0,
+    TACT_TIMESTAMP_OS_SERVER = 1,
+    TACT_TIMESTAMP_KERNEL = 2,
+    TACT_TIMESTAMP_HARDWARE = 3
+} tact_timestamp_source;
+.fi
+Timestamp source values describe where an event time came from.  They are
+informational provenance, not a guarantee of sensor-level accuracy:
+.TP
+.B TACT_TIMESTAMP_RECEIPT
+Value 0.  Userspace receipt time sampled by Tactus with
+.BR tact_now_ns ().
+This is used when a backend has no native event timestamp or a native
+timestamp is unavailable or invalid.
+.TP
+.B TACT_TIMESTAMP_OS_SERVER
+Value 1.  A mapped operating-system or display-server event clock when a
+platform backend exposes one.  No current backend reports this source by
+default, but applications should handle it defensively.
+.TP
+.B TACT_TIMESTAMP_KERNEL
+Value 2.  A kernel, libinput, IOHID, or driver timestamp converted to the
+.BR tact_now_ns ()
+clock.  This is the normal native source for evdev, Wayland/libinput, and
+macOS IOHID events.
+.TP
+.B TACT_TIMESTAMP_HARDWARE
+Value 3.  A timestamp reported by hardware itself, if a backend ever surfaces
+one.  Current built-in backends do not claim hardware timestamps.
+.SS "tact_event_time \- per-event timestamp metadata"
+.nf
+typedef struct tact_event_time {
+    uint64_t event_ns;
+    uint64_t receipt_ns;
+    uint32_t source;
+    uint32_t resolution_ns;
+    uint64_t sequence;
+} tact_event_time;
+.fi
+.I tact_event_time
+is returned in a parallel array by
+.BR tact_drain_timed ()
+and describes the event at the same array index.  Fields are:
+.TP
+.I event_ns
+The selected event timestamp, identical to
+.I tact_event.timestamp_ns
+for the paired event.  It is either a converted native timestamp or a
+receipt-time fallback, expressed in nanoseconds on the
+.BR tact_now_ns ()
+clock.
+.TP
+.I receipt_ns
+The monotonic nanosecond receipt time when Tactus accepted the event into
+the core, before it was enqueued.  For receipt-sourced events,
+.I event_ns
+is this receipt timestamp.
+.TP
+.I source
+One of the
+.I tact_timestamp_source
+values describing whether
+.I event_ns
+is a native timestamp or a receipt fallback.
+.TP
+.I resolution_ns
+Best-known granularity of the event time in nanoseconds, or zero when
+unknown.  Receipt timestamps report zero granularity.  Backends with
+native timestamps report the source granularity when known, such as 1000 for
+microsecond-based libinput/evdev timestamps or a converted platform
+timebase period.
+.TP
+.I sequence
+Global enqueue sequence number assigned when the event was accepted into the
+ring.  Sequence values start at one, increase by one for every accepted
+event across all devices, and provide a deterministic tie-breaker when
+distinct events share the same timestamp.  Sequence zero is not emitted for a
+queued event; wrapping behavior after the unsigned 64-bit range is not
+practical during a process lifetime.
+.SS "tact_statistics \- ring and timestamp telemetry snapshot"
+.nf
+typedef struct tact_statistics {
+    uint64_t dropped;
+    uint64_t ordinary_dropped;
+    uint64_t critical_dropped;
+    uint64_t enqueue_attempts;
+    uint64_t enqueued;
+    uint64_t ring_high_water;
+    uint64_t ring_occupancy;
+    uint64_t last_event_ns;
+    uint64_t last_receipt_ns;
+    uint64_t last_sequence;
+    uint32_t last_source;
+    uint32_t last_resolution_ns;
+    uint64_t source_counts[TACT_TIMESTAMP_HARDWARE + 1];
+    uint32_t ring_capacity;
+    uint32_t ring_ordinary_limit;
+} tact_statistics;
+.fi
+.I tact_statistics
+is filled by
+.BR tact_statistics_get ().
+All counters cover the lifetime of the handle and are not reset by draining:
+.TP
+.I dropped
+Total events offered to the ring that were not accepted.  It equals
+.I ordinary_dropped
+plus
+.IR critical_dropped .
+.TP
+.I ordinary_dropped
+Ordinary live control and axis events rejected because ordinary ring
+occupancy had reached
+.IR ring_ordinary_limit .
+.TP
+.I critical_dropped
+Critical topology, synthetic, and resync events rejected because the full
+.IR ring_capacity
+was occupied.
+.TP
+.I enqueue_attempts
+Number of event productions offered to the ring, including events later
+dropped.  For a quiescent handle, this equals
+.I enqueued
+plus
+.IR dropped .
+.TP
+.I enqueued
+Number of events accepted into the ring, including events already drained
+and events still queued.
+.TP
+.I ring_high_water
+Maximum ring occupancy observed over the handle lifetime.
+.TP
+.I ring_occupancy
+Current number of events waiting in the ring at the instant of the snapshot.
+.TP
+.I last_event_ns
+.I event_ns
+of the last event accepted into the ring, or zero before any event is
+accepted.
+.TP
+.I last_receipt_ns
+.I receipt_ns
+of the last accepted event, or zero before any event is accepted.
+.TP
+.I last_sequence
+Global enqueue sequence of the last accepted event, or zero before any event
+is accepted.
+.TP
+.I last_source
+Timestamp source of the last accepted event, or
+.B TACT_TIMESTAMP_RECEIPT
+before any event is accepted.
+.TP
+.I last_resolution_ns
+Timestamp resolution of the last accepted event.
+.TP
+.I source_counts
+Array indexed by
+.I tact_timestamp_source
+values counting accepted events by source.  Entries above
+.B TACT_TIMESTAMP_HARDWARE
+are not part of the structure; current built-ins populate the receipt,
+kernel, and any other reported source buckets.
+.TP
+.I ring_capacity
+Total ring entries available, currently 2048.
+.TP
+.I ring_ordinary_limit
+Ordinary traffic occupancy threshold, currently 1536, leaving 512 reserved
+entries for critical traffic.
+.PP
+The snapshot is assembled from atomic reads and is not a single coherent
+transaction under concurrent production; each field is individually
+consistent, but totals can differ slightly from a simultaneous state.  Use
+the cumulative counters for diagnostics and tuning rather than as a
+synchronization primitive.
+.SS "tact_backend_info \- selected backend and initialization diagnostics"
+.nf
+typedef struct tact_backend_info {
+    tact_backend requested;
+    tact_backend backend;
+    uint32_t flags;
+    const char *backend_name;
+    const char *unavailable_reason;
+    uint32_t timestamp_source;
+    uint32_t timestamp_resolution_ns;
+    uint32_t fallback_attempts;
+    const char *diagnostics;
+} tact_backend_info;
+.fi
+.I tact_backend_info
+is filled by
+.BR tact_backend_info_get ().
+Fields are:
+.TP
+.I requested
+Original request passed to
+.BR tact_create ().
+For
+.BR tact_create_preferred (),
+this is
+.BR TACT_BACKEND_AUTO
+because the candidate array selects the ordered policy.
+.TP
+.I backend
+Resolved concrete backend, never
+.BR TACT_BACKEND_AUTO ,
+and
+.B TACT_BACKEND_NONE
+when no backend is available.
+.TP
+.I flags
+Capability flag bitmask for the chosen backend, matching
+.IR tact_capabilities.flags .
+.TP
+.I backend_name
+Stable, non-NULL human-readable backend name, such as
+.BR "evdev" ,
+.BR "wayland" ,
+.BR "x11_xi2" ,
+.BR "win32" ,
+.BR "macos_hid" ,
+.BR "fake" ,
+or
+.BR "none" .
+.TP
+.I unavailable_reason
+Non-NULL when
+.I backend
+is
+.B TACT_BACKEND_NONE
+and
+.B NULL
+for a working backend.
+.TP
+.I timestamp_source
+Default or current backend timestamp source hint as a
+.I tact_timestamp_source
+value.  This is a hint only; inspect each event's
+.I tact_event_time.source
+because per-device fallbacks can differ, such as an evdev node that rejects
+the monotonic clock selection.
+.TP
+.I timestamp_resolution_ns
+Best-known timestamp granularity hint in nanoseconds, or zero when unknown.
+.TP
+.I fallback_attempts
+Number of candidate backend start attempts that failed before a backend was
+chosen or all candidates were exhausted.  Candidates skipped because they
+were not compiled for the target are reported in
+.I diagnostics
+but are not failed start attempts.
+.TP
+.I diagnostics
+A NUL-terminated human-readable log of candidate selection, skipped
+backends, startup failures, and fallback notes.  It is an empty string when
+nothing has been recorded, is owned by the handle, and remains valid until
+.BR tact_destroy ().
 .SH FUNCTIONS
 .SS "tact_create \- create, destroy, and inspect input handles"
 .BR tact_create ()
@@ -1393,17 +1692,34 @@ returns a valid handle whose capabilities report
 .B TACT_BACKEND_NONE
 and a non-NULL
 .IR unavailable_reason.
+Explicit requested backends remain strict: an invalid or uncompiled request
+returns
+.BR NULL
+and is never silently replaced by another backend.
 For
 .BR TACT_BACKEND_AUTO,
-Windows selects Win32, macOS selects macOS HID, and Linux/Unix prefers
-Wayland when
-.I WAYLAND_DISPLAY
-is set, otherwise X11 when
-.I DISPLAY
-is set, otherwise evdev, falling back to any other compiled backend.  If no
-backend is compiled for the target, the returned handle reports
+Windows tries Win32, macOS tries macOS HID, and Linux/Unix tries compiled
+backends in the fixed order
+.BR EVDEV ,
+.BR WAYLAND ,
+then
+.BR X11_XI2 ,
+then reports
+.B TACT_BACKEND_NONE
+if none can start.  Each candidate is actually initialized in order until one
+succeeds; an initialization failure is logged in diagnostics and the next
+compiled candidate is attempted.  The fake backend is never chosen by
+.BR TACT_BACKEND_AUTO .
+If no backend is compiled for the target, the returned handle reports
 .B TACT_BACKEND_NONE
 with a reason.
+.PP
+For explicit ordered backend selection, use
+.BR tact_create_preferred ()
+with an explicit ordered candidate array.  Use
+.BR tact_backend_info_get ()
+to inspect the original request, resolved backend, timestamp hints, number of
+failed start attempts, and the initialization diagnostic log.
 .PP
 .BR tact_destroy ()
 stops the input thread, releases backend resources, and frees the handle and
@@ -1548,6 +1864,83 @@ of the handle before destroying it.
 .BR tact_capabilities_get ()
 may be called from any thread while the handle is alive, provided the handle
 is not being destroyed concurrently.  The returned pointer is read-only.
+.SS "tact_create_preferred \- create a handle with ordered backend fallback"
+.nf
+tact *tact_create_preferred(const tact_backend *candidates, size_t count);
+.fi
+.BR tact_create_preferred ()
+allocates a handle and attempts the explicit backend candidates in the
+caller-supplied order, falling back to the next candidate when a candidate's
+runtime initialization fails.  It is intended for applications that want a
+specific compatibility policy rather than the platform default from
+.BR TACT_BACKEND_AUTO .
+.PP
+.I candidates
+must point to a non-empty array of
+.I count
+concrete backend values.  Entries may be any concrete backend except
+.B TACT_BACKEND_AUTO
+and
+.BR TACT_BACKEND_NONE ;
+the fake backend is allowed when explicitly listed.  An invalid enum value,
+.BR TACT_BACKEND_AUTO ,
+.BR TACT_BACKEND_NONE ,
+a
+.B NULL
+array, or a zero
+.I count
+makes the function return
+.BR NULL
+without allocating a handle.
+.PP
+Candidates that are valid but not compiled for the current target are skipped
+and recorded in diagnostics; they are not counted as failed start attempts.
+Compiled candidates that fail runtime initialization are logged and counted in
+.IR tact_backend_info.fallback_attempts ,
+and the next candidate is attempted.  If no candidate can start, a valid
+handle is returned whose backend is
+.B TACT_BACKEND_NONE
+and whose
+.I unavailable_reason
+and diagnostics explain the failures.
+.PP
+.B "Return Value"
+.br
+Returns a new handle on success or when all candidates fail at runtime, or
+.B NULL
+for invalid arguments or allocation failure.  The chosen concrete backend is
+reported by
+.BR tact_capabilities_get ()
+and
+.BR tact_backend_info_get (),
+which also reports the original request as
+.BR TACT_BACKEND_AUTO
+and the fallback attempt count.
+.PP
+.B "Errors"
+.br
+No errno values are part of the public contract.  Invalid candidate arrays
+and allocation failure are reported by
+.BR NULL ;
+runtime candidate startup failures are reported through the returned handle's
+backend status, unavailable reason, and diagnostics.
+.PP
+.B "Behavior"
+.br
+The candidate order is authoritative and is never reordered by environment
+variables or display-server detection.  Each candidate is started on the
+dedicated input thread and the function waits for selection to finish before
+returning.  The returned handle, capability, and diagnostic strings follow the
+same ownership and lifetime rules as
+.BR tact_create ().
+.PP
+.B "Threading"
+.br
+Called by one owner thread at startup, like
+.BR tact_create (),
+and must not race with any other call on a handle being created.  The
+returned handle may be used as described in
+.BR tact (3).
 .SS "tact_set_capture \- set focus/capture state and neutralize input"
 .BR tact_set_capture ()
 updates the logical focus and capture state of
@@ -1689,6 +2082,11 @@ flags, device and control identifiers, a semantic role, an integer value, and
 a per-device frame sequence.  See
 .BR tact_event
 for field meanings, value encoding, helpers, and event ordering.
+.BR tact_drain_timed ()
+returns the same events together with parallel
+.I tact_event_time
+metadata containing timestamp provenance, receipt time, resolution, and
+global enqueue sequence.
 .PP
 Snapshot state is updated when accepted input enters the core, not when it is
 drained; loading a device snapshot may therefore already reflect values whose
@@ -1723,7 +2121,13 @@ and axis events are accepted only below an occupancy of 1536 and otherwise
 dropped and counted by
 .BR tact_dropped_count ().
 Critical events are dropped and counted only when all 2048 slots are full.
-The producer never overwrites queued events.
+The producer never overwrites queued events, never coalesces events on the hot
+path, and performs no allocation while accepting input.  Events sharing a
+timestamp are returned in enqueue order and can be separated deterministically
+using
+.I tact_event_time.sequence
+from
+.BR tact_drain_timed ().
 .PP
 Accepted live input updates the device registry before or as its event is
 enqueued.  A snapshot loaded via
@@ -1737,10 +2141,84 @@ waiting in the ring, while snapshots no longer list those devices.
 The ring is single-producer/single-consumer.  Only one consumer thread may
 call
 .BR tact_drain ()
-on a handle at a time.  Draining may run concurrently with snapshot loading,
-state-query/capture transitions, and backend input on other threads, but the
-same handle must not be drained by multiple threads concurrently and must not
-be destroyed while draining.
+or
+.BR tact_drain_timed ()
+on a handle at a time; do not mix callers on different threads.  Draining
+may run concurrently with snapshot loading, state-query/capture transitions,
+and backend input on other threads, but the same handle must not be drained by
+multiple threads concurrently and must not be destroyed while draining.
+.SS "tact_drain_timed \- dequeue events with timestamp metadata"
+.nf
+size_t tact_drain_timed(
+    tact *input, tact_event *out, tact_event_time *time, size_t capacity);
+.fi
+.BR tact_drain_timed ()
+removes and copies up to
+.I capacity
+events from the single-consumer input ring into
+.IR out
+and writes the matching timestamp metadata into the parallel array
+.IR time .
+Index
+.I i
+of
+.I time
+describes
+.IR out[i] ;
+in particular
+.IR time[i].event_ns
+equals
+.IR out[i].timestamp_ns ,
+and
+.IR time[i].sequence
+is the global enqueue sequence used to order events that share a timestamp.
+The operation is allocation-free and preserves the same production order as
+.BR tact_drain ().
+.PP
+All three of
+.IR input ,
+.IR out ,
+and
+.I time
+must be non-NULL, and
+.I capacity
+must be non-zero; otherwise zero is returned without modifying output arrays.
+Capacity is shared by both arrays, each of which must be able to hold
+.I capacity
+elements.  As with
+.BR tact_drain (),
+a single report frame may be split across calls and remaining events stay
+queued in order.
+.PP
+.B "Return Value"
+.br
+Returns the number of events copied, from zero through
+.IR capacity.
+Zero is returned for NULL arguments, zero capacity, or an empty ring.
+.PP
+.B "Errors"
+.br
+No errno values are set; invalid arguments and an empty ring return zero.
+There is no partial write beyond the returned count.
+.PP
+.B "Behavior"
+.br
+The metadata reflects the event as accepted into the core: native timestamps
+carry their source and resolution, receipt fallbacks report
+.BR TACT_TIMESTAMP_RECEIPT ,
+and synthetic or topology traffic report receipt timing as described in
+.BR tact_event_time .
+.PP
+.B "Threading"
+.br
+Shares the single-consumer restriction with
+.BR tact_drain ().
+Any one consumer thread may call
+.BR tact_drain ()
+or
+.BR tact_drain_timed ()
+at a time, but concurrent drain calls on the same handle are not supported.
+The output arrays are caller-owned plain data after return.
 .SS "tact_dropped_count \- report events dropped by the bounded ring"
 .BR tact_dropped_count ()
 returns the cumulative number of event productions that could not be enqueued
@@ -1759,6 +2237,9 @@ by
 .BR tact_drain (),
 and is not reset by draining.  A dropped event is not retried and does not
 displace an already queued event.
+.BR tact_statistics_get ()
+reports the same total together with the ordinary versus critical split,
+enqueue attempts, high-water occupancy, and last-event metadata.
 .PP
 If
 .I input
@@ -1799,6 +2280,111 @@ concurrently with the input thread, capture changes, draining, and snapshot
 loading.  It uses an atomic read and requires no external lock; it must not
 race with
 .BR tact_destroy ().
+.SS "tact_statistics_get \- read ring and timestamp telemetry"
+.nf
+int tact_statistics_get(const tact *input, tact_statistics *out);
+.fi
+.BR tact_statistics_get ()
+writes a snapshot of the handle's ring and timestamp counters into
+.IR out .
+The structure is described in
+.BR tact_statistics ;
+it includes total, ordinary, and critical drops, enqueue attempts and
+accepted count, current and high-water occupancy, last accepted event
+metadata, accepted-event counts by timestamp source, and ring capacity
+limits.
+.PP
+.B "Return Value"
+.br
+Returns 0 on success or \-1 when
+.I input
+or
+.I out
+is
+.BR NULL .
+.PP
+.B "Errors"
+.br
+No errno values are set.  A NULL handle or output pointer is reported as
+.BR \-1 ;
+the output is untouched on failure.
+.PP
+.B "Behavior"
+.br
+Fields are read atomically, so the snapshot is not a single transaction
+under concurrent production: each value is individually valid, but
+.I ring_occupancy
+or the last-event fields may not correspond to a single instant relative to
+cumulative counters.  Counters are lifetime-cumulative and are not reset by
+draining or backend changes.
+.PP
+.B "Threading"
+.br
+Safe to call from any thread after
+.BR tact_create ()
+or
+.BR tact_create_preferred ()
+returned and while the handle is alive, including concurrently with the
+input thread, draining, capture changes, and snapshot loading.  It must not
+race with
+.BR tact_destroy ().
+.SS "tact_backend_info_get \- inspect backend selection and timestamp hints"
+.nf
+int tact_backend_info_get(const tact *input, tact_backend_info *out);
+.fi
+.BR tact_backend_info_get ()
+fills
+.IR out
+with the handle's original backend request, resolved backend and capability
+flags, backend name, unavailable reason when no backend works, timestamp
+source and resolution hints, failed start attempt count, and the diagnostic
+log.
+.PP
+The strings referenced by
+.IR out
+are borrowed from the handle and remain valid until
+.BR tact_destroy ().
+The
+.I diagnostics
+string is a human-readable log that records selected, skipped, or failed
+candidates and backend notes such as a per-device timestamp fallback.
+.PP
+.B "Return Value"
+.br
+Returns 0 on success or \-1 when
+.I input
+or
+.I out
+is
+.BR NULL .
+.PP
+.B "Errors"
+.br
+No errno values are set.  A NULL handle or output pointer is reported as
+.BR \-1 ;
+the output is untouched on failure.
+.PP
+.B "Behavior"
+.br
+The resolved backend, flags, name, and fallback attempt count are fixed
+before
+.BR tact_create ()
+or
+.BR tact_create_preferred ()
+returns.  Timestamp hint fields and diagnostics may reflect backend startup
+details, while per-event provenance should still be read through
+.BR tact_drain_timed ().
+The selected backend is also available through
+.BR tact_capabilities_get ().
+.PP
+.B "Threading"
+.br
+Safe to call from any thread after creation returns and while the handle is
+alive; the returned structure is a caller-owned copy while the pointed-to
+strings are borrowed from the handle and must not be used after
+.BR tact_destroy ().
+It must not race with
+.BR tact_destroy ().
 .SS "tact_now_ns \- read the monotonic timestamp clock"
 .BR tact_now_ns ()
 returns a monotonic timestamp in nanoseconds from the clock shared by every
@@ -1828,11 +2414,17 @@ function allocates nothing and cannot fail with an allocation error.
 .PP
 .B "Behavior"
 .br
-Timestamps record when Tactus read or synthesized the input, not an absolute
-device timestamp supplied by the OS.  All events produced from one backend
-report/frame share the same timestamp as well as the same per-device frame
-sequence; topology and synthetic events also carry timestamps from this
-clock.  See
+This clock defines the nanosecond time base for all event timestamps.  Native
+backend event times are converted onto it when available; otherwise events use
+the receipt time sampled with this function.  All events produced from one
+backend report/frame share the same timestamp as well as the same per-device
+frame sequence; topology and synthetic events carry receipt timestamps when
+emitted.  Use
+.BR tact_drain_timed ()
+and
+.BR tact_event_time
+to distinguish native timestamps from receipt fallbacks and to read the
+per-event resolution and global enqueue sequence.  See
 .BR tact_event
 for timestamp and frame semantics.
 .PP
@@ -2138,7 +2730,63 @@ Dropped events are not retried and can leave gaps in an application's stream;
 .BR tact_dropped_count ()
 reports the cumulative count.  Events are drained oldest first in production
 order by
-.BR tact_drain ().
+.BR tact_drain ()
+or
+.BR tact_drain_timed ().
+.PP
+.BR tact_statistics_get ()
+exposes cumulative telemetry for the same bounded ring: enqueue attempts and
+accepted events, total drops split into
+.I ordinary_dropped
+and
+.IR critical_dropped ,
+maximum observed occupancy in
+.I ring_high_water
+and current
+.IR ring_occupancy ,
+accepted-event counts by timestamp source in
+.IR source_counts ,
+and the last accepted event's timestamp, receipt time, source, resolution, and
+sequence.  These counters are diagnostic and do not change ring admission or
+coalesce events.
+.SS Timestamps, provenance, and ordering
+Every event carries a best available event time in
+.IR tact_event.timestamp_ns ;
+.BR tact_drain_timed ()
+returns the complete
+.I tact_event_time
+record alongside it.  A backend with a native event clock converts it to the
+.BR tact_now_ns ()
+time base and reports
+.BR TACT_TIMESTAMP_KERNEL
+(with the known resolution when available).  Receipt-only paths, failed clock
+selection, invalid or overflowing native conversion, synthetic
+neutralization/resync, device topology, and recovery events report
+.BR TACT_TIMESTAMP_RECEIPT
+with
+.I event_ns
+equal to
+.IR receipt_ns .
+.B TACT_TIMESTAMP_OS_SERVER
+and
+.B TACT_TIMESTAMP_HARDWARE
+are reserved provenance values for a mapped server clock or device-provided
+timestamp if a backend ever supplies one.
+.PP
+Native non-receipt timestamps are clamped per device so that device's event
+times never decrease, even when a driver reports a slightly older value.
+Receipt timestamps and synthetic events are not clamped.  Timestamps are not
+promised to be globally monotonic across different devices or between native
+and receipt events; production order is authoritative.  Events accepted into
+the ring receive a global
+.I sequence
+starting at one, and events from one report share
+.IR timestamp_ns
+and
+.IR frame .
+The enqueue sequence provides a deterministic tie-breaker for events with the
+same timestamp, and frame ties within a device follow enqueue order.  The ring
+does not coalesce or drop duplicate values on the hot path.
 .SS Backends and availability
 Requesting a backend selects one of these values; the resolved backend is
 reported in
@@ -2153,8 +2801,16 @@ is requested or when no requested/automatic backend can start;
 explains the condition.
 .TP
 .B TACT_BACKEND_AUTO
-Request-only value (1).  Select the best compiled backend for the platform.
-It is never reported as the active backend and never selects the fake backend.
+Request-only value (1).  Tries compiled backends in platform order:
+.BR EVDEV ,
+.BR WAYLAND ,
+.BR X11_XI2
+on Linux/Unix; Win32 on Windows; macOS HID on macOS.  Initialization failure
+of one candidate falls through to the next, recording diagnostic text and a
+failed start-attempt count.  It is never reported as the active backend,
+never selects the fake backend, and if no candidate starts the handle reports
+.B TACT_BACKEND_NONE
+with a reason.
 .TP
 .B TACT_BACKEND_X11_XI2
 Linux/X11 XInput2 2.1 raw input for dynamically enumerated slave pointer,
@@ -2177,7 +2833,10 @@ XIM/XLookupString as
 .B TACT_EVENT_TEXT
 events.  XI2 hierarchy and device-change events trigger rescans for hotplug and
 removal.  Raw delivery is server- and driver-dependent; gestures are not
-modeled.
+modeled.  X11 event delivery does not provide a portable useful raw event
+timestamp, so events use userspace receipt time
+.RB ( TACT_TIMESTAMP_RECEIPT )
+with zero resolution; native hardware timing should use evdev or Wayland.
 .TP
 .B TACT_BACKEND_EVDEV
 Linux evdev backend reading
@@ -2197,7 +2856,21 @@ events with tool type and pressure/tilt where exposed; writable LED outputs and
 force-feedback rumble are advertised as device outputs.  Gestures and
 active-layout text are not provided.  Device objects follow kernel device nodes
 rather than a guaranteed physical grouping; virtual devices may appear.
-Physical keyboard identity is layout independent.
+Physical keyboard identity is layout independent.  Each opened evdev node
+selects
+.B CLOCK_MONOTONIC
+with
+.BR EVIOCSCLOCKID ;
+report frames use the kernel
+.I input_event
+timestamp from
+.BR SYN_REPORT
+converted from seconds/microseconds to
+.BR TACT_TIMESTAMP_KERNEL
+nanoseconds (resolution 1000).  If the ioctl is rejected, a diagnostic is
+recorded and that device falls back to receipt timestamps instead of
+pretending its clock conversion is native.  Dropped-report recovery and
+state-query frames use receipt timestamps.
 .TP
 .B TACT_BACKEND_WIN32
 Windows Raw Input via a message-only window (4), with an optional dynamically
@@ -2224,7 +2897,11 @@ writable HID LED/output/feature reports are exposed as device outputs.
 Controllers available through XInput or WinRT Windows.Gaming.Input are
 exposed as gamepad devices with buttons, sticks, triggers, and
 duration-limited rumble; native gestures and vendor protocols are not
-covered.
+covered.  Raw Input does not provide a portable raw event timestamp here, so
+events use receipt timestamps
+.RB ( TACT_TIMESTAMP_RECEIPT ,
+resolution 0); the backend info hint reports the nominal QueryPerformanceCounter
+granularity.
 .TP
 .B TACT_BACKEND_MACOS_HID
 macOS IOHIDManager backend (5) matching Generic Desktop pointer, mouse,
@@ -2250,7 +2927,13 @@ events.  Writable HID LED elements and output/feature report elements are
 exposed as device outputs.  A dynamic Objective-C runtime GameController
 adapter exposes GCController gamepads as ordinary gamepad devices with buttons,
 sticks, and triggers (no haptics/rumble); AppKit-only devices and native
-gestures are not covered.
+gestures are not covered.  IOHID values use their kernel timestamp converted
+through the mach time base and reported as
+.B TACT_TIMESTAMP_KERNEL
+with the converted resolution; when the timestamp or time base is unavailable,
+or for the GameController adapter path, events fall back to receipt timing and
+report
+.BR TACT_TIMESTAMP_RECEIPT .
 .TP
 .B TACT_BACKEND_FAKE
 Deterministic in-process backend for tests (6).  Capabilities are
@@ -2258,7 +2941,11 @@ Deterministic in-process backend for tests (6).  Capabilities are
 .
 It is never selected by
 .B TACT_BACKEND_AUTO
-and must be requested explicitly.
+and must be requested explicitly.  Default test-clock injection labels events
+as
+.BR TACT_TIMESTAMP_RECEIPT ;
+internal test helpers can explicitly exercise other timestamp metadata and
+ordering.
 .TP
 .B TACT_BACKEND_WAYLAND
 Linux/Wayland backend using libinput and udev rather than a Wayland raw-input
@@ -2276,7 +2963,12 @@ backend reads the Linux input stack and requires permission to open
 .IR /dev/input/event*
 devices, plus a libinput build with the required support (libinput 1.19 or
 newer).  Gamepads, joysticks, and active-layout text are not mapped.  Physical
-key roles are layout independent.
+key roles are layout independent.  All mapped libinput event paths convert the
+libinput microsecond event timestamp to nanoseconds and report
+.B TACT_TIMESTAMP_KERNEL
+with resolution 1000; a zero, invalid, or overflowing timestamp falls back to
+receipt timing and reports
+.BR TACT_TIMESTAMP_RECEIPT .
 .PP
 An explicitly requested backend that is invalid or not compiled into the
 library makes
@@ -2289,6 +2981,17 @@ yields a handle whose capabilities report
 .B TACT_BACKEND_NONE
 and a non-NULL
 .IR unavailable_reason.
+For
+.BR TACT_BACKEND_AUTO
+and
+.BR tact_create_preferred (),
+runtime failures advance to the next candidate; inspect
+.BR tact_backend_info_get ()
+for
+.I fallback_attempts
+and the
+.I diagnostics
+log of every skipped, failed, and selected backend.
 .SS Raw transport and physical keyboard identity
 Events are raw transport: Tactus does not apply deadzones, axis acceleration,
 key bindings, action names, or game semantics.  Semantic roles describe
@@ -2329,9 +3032,19 @@ owned by the caller and can be read or unloaded without holding the handle.
 .TP
 .BR tact_capabilities_get (),
 .BR tact_dropped_count (),
+.BR tact_statistics_get (),
+.BR tact_backend_info_get (),
 .BR tact_now_ns ()
 Safe to call from any thread while the relevant handle is alive (or without a
-handle for the clock).
+handle for the clock).  Backend info strings are borrowed from the handle and
+remain valid until
+.BR tact_destroy ().
+.TP
+.BR tact_drain_timed ()
+Shares the single-consumer rule with
+.BR tact_drain ();
+only one consumer thread may drain a handle at a time, but the two functions
+may be used by that same consumer.
 .PP
 The input thread produces events; a single consumer drains them.  Snapshot
 loading, capture transitions, event draining, and backend input may proceed

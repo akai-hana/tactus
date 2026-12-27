@@ -31,6 +31,7 @@
 #include <sys/inotify.h>
 #include <sys/ioctl.h>
 #include <sys/stat.h>
+#include <time.h>
 #include <unistd.h>
 
 #include "tactus_linux_map.h"
@@ -122,6 +123,7 @@ typedef struct evdev_device {
     int wheel_hi_res;
     int hwheel_hi_res;
     int discard_until_syn;
+    int clock_monotonic;
     tactus_device_token *token;
 
     evdev_control_map *controls;
@@ -495,7 +497,46 @@ static int evdev_abs_to_value(
         control->range_min, control->range_max, out);
 }
 
-static void evdev_submit_frame(tact *core, evdev_device *dev) {
+int tactus_evdev_timestamp_from_input_event(
+    int64_t tv_sec, int64_t tv_usec, uint64_t *out_ns) {
+    return tactus_timestamp_from_timespec(tv_sec, tv_usec, out_ns);
+}
+
+static tactus_submit_time evdev_make_report_time(
+    const evdev_device *dev, const struct input_event *sync_event) {
+    tactus_submit_time time;
+    memset(&time, 0, sizeof(time));
+    time.receipt_ns = tact_now_ns();
+    uint64_t native = 0;
+    if (dev && dev->clock_monotonic && sync_event &&
+        tactus_evdev_timestamp_from_input_event(
+            (int64_t)sync_event->time.tv_sec,
+            (int64_t)sync_event->time.tv_usec, &native) &&
+        native != 0) {
+        time.event_ns = native;
+        time.source = TACT_TIMESTAMP_KERNEL;
+        time.resolution_ns = 1000;
+    } else {
+        time.event_ns = time.receipt_ns;
+        time.source = TACT_TIMESTAMP_RECEIPT;
+        time.resolution_ns = 0;
+    }
+    return time;
+}
+
+static tactus_submit_time evdev_make_receipt_time(void) {
+    tactus_submit_time time;
+    memset(&time, 0, sizeof(time));
+    const uint64_t now = tact_now_ns();
+    time.event_ns = now;
+    time.receipt_ns = now;
+    time.source = TACT_TIMESTAMP_RECEIPT;
+    time.resolution_ns = 0;
+    return time;
+}
+
+static void evdev_submit_frame(
+    tact *core, evdev_device *dev, const tactus_submit_time *time) {
     if (!dev->token) {
         evdev_clear_frame(dev);
         return;
@@ -508,8 +549,8 @@ static void evdev_submit_frame(tact *core, evdev_device *dev) {
         }
     }
     if (dev->pending_count > 0) {
-        tactus_core_submit_frame(
-            core, dev->token, 0, 0, dev->pending, dev->pending_count);
+        tactus_core_submit_frame_timed(
+            core, dev->token, time, 0, dev->pending, dev->pending_count);
     }
     evdev_clear_frame(dev);
 }
@@ -612,8 +653,9 @@ static int evdev_submit_sync(
 
     const size_t count = dev->pending_count;
     if (count > 0) {
-        tactus_core_submit_frame(
-            core, dev->token, 0, 0, dev->pending, count);
+        const tactus_submit_time time = evdev_make_receipt_time();
+        tactus_core_submit_frame_timed(
+            core, dev->token, &time, 0, dev->pending, count);
     }
     evdev_clear_frame(dev);
     return 0;
@@ -682,14 +724,16 @@ static tact_contact_event evdev_mt_make_contact(
     return contact;
 }
 
-static void evdev_mt_flush_contacts(tact *core, evdev_device *dev) {
+static void evdev_mt_flush_contacts(
+    tact *core, evdev_device *dev, const tactus_submit_time *time) {
     if (!dev->has_mt || !dev->token) return;
     for (uint32_t i = 0; i < dev->max_contacts; ++i) {
         evdev_mt_slot *slot = &dev->mt_slots[i];
         if (slot->pending_phase == 0) continue;
         const tact_contact_event contact =
             evdev_mt_make_contact(dev, slot, (tact_contact_phase)slot->pending_phase);
-        tactus_core_submit_contact(core, dev->token, 0, 0, &contact);
+        tactus_core_submit_contact_timed(
+            core, dev->token, time, 0, &contact);
         slot->pending_phase = 0;
         if (contact.phase == TACT_CONTACT_PHASE_END ||
             contact.phase == TACT_CONTACT_PHASE_CANCEL) {
@@ -833,8 +877,10 @@ static void evdev_handle_event(
                         if (!slot->active) continue;
                         tact_contact_event contact = evdev_mt_make_contact(
                             dev, slot, TACT_CONTACT_PHASE_CANCEL);
-                        tactus_core_submit_contact(
-                            core, dev->token, 0, 0, &contact);
+                        const tactus_submit_time cancel_time =
+                            evdev_make_receipt_time();
+                        tactus_core_submit_contact_timed(
+                            core, dev->token, &cancel_time, 0, &contact);
                         slot->active = 0;
                         slot->ending = 0;
                         slot->pending_phase = 0;
@@ -843,8 +889,10 @@ static void evdev_handle_event(
                 }
                 evdev_submit_sync(core, dev, TACT_EVENT_FLAG_RESYNC);
             } else if (event->code == SYN_REPORT) {
-                evdev_mt_flush_contacts(core, dev);
-                evdev_submit_frame(core, dev);
+                const tactus_submit_time report_time =
+                    evdev_make_report_time(dev, event);
+                evdev_mt_flush_contacts(core, dev, &report_time);
+                evdev_submit_frame(core, dev, &report_time);
             }
             break;
 
@@ -1675,6 +1723,17 @@ static int evdev_open_device(tact *core, const char *path, evdev_device *out) {
     out->node_ino = node.st_ino;
     out->node_rdev = node.st_rdev;
     snprintf(out->path, sizeof(out->path), "%s", path);
+    int clockid = CLOCK_MONOTONIC;
+    if (ioctl(fd, EVIOCSCLOCKID, &clockid) == 0) {
+        out->clock_monotonic = 1;
+    } else {
+        out->clock_monotonic = 0;
+        char note[160];
+        snprintf(note, sizeof(note),
+                 "evdev %s: EVIOCSCLOCKID CLOCK_MONOTONIC failed: %s; "
+                 "using receipt timestamps", path, strerror(errno));
+        tactus_core_append_diagnostic(core, note);
+    }
     if (evdev_register_device(core, out) != 0) {
         evdev_free_device(out);
         return -1;
@@ -1859,6 +1918,7 @@ static int evdev_reserve_poll(evdev_state *st, size_t needed) {
 }
 
 static int evdev_start(tact *core, char *err, size_t err_cap) {
+    tactus_core_set_timestamp_hint(core, TACT_TIMESTAMP_KERNEL, 1000);
     evdev_state *st = (evdev_state *)calloc(1, sizeof(*st));
     if (!st) {
         snprintf(err, err_cap, "evdev: state allocation failed");

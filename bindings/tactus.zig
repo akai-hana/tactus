@@ -29,6 +29,10 @@ pub const ControlRole = c.tact_control_role;
 pub const ControlInfo = c.tact_control_info;
 pub const DeviceInfo = c.tact_device_info;
 pub const DeviceList = c.tact_device_list;
+pub const TimestampSource = c.tact_timestamp_source;
+pub const EventTime = c.tact_event_time;
+pub const Statistics = c.tact_statistics;
+pub const BackendInfo = c.tact_backend_info;
 
 pub const backend_none: Backend = c.TACT_BACKEND_NONE;
 pub const backend_auto: Backend = c.TACT_BACKEND_AUTO;
@@ -49,6 +53,11 @@ pub const event_text: EventType = c.TACT_EVENT_TEXT;
 
 pub const event_flag_synthetic = c.TACT_EVENT_FLAG_SYNTHETIC;
 pub const event_flag_resync = c.TACT_EVENT_FLAG_RESYNC;
+
+pub const timestamp_source_receipt: TimestampSource = c.TACT_TIMESTAMP_RECEIPT;
+pub const timestamp_source_os_server: TimestampSource = c.TACT_TIMESTAMP_OS_SERVER;
+pub const timestamp_source_kernel: TimestampSource = c.TACT_TIMESTAMP_KERNEL;
+pub const timestamp_source_hardware: TimestampSource = c.TACT_TIMESTAMP_HARDWARE;
 
 pub const cap_hotplug = c.TACT_CAP_HOTPLUG;
 pub const cap_state_query = c.TACT_CAP_STATE_QUERY;
@@ -324,6 +333,13 @@ pub fn create(requested: Backend) ?*Handle {
     return c.tact_create(requested);
 }
 
+/// Try explicit backends in order, falling back on initialization failure.
+/// Returns null for an empty list, invalid entries, or invalid arguments.
+pub fn createPreferred(candidates: []const Backend) ?*Handle {
+    if (candidates.len == 0) return null;
+    return c.tact_create_preferred(candidates.ptr, candidates.len);
+}
+
 pub fn destroy(input: *Handle) void {
     c.tact_destroy(input);
 }
@@ -344,8 +360,29 @@ pub fn drain(input: *Handle, out: []Event) usize {
     return c.tact_drain(input, out.ptr, out.len);
 }
 
+/// Drain events and parallel timestamp metadata in the same order.
+pub fn drainTimed(input: *Handle, out: []Event, time: []EventTime) usize {
+    if (out.len == 0 or time.len == 0) return 0;
+    const capacity = @min(out.len, time.len);
+    return c.tact_drain_timed(input, out.ptr, time.ptr, capacity);
+}
+
 pub fn droppedCount(input: *const Handle) u64 {
     return c.tact_dropped_count(input);
+}
+
+/// Snapshot ring and timestamp telemetry. Returns null on invalid arguments.
+pub fn statistics(input: *const Handle) ?Statistics {
+    var stats: Statistics = undefined;
+    if (c.tact_statistics_get(input, &stats) != 0) return null;
+    return stats;
+}
+
+/// Chosen backend and selection diagnostics; strings valid until destroy.
+pub fn backendInfo(input: *const Handle) ?BackendInfo {
+    var info: BackendInfo = undefined;
+    if (c.tact_backend_info_get(input, &info) != 0) return null;
+    return info;
 }
 
 /// Monotonic nanosecond clock shared by all event timestamps.

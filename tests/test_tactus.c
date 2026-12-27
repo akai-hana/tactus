@@ -88,9 +88,9 @@ static tact *new_fake(void) {
 
 static int test_constants_and_helpers(void) {
     CHECK_EQ(TACT_VERSION_MAJOR, 1);
-    CHECK_EQ(TACT_VERSION_MINOR, 0);
+    CHECK_EQ(TACT_VERSION_MINOR, 1);
     CHECK_EQ(TACT_VERSION_PATCH, 0);
-    CHECK(strcmp(TACT_VERSION_STRING, "1.0.0") == 0);
+    CHECK(strcmp(TACT_VERSION_STRING, "1.1.0") == 0);
 
     CHECK_EQ(TACT_BACKEND_NONE, 0);
     CHECK_EQ(TACT_BACKEND_AUTO, 1);
@@ -594,6 +594,34 @@ static int test_clock(void) {
     CHECK(a > 0);
     const uint64_t b = tact_now_ns();
     CHECK(b >= a);
+
+    uint64_t ns = 0;
+    CHECK(tactus_timestamp_from_usec(1234, &ns));
+    CHECK_U64(ns, 1234000);
+    CHECK(!tactus_timestamp_from_usec(UINT64_MAX / 1000 + 1, &ns));
+    CHECK(tactus_timestamp_from_timespec(2, 345, &ns));
+    CHECK_U64(ns, 2000345000);
+    CHECK(!tactus_timestamp_from_timespec(-1, 0, &ns));
+    CHECK(!tactus_timestamp_from_timespec(0, 1000000, &ns));
+    CHECK(!tactus_timestamp_from_timespec(
+        (int64_t)(UINT64_MAX / 1000000000ull) + 1, 0, &ns));
+    CHECK(tactus_timestamp_from_ticks(5, 1, 3, &ns));
+    CHECK_U64(ns, 1);
+    CHECK(tactus_timestamp_from_ticks(1, 100, 3, &ns));
+    CHECK_U64(ns, 33);
+    CHECK(tactus_timestamp_from_ticks(1000000000, 1, 1, &ns));
+    CHECK_U64(ns, 1000000000);
+    CHECK(tactus_timestamp_from_ticks(UINT64_MAX, 1, 1, &ns));
+    CHECK_U64(ns, UINT64_MAX);
+    /* Valid quotient even though numer/denom > 1 and rem*numer overflows. */
+    CHECK(tactus_timestamp_from_ticks(2, UINT64_MAX, UINT64_MAX - 1, &ns));
+    CHECK_U64(ns, 2);
+    CHECK(!tactus_timestamp_from_ticks(UINT64_MAX, 2, 1, &ns));
+    CHECK(!tactus_timestamp_from_ticks(1, 1, 0, &ns));
+#ifdef TACTUS_HAS_EVDEV
+    CHECK(tactus_evdev_timestamp_from_input_event(1, 2, &ns));
+    CHECK_U64(ns, 1000002000);
+#endif
     return 0;
 }
 
@@ -656,6 +684,415 @@ static int test_backend_selection(void) {
         CHECK(caps->unavailable_reason == NULL);
     }
     tact_destroy(auto_input);
+    return 0;
+}
+
+static int test_timestamp_metadata(void) {
+    tact *t = new_fake();
+    CHECK(t != NULL);
+    tactus_test_clock_set(1000);
+    CHECK_EQ(tact_set_capture(t, 1, 1), 0);
+    CHECK_EQ(tactus_fake_barrier(t, 0), 0);
+
+    tactus_control_desc control = {
+        .kind = TACT_CONTROL_KIND_BUTTON,
+        .role = TACT_ROLE_GAMEPAD_SOUTH,
+        .min_value = 0,
+        .max_value = 1,
+        .neutral_value = 0,
+        .initial_value = 0,
+        .initial_valid = 1,
+        .name = "button",
+    };
+    const tactus_device_desc desc = {
+        .name = "Timestamp Device",
+        .vendor_id = 1,
+        .product_id = 2,
+        .bus = 3,
+        .controls = &control,
+        .control_count = 1,
+        .max_contacts = 1,
+    };
+    uint32_t id = 0;
+    CHECK_EQ(tactus_fake_add_device(t, &desc, &id), 0);
+    CHECK_EQ(tactus_fake_barrier(t, 0), 0);
+
+    tact_event events[8];
+    tact_event_time times[8];
+    CHECK_EQ(tact_drain_timed(
+                 t, events, times, ARRAY_LEN(events)), 1);
+    CHECK_EQ(events[0].type, TACT_EVENT_DEVICE_ADDED);
+    CHECK_U64(times[0].event_ns, 1000);
+    CHECK_U64(times[0].receipt_ns, 1000);
+    CHECK_EQ(times[0].source, TACT_TIMESTAMP_RECEIPT);
+    CHECK_U64(times[0].sequence, 1);
+
+    const tactus_frame_entry entry_down = { .control_id = 1, .value = 1 };
+    const tactus_frame_entry entry_up = { .control_id = 1, .value = 0 };
+    tact_event_time time = {
+        .event_ns = 5000,
+        .receipt_ns = 4500,
+        .source = TACT_TIMESTAMP_KERNEL,
+        .resolution_ns = 1000,
+    };
+    CHECK_EQ(tactus_fake_submit_frame_timed(
+                 t, id, &time, 0, &entry_down, 1), 0);
+    CHECK_EQ(tactus_fake_barrier(t, 0), 0);
+    /* A backwards native timestamp is clamped per device, preserving order. */
+    tact_event_time backwards = {
+        .event_ns = 4000,
+        .receipt_ns = 4600,
+        .source = TACT_TIMESTAMP_KERNEL,
+        .resolution_ns = 1000,
+    };
+    CHECK_EQ(tactus_fake_submit_frame_timed(
+                 t, id, &backwards, 0, &entry_up, 1), 0);
+    CHECK_EQ(tactus_fake_barrier(t, 0), 0);
+
+    const size_t drained = tact_drain_timed(
+        t, events, times, ARRAY_LEN(events));
+    CHECK_EQ(drained, 2);
+    CHECK_U64(events[0].timestamp_ns, 5000);
+    CHECK_U64(events[1].timestamp_ns, 5000);
+    CHECK_U64(times[0].event_ns, 5000);
+    CHECK_U64(times[0].receipt_ns, 4500);
+    CHECK_EQ(times[0].source, TACT_TIMESTAMP_KERNEL);
+    CHECK_EQ(times[0].resolution_ns, 1000);
+    CHECK_U64(times[1].receipt_ns, 4600);
+    CHECK_EQ(times[1].source, TACT_TIMESTAMP_KERNEL);
+    CHECK_U64(times[1].sequence, times[0].sequence + 1);
+    CHECK(events[0].frame != events[1].frame);
+
+    /* Equal timestamps preserve enqueue/control order and get unique sequence. */
+    tactus_control_desc controls[2] = {
+        {
+            .kind = TACT_CONTROL_KIND_BUTTON,
+            .role = TACT_ROLE_KEY_A,
+            .min_value = 0,
+            .max_value = 1,
+            .neutral_value = 0,
+            .name = "A",
+        },
+        {
+            .kind = TACT_CONTROL_KIND_BUTTON,
+            .role = TACT_ROLE_KEY_B,
+            .min_value = 0,
+            .max_value = 1,
+            .neutral_value = 0,
+            .name = "B",
+        },
+    };
+    const tactus_device_desc tie_desc = {
+        .name = "Tie Device",
+        .vendor_id = 4,
+        .product_id = 5,
+        .bus = 3,
+        .controls = controls,
+        .control_count = 2,
+    };
+    uint32_t tie_id = 0;
+    CHECK_EQ(tactus_fake_add_device(t, &tie_desc, &tie_id), 0);
+    CHECK_EQ(tactus_fake_barrier(t, 0), 0);
+    CHECK_EQ(tact_drain_timed(t, events, times, ARRAY_LEN(events)), 1);
+    CHECK_EQ(events[0].type, TACT_EVENT_DEVICE_ADDED);
+    const tactus_frame_entry tied_entries[2] = {
+        { .control_id = 1, .value = 1 },
+        { .control_id = 2, .value = 1 },
+    };
+    const tact_event_time tied_time = {
+        .event_ns = 9000,
+        .receipt_ns = 5000,
+        .source = TACT_TIMESTAMP_KERNEL,
+        .resolution_ns = 1000,
+    };
+    CHECK_EQ(tactus_fake_submit_frame_timed(
+                 t, tie_id, &tied_time, 0, tied_entries, 2), 0);
+    CHECK_EQ(tactus_fake_barrier(t, 0), 0);
+    CHECK_EQ(tact_drain_timed(t, events, times, ARRAY_LEN(events)), 2);
+    CHECK_EQ(events[0].type, TACT_EVENT_CONTROL);
+    CHECK_EQ(events[1].type, TACT_EVENT_CONTROL);
+    CHECK_U64(events[0].timestamp_ns, 9000);
+    CHECK_U64(events[1].timestamp_ns, 9000);
+    CHECK_EQ(events[0].frame, events[1].frame);
+    CHECK(events[0].control_id < events[1].control_id);
+    CHECK_U64(times[1].sequence, times[0].sequence + 1);
+    CHECK_EQ(times[0].source, TACT_TIMESTAMP_KERNEL);
+    CHECK_EQ(times[1].source, TACT_TIMESTAMP_KERNEL);
+
+    tact_event_time text_time = {
+        .event_ns = 7000,
+        .receipt_ns = 4800,
+        .source = TACT_TIMESTAMP_OS_SERVER,
+        .resolution_ns = 7,
+    };
+    CHECK_EQ(tactus_fake_submit_text_timed(t, id, &text_time, 'A'), 0);
+    CHECK_EQ(tactus_fake_barrier(t, 0), 0);
+    CHECK_EQ(tact_drain_timed(t, events, times, ARRAY_LEN(events)), 1);
+    CHECK_EQ(events[0].type, TACT_EVENT_TEXT);
+    CHECK_U64(events[0].timestamp_ns, 7000);
+    CHECK_U64(times[0].receipt_ns, 4800);
+    CHECK_EQ(times[0].source, TACT_TIMESTAMP_OS_SERVER);
+    CHECK_EQ(times[0].resolution_ns, 7);
+    CHECK_U64(times[0].sequence, 7);
+
+    tact_statistics stats;
+    CHECK_EQ(tact_statistics_get(NULL, &stats), -1);
+    CHECK_EQ(tact_statistics_get(t, NULL), -1);
+    CHECK_EQ(tact_statistics_get(t, &stats), 0);
+    CHECK_U64(stats.dropped, 0);
+    CHECK_U64(stats.ordinary_dropped, 0);
+    CHECK_U64(stats.critical_dropped, 0);
+    CHECK_U64(stats.enqueue_attempts, 7);
+    CHECK_U64(stats.enqueued, 7);
+    CHECK_U64(stats.ring_high_water, 2);
+    CHECK_U64(stats.ring_occupancy, 0);
+    CHECK_U64(stats.last_event_ns, 7000);
+    CHECK_U64(stats.last_receipt_ns, 4800);
+    CHECK_U64(stats.last_sequence, 7);
+    CHECK_EQ(stats.last_source, TACT_TIMESTAMP_OS_SERVER);
+    CHECK_EQ(stats.last_resolution_ns, 7);
+    CHECK_U64(stats.source_counts[TACT_TIMESTAMP_RECEIPT], 2);
+    CHECK_U64(stats.source_counts[TACT_TIMESTAMP_OS_SERVER], 1);
+    CHECK_U64(stats.source_counts[TACT_TIMESTAMP_KERNEL], 4);
+    CHECK_U64(stats.source_counts[TACT_TIMESTAMP_HARDWARE], 0);
+    CHECK_EQ(stats.ring_capacity, TACTUS_RING_CAPACITY);
+    CHECK_EQ(stats.ring_ordinary_limit, TACTUS_RING_ORDINARY_LIMIT);
+    CHECK_EQ(tact_drain_timed(t, NULL, times, 1), 0);
+    CHECK_EQ(tact_drain_timed(t, events, NULL, 1), 0);
+
+    tact_backend_info info;
+    CHECK_EQ(tact_backend_info_get(NULL, &info), -1);
+    CHECK_EQ(tact_backend_info_get(t, NULL), -1);
+    CHECK_EQ(tact_backend_info_get(t, &info), 0);
+    CHECK_EQ(info.requested, TACT_BACKEND_FAKE);
+    CHECK_EQ(info.backend, TACT_BACKEND_FAKE);
+    CHECK(info.backend_name != NULL);
+    CHECK(strcmp(info.backend_name, "fake") == 0);
+    CHECK(info.unavailable_reason == NULL);
+    CHECK(info.diagnostics != NULL);
+    CHECK(strstr(info.diagnostics, "selected fake") != NULL);
+    CHECK_EQ(info.fallback_attempts, 0);
+
+    tactus_test_clock_clear();
+    tact_destroy(t);
+    return 0;
+}
+
+static int test_ring_telemetry(void) {
+    tactus_ring ring;
+    tactus_ring_init(&ring);
+    tact_event ev = {0};
+    ev.type = TACT_EVENT_CONTROL;
+    ev.value = 1;
+    tact_event_time time = {
+        .event_ns = 100,
+        .receipt_ns = 90,
+        .source = TACT_TIMESTAMP_KERNEL,
+        .resolution_ns = 5,
+    };
+    for (uint32_t i = 0; i < TACTUS_RING_ORDINARY_LIMIT; ++i) {
+        ev.value = (int32_t)i;
+        time.event_ns = 100 + i;
+        time.receipt_ns = 90 + i;
+        CHECK_EQ(tactus_ring_push_timed(&ring, &ev, &time, 0), 1);
+    }
+    for (uint32_t i = 0; i < 5; ++i) {
+        CHECK_EQ(tactus_ring_push_timed(&ring, &ev, &time, 0), 0);
+    }
+    for (uint32_t i = 0; i < TACTUS_RING_RESERVE; ++i) {
+        ev.value = (int32_t)(2000 + i);
+        CHECK_EQ(tactus_ring_push_timed(&ring, &ev, &time, 1), 1);
+    }
+    for (uint32_t i = 0; i < 2; ++i) {
+        CHECK_EQ(tactus_ring_push_timed(&ring, &ev, &time, 1), 0);
+    }
+
+    tact_statistics stats;
+    tactus_ring_get_stats(&ring, &stats);
+    CHECK_U64(stats.dropped, 7);
+    CHECK_U64(stats.ordinary_dropped, 5);
+    CHECK_U64(stats.critical_dropped, 2);
+    CHECK_U64(stats.enqueue_attempts,
+             TACTUS_RING_CAPACITY + 7);
+    CHECK_U64(stats.enqueued, TACTUS_RING_CAPACITY);
+    CHECK_U64(stats.ring_high_water, TACTUS_RING_CAPACITY);
+    CHECK_U64(stats.ring_occupancy, TACTUS_RING_CAPACITY);
+    CHECK_EQ(stats.last_source, TACT_TIMESTAMP_KERNEL);
+    CHECK_EQ(stats.last_resolution_ns, 5);
+    CHECK_U64(stats.source_counts[TACT_TIMESTAMP_KERNEL],
+             TACTUS_RING_CAPACITY);
+
+    tact_event out[4];
+    tact_event_time out_time[4];
+    CHECK_EQ(tactus_ring_drain_timed(&ring, out, out_time, 4), 4);
+    CHECK_EQ(out[0].value, 0);
+    CHECK_U64(out_time[0].sequence, 1);
+    CHECK_U64(out_time[0].event_ns, 100);
+    CHECK_U64(out_time[0].receipt_ns, 90);
+    CHECK_EQ(out_time[0].source, TACT_TIMESTAMP_KERNEL);
+    CHECK_EQ(out_time[0].resolution_ns, 5);
+    CHECK_U64(out_time[3].sequence, 4);
+    tactus_ring_get_stats(&ring, &stats);
+    CHECK_U64(stats.ring_occupancy, TACTUS_RING_CAPACITY - 4);
+    return 0;
+}
+
+static int test_synthetic_8khz_stress(void) {
+    tact *t = new_fake();
+    CHECK(t != NULL);
+    CHECK_EQ(tact_set_capture(t, 1, 1), 0);
+    CHECK_EQ(tactus_fake_barrier(t, 0), 0);
+
+    tactus_control_desc control = {
+        .kind = TACT_CONTROL_KIND_RELATIVE_AXIS,
+        .role = TACT_ROLE_POINTER_X,
+        .min_value = INT32_MIN,
+        .max_value = INT32_MAX,
+        .neutral_value = 0,
+        .name = "pointer x",
+    };
+    const tactus_device_desc desc = {
+        .name = "8kHz Synthetic Pointer",
+        .vendor_id = 0x1234,
+        .product_id = 0x8000,
+        .bus = 3,
+        .controls = &control,
+        .control_count = 1,
+    };
+    uint32_t id = 0;
+    CHECK_EQ(tactus_fake_add_device(t, &desc, &id), 0);
+    CHECK_EQ(tactus_fake_barrier(t, 0), 0);
+    tact_event added;
+    CHECK_EQ(tact_drain(t, &added, 1), 1);
+    CHECK_EQ(added.type, TACT_EVENT_DEVICE_ADDED);
+
+    enum { FRAMES = 8000, BATCH = 64 };
+    const uint64_t base_ns = 1000000;
+    const uint64_t interval_ns = 125000; /* 8 kHz */
+    uint64_t sequences[FRAMES];
+    uint64_t timestamps[FRAMES];
+    size_t total = 0;
+    int32_t value = 1;
+
+    for (size_t batch_start = 0; batch_start < FRAMES; batch_start += BATCH) {
+        const size_t batch_count =
+            FRAMES - batch_start < BATCH ? FRAMES - batch_start : BATCH;
+        for (size_t i = 0; i < batch_count; ++i) {
+            const size_t frame = batch_start + i;
+            const uint64_t event_ns = base_ns + frame * interval_ns;
+            tact_event_time time = {
+                .event_ns = event_ns,
+                .receipt_ns = event_ns + 500,
+                .source = TACT_TIMESTAMP_KERNEL,
+                .resolution_ns = 1000,
+            };
+            const tactus_frame_entry entry = {
+                .control_id = 1,
+                .value = value++,
+            };
+            CHECK_EQ(tactus_fake_submit_frame_timed(
+                         t, id, &time, 0, &entry, 1), 0);
+        }
+        CHECK_EQ(tactus_fake_barrier(t, 0), 0);
+        for (;;) {
+            tact_event events[BATCH];
+            tact_event_time times[BATCH];
+            const size_t n = tact_drain_timed(
+                t, events, times, ARRAY_LEN(events));
+            if (n == 0) break;
+            for (size_t i = 0; i < n; ++i) {
+                CHECK(total < FRAMES);
+                CHECK_EQ(events[i].type, TACT_EVENT_AXIS);
+                CHECK_EQ(events[i].device_id, id);
+                CHECK_U64(times[i].event_ns, events[i].timestamp_ns);
+                CHECK_EQ(times[i].source, TACT_TIMESTAMP_KERNEL);
+                CHECK_EQ(times[i].resolution_ns, 1000);
+                sequences[total] = times[i].sequence;
+                timestamps[total] = times[i].event_ns;
+                ++total;
+            }
+        }
+    }
+    CHECK_EQ(total, FRAMES);
+    for (size_t i = 0; i < FRAMES; ++i) {
+        CHECK_U64(timestamps[i], base_ns + i * interval_ns);
+        CHECK_U64(sequences[i], 2 + i);
+    }
+
+    tact_statistics stats;
+    CHECK_EQ(tact_statistics_get(t, &stats), 0);
+    CHECK_U64(stats.dropped, 0);
+    CHECK_U64(stats.ordinary_dropped, 0);
+    CHECK_U64(stats.critical_dropped, 0);
+    CHECK_U64(stats.enqueue_attempts, FRAMES + 1);
+    CHECK_U64(stats.enqueued, FRAMES + 1);
+    CHECK(stats.ring_high_water >= 1);
+    CHECK(stats.ring_high_water <= BATCH);
+    CHECK_U64(stats.ring_occupancy, 0);
+    CHECK_U64(stats.last_sequence, FRAMES + 1);
+    CHECK_EQ(stats.last_source, TACT_TIMESTAMP_KERNEL);
+    CHECK_U64(stats.last_event_ns,
+             base_ns + (FRAMES - 1) * interval_ns);
+    tactus_test_clock_clear();
+    tact_destroy(t);
+    return 0;
+}
+
+static int test_backend_fallback(void) {
+    CHECK(tact_create_preferred(NULL, 1) == NULL);
+    tact_backend invalid_none[] = { TACT_BACKEND_NONE };
+    CHECK(tact_create_preferred(invalid_none, 1) == NULL);
+    tact_backend invalid_auto[] = { TACT_BACKEND_AUTO };
+    CHECK(tact_create_preferred(invalid_auto, 1) == NULL);
+    tact_backend invalid_enum[] = { (tact_backend)999 };
+    CHECK(tact_create_preferred(invalid_enum, 1) == NULL);
+    CHECK(tact_create_preferred(invalid_none, 0) == NULL);
+
+    tact *pref = tact_create_preferred(invalid_none + 0, 0);
+    CHECK(pref == NULL);
+
+    tact_backend only_fake[] = { TACT_BACKEND_FAKE };
+    pref = tact_create_preferred(only_fake, 1);
+    CHECK(pref != NULL);
+    const tact_capabilities *caps = tact_capabilities_get(pref);
+    CHECK(caps && caps->backend == TACT_BACKEND_FAKE);
+    tact_backend_info info;
+    CHECK_EQ(tact_backend_info_get(pref, &info), 0);
+    CHECK_EQ(info.backend, TACT_BACKEND_FAKE);
+    CHECK_EQ(info.fallback_attempts, 0);
+    tact_destroy(pref);
+
+    tactus_test_fail_backend_start(TACT_BACKEND_FAKE);
+    tact *failed = tact_create(TACT_BACKEND_FAKE);
+    CHECK(failed != NULL);
+    caps = tact_capabilities_get(failed);
+    CHECK(caps && caps->backend == TACT_BACKEND_NONE);
+    CHECK(caps->unavailable_reason != NULL);
+    CHECK_EQ(tact_backend_info_get(failed, &info), 0);
+    CHECK_EQ(info.requested, TACT_BACKEND_FAKE);
+    CHECK_EQ(info.backend, TACT_BACKEND_NONE);
+    CHECK_EQ(info.fallback_attempts, 1);
+    CHECK(strstr(info.diagnostics, "fake") != NULL);
+    CHECK(strstr(info.diagnostics, "test-injected") != NULL);
+    tact_destroy(failed);
+    tactus_test_clear_backend_failures();
+
+#ifdef TACTUS_HAS_EVDEV
+    tactus_test_fail_backend_start(TACT_BACKEND_EVDEV);
+    tact_backend chain[] = { TACT_BACKEND_EVDEV, TACT_BACKEND_FAKE };
+    pref = tact_create_preferred(chain, ARRAY_LEN(chain));
+    CHECK(pref != NULL);
+    caps = tact_capabilities_get(pref);
+    CHECK(caps && caps->backend == TACT_BACKEND_FAKE);
+    CHECK_EQ(tact_backend_info_get(pref, &info), 0);
+    CHECK_EQ(info.requested, TACT_BACKEND_AUTO);
+    CHECK_EQ(info.backend, TACT_BACKEND_FAKE);
+    CHECK_EQ(info.fallback_attempts, 1);
+    CHECK(strstr(info.diagnostics, "evdev") != NULL);
+    CHECK(strstr(info.diagnostics, "selected fake") != NULL);
+    tact_destroy(pref);
+    tactus_test_clear_backend_failures();
+#endif
     return 0;
 }
 
@@ -2991,7 +3428,11 @@ int main(void) {
         {"hid_usage_mapping", test_hid_usage_mapping},
         {"clock", test_clock},
         {"backend_selection", test_backend_selection},
+        {"backend_fallback", test_backend_fallback},
+        {"synthetic_8khz_stress", test_synthetic_8khz_stress},
+        {"timestamp_metadata", test_timestamp_metadata},
         {"ring", test_ring},
+        {"ring_telemetry", test_ring_telemetry},
         {"device_snapshots", test_device_snapshots},
         {"removal_rules", test_removal_rules},
         {"deferred_registration", test_deferred_registration},
