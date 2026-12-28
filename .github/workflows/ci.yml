@@ -25,7 +25,7 @@ jobs:
             linking: shared
             shared: "ON"
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - name: Install Linux build and documentation dependencies
         run: |
           sudo apt-get update
@@ -54,8 +54,8 @@ jobs:
     name: Linux Zig build/tests/install
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
-      - uses: mlugg/setup-zig@v2
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29 # v2.2.1
         with:
           version: 0.17.1
       - name: Install Linux dependencies
@@ -84,7 +84,7 @@ jobs:
           - asan-ubsan
           - tsan
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - name: Install dependencies
         run: |
           sudo apt-get update
@@ -126,7 +126,7 @@ jobs:
           - os: macos-latest
             cmake_args: ""
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - name: Configure static
         run: cmake -S . -B build ${{ matrix.cmake_args }} -DCMAKE_BUILD_TYPE=Release -DTACTUS_BUILD_TESTS=ON -DTACTUS_BUILD_FUZZ=ON -DTACTUS_BUILD_BENCH=ON
       - name: Build static
@@ -143,7 +143,7 @@ jobs:
       matrix:
         os: [windows-latest, macos-latest]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - name: Configure shared
         run: cmake -S . -B build-shared -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=ON -DTACTUS_BUILD_TESTS=OFF
       - name: Build shared
