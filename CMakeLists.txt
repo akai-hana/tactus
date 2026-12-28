@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-project(tactus VERSION 2.0.0 LANGUAGES C)
+project(tactus VERSION 2.0.1 LANGUAGES C)
 
 include(GNUInstallDirs)
 include(CMakePackageConfigHelpers)
@@ -456,7 +456,7 @@ if(TACTUS_BUILD_TESTS)
     find_program(TACTUS_MANDOC_EXECUTABLE mandoc)
     if(TACTUS_MANDOC_EXECUTABLE AND TACTUS_MAN_PAGES)
         add_test(NAME test_man_lint
-            COMMAND "${TACTUS_MANDOC_EXECUTABLE}" -T lint
+            COMMAND "${TACTUS_MANDOC_EXECUTABLE}" -Tlint -Werror
                 ${TACTUS_MAN_PAGES}
         )
     elseif(NOT TACTUS_MANDOC_EXECUTABLE)

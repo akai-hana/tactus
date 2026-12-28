@@ -72,7 +72,7 @@ jobs:
           test -f zig-install/include/tactus.h
           test -f zig-install/include/tactus_backend.h
           test -f zig-install/include/tactus_fake.h
-          test -f zig-install/share/man/man3/tact.3
+          test -f zig-install/share/man/man3/tactus.3
 
   sanitizers:
     name: Linux ${{ matrix.sanitizer }}

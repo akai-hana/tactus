@@ -70,9 +70,9 @@
 /* Minor version component. */
 #define TACT_VERSION_MINOR 0
 /* Patch version component. */
-#define TACT_VERSION_PATCH 0
+#define TACT_VERSION_PATCH 1
 /* Human-readable version string. */
-#define TACT_VERSION_STRING "2.0.0"
+#define TACT_VERSION_STRING "2.0.1"
 
 #ifdef __cplusplus
 extern "C" {

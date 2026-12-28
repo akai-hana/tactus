@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 /*
- * Tactus 2.0.0 core, fake backend, registry, ring, capture, and mapping tests.
+ * Tactus 2.0.1 core, fake backend, registry, ring, capture, and mapping tests.
  * The test executable compiles the internal contract and the platform backends
  * included by the build system.
  */
@@ -89,8 +89,8 @@ static tact *new_fake(void) {
 static int test_constants_and_helpers(void) {
     CHECK_EQ(TACT_VERSION_MAJOR, 2);
     CHECK_EQ(TACT_VERSION_MINOR, 0);
-    CHECK_EQ(TACT_VERSION_PATCH, 0);
-    CHECK(strcmp(TACT_VERSION_STRING, "2.0.0") == 0);
+    CHECK_EQ(TACT_VERSION_PATCH, 1);
+    CHECK(strcmp(TACT_VERSION_STRING, "2.0.1") == 0);
 
     CHECK_EQ(TACT_BACKEND_NONE, 0);
     CHECK_EQ(TACT_BACKEND_AUTO, 1);

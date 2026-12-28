@@ -160,8 +160,8 @@ test "AUTO returns a handle whether or not a backend initializes" {
 test "version constants, events, and helpers are exposed" {
     try expectValue(@as(u32, 2), tactus.version_major);
     try expectValue(@as(u32, 0), tactus.version_minor);
-    try expectValue(@as(u32, 0), tactus.version_patch);
-    try std.testing.expectEqualStrings("2.0.0", tactus.version_string);
+    try expectValue(@as(u32, 1), tactus.version_patch);
+    try std.testing.expectEqualStrings("2.0.1", tactus.version_string);
 
     try expectValue(@as(u32, 1), asU32(tactus.event_device_added));
     try expectValue(@as(u32, 2), asU32(tactus.event_device_removed));
@@ -569,7 +569,6 @@ test "device snapshots survive removal and handle destruction" {
     try expectValue(tactus.control_kind_button, key.kind);
 }
 
-
 test "timed drain, statistics, backend info, and preferred selection" {
     const handle = tactus.create(tactus.backend_fake) orelse return error.UnexpectedNull;
     defer tactus.destroy(handle);
@@ -608,7 +607,12 @@ test "timed drain, statistics, backend info, and preferred selection" {
     const id = try addDevice(handle, &desc);
     try barrier(handle);
     try expectValue(@as(c_int, 0), tactus_fake_submit_frame(
-        handle, id, 4242, 0, &.{.{ .control_id = 1, .value = 1, .flags = 0 }}, 1,
+        handle,
+        id,
+        4242,
+        0,
+        &.{.{ .control_id = 1, .value = 1, .flags = 0 }},
+        1,
     ));
     try barrier(handle);
     var events: [8]tactus.Event = undefined;
@@ -638,7 +642,7 @@ test "timed drain, statistics, backend info, and preferred selection" {
     try expectValue(@as(u32, 0), info.fallback_attempts);
     try std.testing.expect(tactus.cString(info.diagnostics).len > 0);
 
-    const candidates = [_]tactus.Backend{ tactus.backend_fake };
+    const candidates = [_]tactus.Backend{tactus.backend_fake};
     const preferred = tactus.createPreferred(&candidates) orelse return error.UnexpectedNull;
     defer tactus.destroy(preferred);
     const preferred_caps = tactus.capabilities(preferred);

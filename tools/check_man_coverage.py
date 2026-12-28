@@ -121,12 +121,15 @@ def contains_token(text: str, identifier: str) -> bool:
 
 def extract_see_also(text: str):
     refs = []
-    match = re.search(r"^\.SH\s+SEE ALSO\s*$(.*?)(?=^\.SH\s+|\Z)",
+    match = re.search(r"^\.Sh\s+SEE ALSO\s*$(.*?)(?=^\.Sh\s+|\Z)",
                       text, flags=re.S | re.M)
     if not match:
         return refs
-    for name in re.findall(r"\b([A-Za-z_][A-Za-z0-9_]*)\s*\(3\)",
-                           match.group(1)):
+    body = match.group(1)
+    for name in re.findall(r"^\.Xr\s+([A-Za-z_][A-Za-z0-9_]*)\s+3\b",
+                           body, flags=re.M):
+        refs.append(name)
+    for name in re.findall(r"\b([A-Za-z_][A-Za-z0-9_]*)\s*\(3\)", body):
         refs.append(name)
     return unique_in_order(refs)
 
@@ -141,9 +144,9 @@ REQUIRED_MAN_MARKERS = (
     ("null-handle behavior", r"\bNULL\b"),
     ("borrowed ownership", r"\bborrowed\b"),
     ("owned snapshots", r"\bowned\b"),
-    ("threading section", r"^\.SH\s+THREADING\s*$"),
-    ("behavior section", r"^\.SH\s+BEHAVIOR\s*$"),
-    ("example section", r"^\.SH\s+EXAMPLE\s*$"),
+    ("threading section", r"^\.Sh\s+THREADING\s*$"),
+    ("behavior section", r"^\.Sh\s+BEHAVIOR\s*$"),
+    ("example section", r"^\.Sh\s+EXAMPLE\s*$"),
 )
 
 
@@ -212,7 +215,7 @@ def main(argv: list[str] | None = None) -> int:
     missing = [ident for ident in public_ids
                if not contains_token(all_man_text, ident)]
     functions_match = re.search(
-        r"^\.SH\s+FUNCTIONS\s*$(.*?)(?=^\.SH\s+|\Z)",
+        r"^\.Sh\s+FUNCTIONS\s*$(.*?)(?=^\.Sh\s+|\Z)",
         all_man_text, flags=re.S | re.M)
     functions_text = functions_match.group(1) if functions_match else ""
     undocumented_functions = [name for name in api_functions
@@ -226,7 +229,7 @@ def main(argv: list[str] | None = None) -> int:
     unresolved_see_also = []
     missing_name_section = []
     for filename, text in sorted(pages.items()):
-        if not re.search(r"^\.SH\s+NAME\s*$", text, flags=re.M):
+        if not re.search(r"^\.Sh\s+NAME\s*$", text, flags=re.M):
             missing_name_section.append(filename)
         for ref in extract_see_also(text):
             if ref not in page_names:

@@ -5,7 +5,7 @@ dedicated thread and delivers timestamped, normalized devices, controls, and
 events through a bounded lock-free SPSC ring. It is a transport layer: action
 bindings, deadzones, calibration, and IME composition stay in the application.
 
-The complete API contract lives in the installed headers and `tact(3)`:
+The complete API contract lives in the installed headers and `tactus(3)`:
 
 - `tactus.h` — core handles, types, events, capture, snapshots, outputs, and
   structured feature queries.
@@ -122,7 +122,7 @@ target_link_libraries(app PRIVATE tactus::tactus)
 
 or `pkg-config --cflags --libs tactus`. The installed set includes all four
 public headers, the library, CMake package config, pkg-config file, and
-`tact(3)`.
+`tactus(3)`.
 
 ### Zig
 
@@ -133,7 +133,7 @@ manifest. Options mirror CMake: `-DTACTUS_ENABLE_X11=...`,
 runs the portable C/public-seam and Zig tests and compiles the C examples;
 `zig build example` builds the C and Zig examples.
 `zig build install` is deliberately limited to the static library, public
-headers, and `tact(3)`; CMake/pkg-config metadata is installed by the CMake
+headers, and `tactus(3)`; CMake/pkg-config metadata is installed by the CMake
 build.
 
 ## Minimal C example
@@ -301,7 +301,7 @@ CMake runs core/fake/capture/ring/fallback tests, an external out-of-tree
 backend integration test, fuzz/benchmark smoke harnesses, man coverage and
 lint checks, and an installed-consumer smoke test (pkg-config, CMake, C++,
 examples). `PLAN.md` is a development roadmap, not installed API
-documentation; the headers and `tact(3)` are normative.
+documentation; the headers and `tactus(3)` are normative.
 
 ## License
 
