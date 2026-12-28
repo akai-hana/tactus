@@ -3400,6 +3400,7 @@ typedef struct test_entry {
 } test_entry;
 
 int main(void) {
+    setvbuf(stdout, NULL, _IONBF, 0);
     const test_entry tests[] = {
         {"constants_and_helpers", test_constants_and_helpers},
         {"normalize_axis", test_normalize_axis},

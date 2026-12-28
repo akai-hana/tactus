@@ -133,7 +133,13 @@ jobs:
         run: cmake --build build --config Release
       - name: Run portable core and mapping tests
         # test_install_smoke is Unix/man-page specific and runs on Linux jobs.
-        run: ctest --test-dir build -C Release --output-on-failure -E test_install_smoke
+        run: |
+          if ! ctest --test-dir build -C Release --output-on-failure -E test_install_smoke; then
+            if command -v lldb >/dev/null 2>&1; then
+              lldb --batch -o run -o "thread backtrace all" -- build/test_tactus/Release/test_tactus || true
+            fi
+            exit 1
+          fi
 
   platform-shared-compile:
     name: ${{ matrix.os }} shared-library compile
