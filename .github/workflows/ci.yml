@@ -134,7 +134,6 @@ jobs:
       - name: Run portable core and mapping tests
         # test_install_smoke is Unix/man-page specific and runs on Linux jobs.
         shell: bash
-        shell: bash
         run: |
           if ! ctest --test-dir build -C Release --output-on-failure -E test_install_smoke; then
             test_bin="$(find build -type f \( -name test_tactus -o -name test_tactus.exe \) | head -n 1)"
