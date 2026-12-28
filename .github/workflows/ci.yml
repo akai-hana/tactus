@@ -134,10 +134,12 @@ jobs:
       - name: Run portable core and mapping tests
         # test_install_smoke is Unix/man-page specific and runs on Linux jobs.
         shell: bash
+        shell: bash
         run: |
           if ! ctest --test-dir build -C Release --output-on-failure -E test_install_smoke; then
-            if command -v lldb >/dev/null 2>&1; then
-              lldb --batch -o run -o "thread backtrace all" -- build/test_tactus/Release/test_tactus || true
+            test_bin="$(find build -type f \( -name test_tactus -o -name test_tactus.exe \) | head -n 1)"
+            if [ -n "$test_bin" ] && command -v lldb >/dev/null 2>&1; then
+              lldb --batch -o run -o "thread backtrace all" -- "$test_bin" || true
             fi
             exit 1
           fi
@@ -148,7 +150,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-2025, macos-26]
+        os: [windows-2025, macos-26-intel]
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - name: Configure shared
