@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: MPL-2.0 */
-/* tactus_x11.c split: main concern. */
+/* X11 backend lifecycle, event loop, and host callbacks. */
 #include "tactus_x11_internal.h"
 
 

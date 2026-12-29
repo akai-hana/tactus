@@ -163,25 +163,7 @@ static const tact_control_info *find_control(
     return NULL;
 }
 
-#define CHECK(cond)                                                          \
-    do {                                                                     \
-        if (!(cond)) {                                                       \
-            fprintf(stderr, "FAIL %s:%d: %s\n", __FILE__, __LINE__, #cond); \
-            return 1;                                                        \
-        }                                                                    \
-    } while (0)
-
-#define CHECK_EQ(actual, expected)                                           \
-    do {                                                                     \
-        const long long _a = (long long)(actual);                            \
-        const long long _e = (long long)(expected);                          \
-        if (_a != _e) {                                                      \
-            fprintf(stderr,                                                  \
-                    "FAIL %s:%d: %s == %lld, expected %s == %lld\n",        \
-                    __FILE__, __LINE__, #actual, _a, #expected, _e);         \
-            return 1;                                                        \
-        }                                                                    \
-    } while (0)
+#include "test_util.h"
 
 int main(void) {
     int ui = open("/dev/uinput", O_WRONLY | O_NONBLOCK | O_CLOEXEC);

@@ -89,6 +89,7 @@ fn pkgConfigAtLeast(
 }
 
 fn backendEnabled(id: []const u8, options: BackendOptions) bool {
+    // Ids come from src/backends.manifest; BackendOptions mirrors them.
     if (std.mem.eql(u8, id, "x11")) return options.x11;
     if (std.mem.eql(u8, id, "wayland")) return options.wayland;
     if (std.mem.eql(u8, id, "evdev")) return options.evdev;
@@ -189,6 +190,48 @@ fn addPlatformBackends(
             }
         }
     }
+}
+
+const test_tactus_sources = [_][]const u8{
+    "tests/test_tactus.c",
+    "tests/test_tactus_core.c",
+    "tests/test_tactus_devices.c",
+    "tests/test_tactus_capture.c",
+    "tests/test_tactus_events.c",
+    "tests/test_tactus_mapping.c",
+};
+
+fn addCExecutable(
+    b: *std.Build,
+    target: std.Build.ResolvedTarget,
+    optimize: std.builtin.OptimizeMode,
+    name: []const u8,
+    sources: []const []const u8,
+    options: BackendOptions,
+    test_hooks: bool,
+) *std.Build.Step.Compile {
+    const executable = b.addExecutable(.{
+        .name = name,
+        .root_module = b.createModule(.{
+            .target = target,
+            .optimize = optimize,
+            .link_libc = true,
+        }),
+    });
+    executable.root_module.addIncludePath(b.path("include"));
+    if (test_hooks) {
+        executable.root_module.addCMacro("TACTUS_ENABLE_TEST_HOOKS", "1");
+    }
+    executable.root_module.addCSourceFiles(.{
+        .files = &manifest_data.core,
+        .flags = c_flags,
+    });
+    executable.root_module.addCSourceFiles(.{
+        .files = sources,
+        .flags = c_flags,
+    });
+    addPlatformBackends(b, target, executable.root_module, options);
+    return executable;
 }
 
 pub fn build(b: *std.Build) void {
@@ -296,72 +339,41 @@ pub fn build(b: *std.Build) void {
     zig_tests.root_module.addImport("tactus", mod);
     const run_zig_tests = b.addRunArtifact(zig_tests);
 
-    const c_tests = b.addExecutable(.{
-        .name = "test_tactus",
-        .root_module = b.createModule(.{
-            .target = target,
-            .optimize = optimize,
-            .link_libc = true,
-        }),
-    });
-    c_tests.root_module.addIncludePath(b.path("include"));
-    c_tests.root_module.addCMacro("TACTUS_ENABLE_TEST_HOOKS", "1");
-    c_tests.root_module.addCSourceFiles(.{
-        .files = &manifest_data.core,
-        .flags = c_flags,
-    });
-    const test_file = [1][]const u8{"tests/test_tactus.c"};
-    c_tests.root_module.addCSourceFiles(.{
-        .files = &test_file,
-        .flags = c_flags,
-    });
-    addPlatformBackends(b, target, c_tests.root_module, backend_options);
+    const c_tests = addCExecutable(
+        b,
+        target,
+        optimize,
+        "test_tactus",
+        &test_tactus_sources,
+        backend_options,
+        true,
+    );
     const run_c_tests = b.addRunArtifact(c_tests);
 
     const test_step = b.step("test", "Run C and Zig tests");
     test_step.dependOn(&run_zig_tests.step);
     test_step.dependOn(&run_c_tests.step);
 
-    const test_fake_public = b.addExecutable(.{
-        .name = "test_fake_public",
-        .root_module = b.createModule(.{
-            .target = target,
-            .optimize = optimize,
-            .link_libc = true,
-        }),
-    });
-    test_fake_public.root_module.addIncludePath(b.path("include"));
-    test_fake_public.root_module.addCSourceFiles(.{
-        .files = &manifest_data.core,
-        .flags = c_flags,
-    });
-    const fake_public_file = [1][]const u8{"tests/test_fake_public.c"};
-    test_fake_public.root_module.addCSourceFiles(.{
-        .files = &fake_public_file,
-        .flags = c_flags,
-    });
-    addPlatformBackends(b, target, test_fake_public.root_module, backend_options);
+    const test_fake_public = addCExecutable(
+        b,
+        target,
+        optimize,
+        "test_fake_public",
+        &[_][]const u8{"tests/test_fake_public.c"},
+        backend_options,
+        false,
+    );
     test_step.dependOn(&b.addRunArtifact(test_fake_public).step);
 
-    const test_custom_backend = b.addExecutable(.{
-        .name = "test_custom_backend",
-        .root_module = b.createModule(.{
-            .target = target,
-            .optimize = optimize,
-            .link_libc = true,
-        }),
-    });
-    test_custom_backend.root_module.addIncludePath(b.path("include"));
-    test_custom_backend.root_module.addCSourceFiles(.{
-        .files = &manifest_data.core,
-        .flags = c_flags,
-    });
-    const custom_backend_file = [1][]const u8{"tests/test_custom_backend.c"};
-    test_custom_backend.root_module.addCSourceFiles(.{
-        .files = &custom_backend_file,
-        .flags = c_flags,
-    });
-    addPlatformBackends(b, target, test_custom_backend.root_module, backend_options);
+    const test_custom_backend = addCExecutable(
+        b,
+        target,
+        optimize,
+        "test_custom_backend",
+        &[_][]const u8{"tests/test_custom_backend.c"},
+        backend_options,
+        false,
+    );
     test_step.dependOn(&b.addRunArtifact(test_custom_backend).step);
 
     const example = b.addExecutable(.{
@@ -378,50 +390,30 @@ pub fn build(b: *std.Build) void {
     test_step.dependOn(&example.step);
 
     inline for ([_][]const u8{ "generic", "capture" }) |example_name| {
-        const c_example = b.addExecutable(.{
-            .name = b.fmt("example_{s}", .{example_name}),
-            .root_module = b.createModule(.{
-                .target = target,
-                .optimize = optimize,
-                .link_libc = true,
-            }),
-        });
-        c_example.root_module.addIncludePath(b.path("include"));
-        c_example.root_module.addCSourceFiles(.{
-            .files = &manifest_data.core,
-            .flags = c_flags,
-        });
         const example_file = [1][]const u8{b.fmt("examples/{s}.c", .{example_name})};
-        c_example.root_module.addCSourceFiles(.{
-            .files = &example_file,
-            .flags = c_flags,
-        });
-        addPlatformBackends(b, target, c_example.root_module, backend_options);
+        const c_example = addCExecutable(
+            b,
+            target,
+            optimize,
+            b.fmt("example_{s}", .{example_name}),
+            &example_file,
+            backend_options,
+            false,
+        );
         example_step.dependOn(&c_example.step);
         test_step.dependOn(&c_example.step);
     }
 
     if (target.result.os.tag == .linux) {
-        const uinput_tests = b.addExecutable(.{
-            .name = "test_uinput",
-            .root_module = b.createModule(.{
-                .target = target,
-                .optimize = optimize,
-                .link_libc = true,
-            }),
-        });
-        uinput_tests.root_module.addIncludePath(b.path("include"));
-        uinput_tests.root_module.addCMacro("TACTUS_ENABLE_TEST_HOOKS", "1");
-        uinput_tests.root_module.addCSourceFiles(.{
-            .files = &manifest_data.core,
-            .flags = c_flags,
-        });
-        const uinput_file = [1][]const u8{"tests/test_uinput.c"};
-        uinput_tests.root_module.addCSourceFiles(.{
-            .files = &uinput_file,
-            .flags = c_flags,
-        });
-        addPlatformBackends(b, target, uinput_tests.root_module, backend_options);
+        const uinput_tests = addCExecutable(
+            b,
+            target,
+            optimize,
+            "test_uinput",
+            &[_][]const u8{"tests/test_uinput.c"},
+            backend_options,
+            true,
+        );
         const run_uinput_tests = b.addRunArtifact(uinput_tests);
         test_step.dependOn(&run_uinput_tests.step);
     }

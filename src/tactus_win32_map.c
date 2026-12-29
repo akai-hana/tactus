@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: MPL-2.0 */
-/* tactus_win32.c split: map concern. */
+/* Windows raw scan-code and HID key mapping helpers. */
 #include "tactus_win32_internal.h"
 
 tact_control_role tactus_win32_mouse_button_to_role(unsigned flag) {

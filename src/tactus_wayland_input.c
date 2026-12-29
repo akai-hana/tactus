@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: MPL-2.0 */
-/* tactus_wayland.c split: input concern. */
+/* Wayland input event translation and dispatch. */
 #include "tactus_wayland_internal.h"
 
 

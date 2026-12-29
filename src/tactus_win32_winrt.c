@@ -1,15 +1,8 @@
 /* SPDX-License-Identifier: MPL-2.0 */
-/* tactus_win32.c split: winrt concern. */
+/* Windows WinRT Windows.Gaming.Input gamepad adapter. */
 #include "tactus_win32_internal.h"
 
-
-typedef struct win32_winrt_button_spec {
-    uint32_t mask;
-    tact_control_role role;
-    const char *name;
-} win32_winrt_button_spec;
-
-static const win32_winrt_button_spec win32_winrt_buttons[18] = {
+static const tactus_gamepad_button_spec win32_winrt_buttons[18] = {
     { 0x0004u, TACT_ROLE_GAMEPAD_SOUTH, "A" },
     { 0x0008u, TACT_ROLE_GAMEPAD_EAST, "B" },
     { 0x0010u, TACT_ROLE_GAMEPAD_WEST, "X" },
@@ -30,14 +23,7 @@ static const win32_winrt_button_spec win32_winrt_buttons[18] = {
     { 0x20000u, TACT_ROLE_NONE, "Paddle 4" },
 };
 
-typedef struct win32_winrt_axis_spec {
-    tact_control_role role;
-    const char *name;
-    int32_t min;
-    int32_t max;
-} win32_winrt_axis_spec;
-
-static const win32_winrt_axis_spec win32_winrt_axes[6] = {
+static const tactus_gamepad_axis_spec win32_winrt_axes[6] = {
     { TACT_ROLE_GAMEPAD_LEFT_STICK_X, "Left Stick X",
       -TACT_AXIS_FULL_SCALE, TACT_AXIS_FULL_SCALE },
     { TACT_ROLE_GAMEPAD_LEFT_STICK_Y, "Left Stick Y",
@@ -97,75 +83,28 @@ int32_t win32_winrt_scale_trigger(double value) {
     return (int32_t)(value * (double)TACT_AXIS_FULL_SCALE + 0.5);
 }
 
+static const tactus_gamepad_layout win32_winrt_layout = {
+    .native_type = WIN32_NATIVE_WINRT,
+    .vendor_id = 0,
+    .device_name = "WinRT Gamepad",
+    .button_name = "WinRT Button",
+    .axis_name = "WinRT Axis",
+    .buttons = win32_winrt_buttons,
+    .button_count = 18,
+    .axes = win32_winrt_axes,
+    .axis_count = 6,
+    .button_usage_page = WIN32_HID_PAGE_BUTTON,
+    .axis_usage_page = WIN32_HID_PAGE_GENERIC,
+    .axis_usage_base = WIN32_GD_X,
+    .axis_usage_indexed = 1,
+    .rumble_max = 65535,
+};
+
 int win32_winrt_register(
     const tact_host *host, win32_winrt_device *dev) {
-    tactus_control_desc controls[24];
-    memset(controls, 0, sizeof(controls));
-    for (size_t i = 0; i < 18; ++i) {
-        controls[i] = (tactus_control_desc){
-            .kind = TACT_CONTROL_KIND_BUTTON,
-            .flags = 0,
-            .role = win32_winrt_buttons[i].role,
-            .usage_page = WIN32_HID_PAGE_BUTTON,
-            .usage = (uint32_t)i + 1u,
-            .native_type = WIN32_NATIVE_WINRT,
-            .native_code = win32_winrt_buttons[i].mask,
-            .min_value = 0,
-            .max_value = 1,
-            .neutral_value = 0,
-            .initial_value = 0,
-            .initial_valid = 0,
-            .name = win32_winrt_buttons[i].name,
-            .unit = NULL,
-        };
-        dev->button_ids[i] = (uint32_t)i + 1u;
-    }
-    for (size_t i = 0; i < 6; ++i) {
-        const int bipolar = win32_winrt_axes[i].min < 0;
-        controls[18 + i] = (tactus_control_desc){
-            .kind = TACT_CONTROL_KIND_ABSOLUTE_AXIS,
-            .flags = bipolar ? (uint32_t)TACT_CONTROL_FLAG_BIPOLAR : 0u,
-            .role = win32_winrt_axes[i].role,
-            .usage_page = WIN32_HID_PAGE_GENERIC,
-            .usage = (uint32_t)(WIN32_GD_X + i),
-            .native_type = WIN32_NATIVE_WINRT,
-            .native_code = (uint32_t)i,
-            .min_value = win32_winrt_axes[i].min,
-            .max_value = win32_winrt_axes[i].max,
-            .neutral_value = 0,
-            .initial_value = 0,
-            .initial_valid = 0,
-            .name = win32_winrt_axes[i].name,
-            .unit = NULL,
-        };
-        dev->axis_ids[i] = 18u + (uint32_t)i + 1u;
-    }
-    const tactus_output_desc rumble = {
-        .kind = TACT_OUTPUT_KIND_RUMBLE,
-        .flags = 0,
-        .usage_page = 0,
-        .usage = 0,
-        .native_type = WIN32_NATIVE_WINRT,
-        .native_code = 0,
-        .min_value = 0,
-        .max_value = 65535,
-        .report_size = 0,
-        .name = "Rumble",
-    };
-    const tactus_device_desc device = {
-        .class_flags = TACT_DEVICE_CLASS_GAMEPAD,
-        .vendor_id = 0,
-        .product_id = 0,
-        .bus = 0,
-        .name = "WinRT Gamepad",
-        .controls = controls,
-        .control_count = 24,
-        .max_contacts = 0,
-        .outputs = &rumble,
-        .output_count = 1,
-    };
-    dev->token = tactus_backend_register_device(host, &device);
-    return dev->token ? 0 : -1;
+    return tactus_gamepad_register_layout(
+        host, &win32_winrt_layout, &dev->token,
+        dev->button_ids, dev->axis_ids);
 }
 
 void win32_winrt_clear_device(
@@ -280,31 +219,11 @@ int win32_winrt_sync(const tact_host *host, win32_state *st) {
         if (gamepad_methods->GetCurrentReading(dev->gamepad, &reading) < 0) {
             continue;
         }
-        tactus_frame_entry entries[24];
-        size_t count = 0;
         const uint32_t buttons = (uint32_t)reading.buttons;
+        uint32_t button_masks[18];
         for (size_t b = 0; b < 18; ++b) {
-            const int32_t value =
-                (buttons & win32_winrt_buttons[b].mask) ? 1 : 0;
-            const int32_t previous =
-                (dev->last_buttons & win32_winrt_buttons[b].mask) ? 1 : 0;
-            if (!dev->has_state || value != previous) {
-                if (value != 0) {
-                    entries[count++] = (tactus_frame_entry){
-                        .control_id = dev->button_ids[b],
-                        .value = value,
-                        .flags = 0,
-                    };
-                } else if (dev->has_state) {
-                    entries[count++] = (tactus_frame_entry){
-                        .control_id = dev->button_ids[b],
-                        .value = 0,
-                        .flags = 0,
-                    };
-                }
-            }
+            button_masks[b] = win32_winrt_buttons[b].mask;
         }
-        dev->last_buttons = buttons;
         int32_t axes[6];
         axes[0] = win32_winrt_scale_stick(reading.left_thumb_x);
         axes[1] = win32_winrt_scale_stick(reading.left_thumb_y);
@@ -312,24 +231,11 @@ int win32_winrt_sync(const tact_host *host, win32_state *st) {
         axes[3] = win32_winrt_scale_stick(reading.right_thumb_y);
         axes[4] = win32_winrt_scale_trigger(reading.left_trigger);
         axes[5] = win32_winrt_scale_trigger(reading.right_trigger);
-        for (size_t a = 0; a < 6; ++a) {
-            if (!dev->has_state || axes[a] != dev->last_axes[a]) {
-                if (axes[a] != 0) {
-                    entries[count++] = (tactus_frame_entry){
-                        .control_id = dev->axis_ids[a],
-                        .value = axes[a],
-                        .flags = 0,
-                    };
-                } else if (dev->has_state) {
-                    entries[count++] = (tactus_frame_entry){
-                        .control_id = dev->axis_ids[a],
-                        .value = 0,
-                        .flags = 0,
-                    };
-                }
-            }
-            dev->last_axes[a] = axes[a];
-        }
+        tactus_frame_entry entries[24];
+        const size_t count = tactus_gamepad_diff_state(
+            entries, 24, button_masks, dev->button_ids, 18,
+            buttons, &dev->last_buttons,
+            axes, dev->axis_ids, 6, dev->last_axes, dev->has_state);
         if (count > 0) {
             (void)tactus_backend_submit_frame(
                 host, dev->token, tactus_backend_now_ns(host), 0, entries, count);

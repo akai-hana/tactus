@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: MPL-2.0 */
-/* tactus_win32.c split: hid concern. */
+/* Windows Raw Input HID enumeration and control translation. */
 #include "tactus_win32_internal.h"
 
 

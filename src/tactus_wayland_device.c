@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: MPL-2.0 */
-/* tactus_wayland.c split: device concern. */
+/* Wayland device discovery, registration, and capability mapping. */
 #include "tactus_wayland_internal.h"
 
 int32_t wayland_round_to_i32(double value) {

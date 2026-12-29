@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: MPL-2.0 */
-/* tactus_win32.c split: main concern. */
+/* Windows backend lifecycle, event loop, and host callbacks. */
 #include "tactus_win32_internal.h"
 
 

@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: MPL-2.0 */
-/* tactus_macos.c split: contacts concern. */
+/* macOS HID digitizer contact tracking and event emission. */
 #include "tactus_macos_internal.h"
 
 

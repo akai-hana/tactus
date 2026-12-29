@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: MPL-2.0 */
-/* tactus_win32.c split: raw concern. */
+/* Windows Raw Input message handling and device changes. */
 #include "tactus_win32_internal.h"
 
 

@@ -59,51 +59,33 @@ static int host_unregister_device(void *user, tactus_device_token *device) {
 static void host_submit_frame(
     void *user, tactus_device_token *device, const tact_submit_time *time,
     uint32_t frame, const tact_frame_entry *entries, size_t count) {
-    if (time) {
-        tactus_core_submit_frame_timed(
-            (tact *)user, device, (const tactus_submit_time *)time,
-            frame, (const tactus_frame_entry *)entries, count);
-    } else {
-        tactus_core_submit_frame(
-            (tact *)user, device, 0, frame,
-            (const tactus_frame_entry *)entries, count);
-    }
+    tactus_core_submit_frame_timed(
+        (tact *)user, device, (const tactus_submit_time *)time,
+        frame, (const tactus_frame_entry *)entries, count);
 }
 
 static void host_submit_contact(
     void *user, tactus_device_token *device, const tact_submit_time *time,
     uint32_t frame, const tact_contact_event *contact) {
-    if (time) {
-        tactus_core_submit_contact_timed(
-            (tact *)user, device, (const tactus_submit_time *)time,
-            frame, contact);
-    } else {
-        tactus_core_submit_contact((tact *)user, device, 0, frame, contact);
-    }
+    tactus_core_submit_contact_timed(
+        (tact *)user, device, (const tactus_submit_time *)time,
+        frame, contact);
 }
 
 static void host_submit_gesture(
     void *user, tactus_device_token *device, const tact_submit_time *time,
     uint32_t frame, const tact_gesture_event *gesture) {
-    if (time) {
-        tactus_core_submit_gesture_timed(
-            (tact *)user, device, (const tactus_submit_time *)time,
-            frame, gesture);
-    } else {
-        tactus_core_submit_gesture((tact *)user, device, 0, frame, gesture);
-    }
+    tactus_core_submit_gesture_timed(
+        (tact *)user, device, (const tactus_submit_time *)time,
+        frame, gesture);
 }
 
 static void host_submit_text(
     void *user, tactus_device_token *device, const tact_submit_time *time,
     uint32_t frame, uint32_t codepoint) {
-    if (time) {
-        tactus_core_submit_text_timed(
-            (tact *)user, device, (const tactus_submit_time *)time,
-            frame, codepoint);
-    } else {
-        tactus_core_submit_text((tact *)user, device, 0, frame, codepoint);
-    }
+    tactus_core_submit_text_timed(
+        (tact *)user, device, (const tactus_submit_time *)time,
+        frame, codepoint);
 }
 
 static void host_set_timestamp_hint(

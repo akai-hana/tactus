@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-project(tactus VERSION 2.0.1 LANGUAGES C)
+project(tactus VERSION 2.0.2 LANGUAGES C)
 
 include(GNUInstallDirs)
 include(CMakePackageConfigHelpers)
@@ -53,9 +53,6 @@ foreach(line IN LISTS TACTUS_MANIFEST_LINES)
         set(b_zig_os "${CMAKE_MATCH_5}")
         set(b_libs "${CMAKE_MATCH_6}")
         set(b_cond "${CMAKE_MATCH_7}")
-        if(NOT TACTUS_ENABLE_${b_id} AND DEFINED TACTUS_ENABLE_${b_id})
-            continue()
-        endif()
         # Inline expansion keeps CMake 3.16 compatibility (no nested function
         # capture of parent variables).
         string(TOUPPER "${b_id}" b_id_upper)
@@ -330,99 +327,105 @@ if(TACTUS_INSTALL_MAN AND TACTUS_MAN_PAGES)
     )
 endif()
 
+function(tactus_add_c_executable target)
+    cmake_parse_arguments(ARG "PUBLIC;TEST_HOOKS" "" "SOURCES;DEFINITIONS" ${ARGN})
+    add_executable(${target} ${ARG_SOURCES})
+    if(ARG_PUBLIC)
+        target_link_libraries(${target} PRIVATE tactus)
+        target_include_directories(${target} PRIVATE
+            "${CMAKE_CURRENT_SOURCE_DIR}/include")
+    else()
+        target_link_libraries(${target} PRIVATE tactus_testlib)
+    endif()
+    if(ARG_TEST_HOOKS)
+        target_compile_definitions(${target} PRIVATE
+            TACTUS_ENABLE_TEST_HOOKS=1)
+    endif()
+    if(ARG_DEFINITIONS)
+        target_compile_definitions(${target} PRIVATE ${ARG_DEFINITIONS})
+    endif()
+    if(NOT MSVC)
+        target_compile_options(${target} PRIVATE -Wall -Wextra -Wpedantic)
+    endif()
+endfunction()
+
+function(tactus_add_c_test target)
+    cmake_parse_arguments(ARG "PUBLIC;TEST_HOOKS" "TIMEOUT;TEST_NAME" "SOURCES;DEFINITIONS" ${ARGN})
+    set(options "")
+    if(ARG_PUBLIC)
+        list(APPEND options PUBLIC)
+    endif()
+    if(ARG_TEST_HOOKS)
+        list(APPEND options TEST_HOOKS)
+    endif()
+    tactus_add_c_executable(${target} ${options}
+        SOURCES ${ARG_SOURCES} DEFINITIONS ${ARG_DEFINITIONS})
+    if(NOT ARG_TEST_NAME)
+        set(ARG_TEST_NAME ${target})
+    endif()
+    add_test(NAME ${ARG_TEST_NAME} COMMAND ${target})
+    if(ARG_TIMEOUT)
+        set_tests_properties(${ARG_TEST_NAME} PROPERTIES TIMEOUT ${ARG_TIMEOUT})
+    endif()
+endfunction()
+
+set(TACTUS_TEST_TACTUS_SOURCES
+    tests/test_tactus.c
+    tests/test_tactus_core.c
+    tests/test_tactus_devices.c
+    tests/test_tactus_capture.c
+    tests/test_tactus_events.c
+    tests/test_tactus_mapping.c
+)
+
 if(TACTUS_BUILD_TESTS)
     enable_testing()
-    add_executable(test_tactus tests/test_tactus.c)
-    target_link_libraries(test_tactus PRIVATE tactus_testlib)
-    target_compile_definitions(test_tactus PRIVATE
-        TACTUS_ENABLE_TEST_HOOKS=1
-    )
+    set(test_tactus_definitions)
     if(TACTUS_BUILT_WIN32)
-        target_compile_definitions(test_tactus PRIVATE TACTUS_HAS_WIN32=1)
+        list(APPEND test_tactus_definitions TACTUS_HAS_WIN32=1)
     endif()
     if(TACTUS_BUILT_X11)
-        target_compile_definitions(test_tactus PRIVATE TACTUS_HAS_X11=1)
+        list(APPEND test_tactus_definitions TACTUS_HAS_X11=1)
     endif()
     if(TACTUS_BUILT_EVDEV)
-        target_compile_definitions(test_tactus PRIVATE TACTUS_HAS_EVDEV=1)
+        list(APPEND test_tactus_definitions TACTUS_HAS_EVDEV=1)
     endif()
     if(TACTUS_BUILT_WAYLAND)
-        target_compile_definitions(test_tactus PRIVATE TACTUS_HAS_WAYLAND=1)
+        list(APPEND test_tactus_definitions TACTUS_HAS_WAYLAND=1)
     endif()
     if(TACTUS_BUILT_MACOS)
-        target_compile_definitions(test_tactus PRIVATE TACTUS_HAS_MACOS=1)
+        list(APPEND test_tactus_definitions TACTUS_HAS_MACOS=1)
     endif()
-    add_test(NAME test_tactus COMMAND test_tactus)
+    tactus_add_c_test(test_tactus TEST_HOOKS
+        SOURCES ${TACTUS_TEST_TACTUS_SOURCES}
+        DEFINITIONS ${test_tactus_definitions})
 
-    add_executable(test_fake_public tests/test_fake_public.c)
-    target_link_libraries(test_fake_public PRIVATE tactus)
-    target_include_directories(test_fake_public PRIVATE
-        "${CMAKE_CURRENT_SOURCE_DIR}/include")
-    if(NOT MSVC)
-        target_compile_options(test_fake_public PRIVATE
-            -Wall -Wextra -Wpedantic)
-    endif()
-    add_test(NAME test_fake_public COMMAND test_fake_public)
-    set_tests_properties(test_fake_public PROPERTIES TIMEOUT 30)
+    tactus_add_c_test(test_fake_public PUBLIC TIMEOUT 30
+        SOURCES tests/test_fake_public.c)
+    tactus_add_c_test(test_custom_backend PUBLIC TIMEOUT 30
+        SOURCES tests/test_custom_backend.c)
 
-    # Compile every public example against the installed production API.
-    add_executable(example_generic examples/generic.c)
-    target_link_libraries(example_generic PRIVATE tactus)
+    # Compile every public example against the production API.
+    tactus_add_c_executable(example_generic PUBLIC SOURCES examples/generic.c)
+    tactus_add_c_executable(example_capture PUBLIC SOURCES examples/capture.c)
     set_property(TARGET example_generic PROPERTY C_STANDARD 11)
-    add_executable(example_capture examples/capture.c)
-    target_link_libraries(example_capture PRIVATE tactus)
     set_property(TARGET example_capture PROPERTY C_STANDARD 11)
-    if(NOT MSVC)
-        target_compile_options(example_generic PRIVATE -Wall -Wextra -Wpedantic)
-        target_compile_options(example_capture PRIVATE -Wall -Wextra -Wpedantic)
-    endif()
-
-    add_executable(test_custom_backend tests/test_custom_backend.c)
-    target_link_libraries(test_custom_backend PRIVATE tactus)
-    target_include_directories(test_custom_backend PRIVATE
-        "${CMAKE_CURRENT_SOURCE_DIR}/include")
-    if(NOT MSVC)
-        target_compile_options(test_custom_backend PRIVATE
-            -Wall -Wextra -Wpedantic)
-    endif()
-    add_test(NAME test_custom_backend COMMAND test_custom_backend)
-    set_tests_properties(test_custom_backend PROPERTIES TIMEOUT 30)
 
     if(TACTUS_BUILT_EVDEV)
-        add_executable(test_uinput tests/test_uinput.c)
-        target_link_libraries(test_uinput PRIVATE tactus_testlib)
-        target_compile_definitions(test_uinput PRIVATE
-            TACTUS_ENABLE_TEST_HOOKS=1
-            TACTUS_HAS_EVDEV=1
-        )
-        if(NOT MSVC)
-            target_compile_options(test_uinput PRIVATE -Wall -Wextra -Wpedantic)
-        endif()
-        add_test(NAME test_uinput COMMAND test_uinput)
-        set_tests_properties(test_uinput PROPERTIES TIMEOUT 30)
+        tactus_add_c_test(test_uinput TEST_HOOKS TIMEOUT 30
+            SOURCES tests/test_uinput.c
+            DEFINITIONS TACTUS_HAS_EVDEV=1)
     endif()
 endif()
 
 if(TACTUS_BUILD_FUZZ)
-    add_executable(fuzz_tactus tests/fuzz_tactus.c)
-    target_link_libraries(fuzz_tactus PRIVATE tactus_testlib)
-    target_compile_definitions(fuzz_tactus PRIVATE TACTUS_ENABLE_TEST_HOOKS=1)
-    if(NOT MSVC)
-        target_compile_options(fuzz_tactus PRIVATE -Wall -Wextra -Wpedantic)
-    endif()
-    add_test(NAME test_fuzz_smoke COMMAND fuzz_tactus)
-    set_tests_properties(test_fuzz_smoke PROPERTIES TIMEOUT 60)
+    tactus_add_c_test(fuzz_tactus TEST_HOOKS TIMEOUT 60
+        TEST_NAME test_fuzz_smoke SOURCES tests/fuzz_tactus.c)
 endif()
 
 if(TACTUS_BUILD_BENCH)
-    add_executable(bench_tactus tests/bench_tactus.c)
-    target_link_libraries(bench_tactus PRIVATE tactus_testlib)
-    target_compile_definitions(bench_tactus PRIVATE TACTUS_ENABLE_TEST_HOOKS=1)
-    if(NOT MSVC)
-        target_compile_options(bench_tactus PRIVATE -Wall -Wextra -Wpedantic)
-    endif()
-    add_test(NAME test_benchmark COMMAND bench_tactus)
-    set_tests_properties(test_benchmark PROPERTIES TIMEOUT 60)
+    tactus_add_c_test(bench_tactus TEST_HOOKS TIMEOUT 60
+        TEST_NAME test_benchmark SOURCES tests/bench_tactus.c)
 endif()
 
 if(TACTUS_BUILD_TESTS)

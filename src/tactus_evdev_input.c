@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: MPL-2.0 */
-/* tactus_evdev.c split: input concern. */
+/* Linux evdev input event translation and dispatch. */
 #include "tactus_evdev_internal.h"
 
 

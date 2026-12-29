@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: MPL-2.0 */
-/* tactus_macos.c split: main concern. */
+/* macOS backend lifecycle, run loop, and host callbacks. */
 #include "tactus_macos_internal.h"
 
 

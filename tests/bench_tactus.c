@@ -5,6 +5,7 @@
  * real input hardware. Pass an iteration count as argv[1] (default 50000).
  */
 #include "../src/tactus_internal.h"
+#include "tactus_fake.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -94,7 +95,7 @@ int main(int argc, char **argv) {
         .control_count = (uint32_t)(sizeof(controls) / sizeof(controls[0])),
     };
     uint32_t device_id = 0;
-    if (tactus_fake_add_device(input, &desc, &device_id) != 0) {
+    if (tact_fake_add_device(input, &desc, &device_id) != 0) {
         fprintf(stderr, "bench: fake add failed\n");
         tact_destroy(input);
         return 1;
@@ -118,7 +119,7 @@ int main(int argc, char **argv) {
             ? (iterations - frame)
             : batch_frames;
         for (unsigned long i = 0; i < chunk; ++i) {
-            if (tactus_fake_submit_frame(
+            if (tact_fake_submit_frame(
                     input, device_id, 0, 0,
                     entries, sizeof(entries) / sizeof(entries[0])) != 0) {
                 fprintf(stderr, "bench: submit failed\n");
@@ -126,7 +127,7 @@ int main(int argc, char **argv) {
                 return 1;
             }
         }
-        if (tactus_fake_barrier(input, 5000) != 0) {
+        if (tact_fake_barrier(input, 5000) != 0) {
             fprintf(stderr, "bench: barrier failed\n");
             tact_destroy(input);
             return 1;

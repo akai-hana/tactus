@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: MPL-2.0 */
-/* tactus_win32.c split: text concern. */
+/* Windows keyboard layout text translation and submission. */
 #include "tactus_win32_internal.h"
 
 

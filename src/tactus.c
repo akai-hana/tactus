@@ -197,20 +197,20 @@ int tactus_timestamp_from_ticks(
 void tactus_ring_init(tactus_ring *ring) {
     atomic_init(&ring->head, 0);
     atomic_init(&ring->tail, 0);
-    atomic_init(&ring->dropped, 0);
-    atomic_init(&ring->ordinary_dropped, 0);
-    atomic_init(&ring->critical_dropped, 0);
-    atomic_init(&ring->attempts, 0);
-    atomic_init(&ring->enqueued, 0);
-    atomic_init(&ring->high_water, 0);
-    atomic_init(&ring->last_event_ns, 0);
-    atomic_init(&ring->last_receipt_ns, 0);
-    atomic_init(&ring->last_sequence, 0);
-    atomic_init(&ring->last_source, TACT_TIMESTAMP_RECEIPT);
-    atomic_init(&ring->last_resolution_ns, 0);
-    for (size_t i = 0; i < sizeof(ring->source_counts) /
-                              sizeof(ring->source_counts[0]); ++i) {
-        atomic_init(&ring->source_counts[i], 0);
+    tactus_ring_stats *stats = &ring->stats;
+    atomic_init(&stats->ordinary_dropped, 0);
+    atomic_init(&stats->critical_dropped, 0);
+    atomic_init(&stats->attempts, 0);
+    atomic_init(&stats->enqueued, 0);
+    atomic_init(&stats->high_water, 0);
+    atomic_init(&stats->last_event_ns, 0);
+    atomic_init(&stats->last_receipt_ns, 0);
+    atomic_init(&stats->last_sequence, 0);
+    atomic_init(&stats->last_source, TACT_TIMESTAMP_RECEIPT);
+    atomic_init(&stats->last_resolution_ns, 0);
+    for (size_t i = 0; i < sizeof(stats->source_counts) /
+                              sizeof(stats->source_counts[0]); ++i) {
+        atomic_init(&stats->source_counts[i], 0);
     }
     for (size_t i = 0; i < TACTUS_RING_CAPACITY; ++i) {
         atomic_init(&ring->slots[i].stamp, 0);
@@ -218,10 +218,11 @@ void tactus_ring_init(tactus_ring *ring) {
 }
 
 static void ring_update_high_water(tactus_ring *ring, uint64_t occupancy) {
-    uint64_t old = atomic_load_explicit(&ring->high_water, memory_order_relaxed);
+    uint64_t old = atomic_load_explicit(
+        &ring->stats.high_water, memory_order_relaxed);
     while (occupancy > old) {
         if (atomic_compare_exchange_weak_explicit(
-                &ring->high_water, &old, occupancy,
+                &ring->stats.high_water, &old, occupancy,
                 memory_order_relaxed, memory_order_relaxed)) {
             break;
         }
@@ -232,7 +233,8 @@ int tactus_ring_push_timed(
     tactus_ring *ring, const tact_event *event,
     const tact_event_time *time, int critical) {
     if (!ring || !event || !time) return 0;
-    atomic_fetch_add_explicit(&ring->attempts, 1, memory_order_relaxed);
+    tactus_ring_stats *stats = &ring->stats;
+    atomic_fetch_add_explicit(&stats->attempts, 1, memory_order_relaxed);
     const uint64_t head =
         atomic_load_explicit(&ring->head, memory_order_relaxed);
     const uint64_t tail =
@@ -241,9 +243,8 @@ int tactus_ring_push_timed(
         critical ? TACTUS_RING_CAPACITY : TACTUS_RING_ORDINARY_LIMIT;
 
     if (head - tail >= limit) {
-        atomic_fetch_add_explicit(&ring->dropped, 1, memory_order_relaxed);
         atomic_fetch_add_explicit(
-            critical ? &ring->critical_dropped : &ring->ordinary_dropped,
+            critical ? &stats->critical_dropped : &stats->ordinary_dropped,
             1, memory_order_relaxed);
         return 0;
     }
@@ -258,20 +259,20 @@ int tactus_ring_push_timed(
     atomic_store_explicit(&slot->stamp, sequence, memory_order_release);
     atomic_store_explicit(&ring->head, sequence, memory_order_release);
 
-    atomic_fetch_add_explicit(&ring->enqueued, 1, memory_order_relaxed);
+    atomic_fetch_add_explicit(&stats->enqueued, 1, memory_order_relaxed);
     ring_update_high_water(ring, sequence - tail);
-    atomic_store_explicit(&ring->last_event_ns, time->event_ns,
+    atomic_store_explicit(&stats->last_event_ns, time->event_ns,
                           memory_order_relaxed);
-    atomic_store_explicit(&ring->last_receipt_ns, time->receipt_ns,
+    atomic_store_explicit(&stats->last_receipt_ns, time->receipt_ns,
                           memory_order_relaxed);
-    atomic_store_explicit(&ring->last_sequence, sequence, memory_order_relaxed);
-    atomic_store_explicit(&ring->last_source, time->source, memory_order_relaxed);
-    atomic_store_explicit(&ring->last_resolution_ns, time->resolution_ns,
+    atomic_store_explicit(&stats->last_sequence, sequence, memory_order_relaxed);
+    atomic_store_explicit(&stats->last_source, time->source, memory_order_relaxed);
+    atomic_store_explicit(&stats->last_resolution_ns, time->resolution_ns,
                           memory_order_relaxed);
     const uint32_t source = time->source <= TACT_TIMESTAMP_HARDWARE
         ? time->source : TACT_TIMESTAMP_RECEIPT;
     atomic_fetch_add_explicit(
-        &ring->source_counts[source], 1, memory_order_relaxed);
+        &stats->source_counts[source], 1, memory_order_relaxed);
     return 1;
 }
 
@@ -341,7 +342,9 @@ size_t tactus_ring_drain_timed(
 }
 
 uint64_t tactus_ring_dropped(const tactus_ring *ring) {
-    return atomic_load_explicit(&ring->dropped, memory_order_relaxed);
+    const tactus_ring_stats *stats = &ring->stats;
+    return atomic_load_explicit(&stats->ordinary_dropped, memory_order_relaxed) +
+        atomic_load_explicit(&stats->critical_dropped, memory_order_relaxed);
 }
 
 void tactus_ring_get_stats(const tactus_ring *ring, tact_statistics *out) {
@@ -352,30 +355,31 @@ void tactus_ring_get_stats(const tactus_ring *ring, tact_statistics *out) {
     const uint64_t tail =
         atomic_load_explicit(&ring->tail, memory_order_acquire);
     out->ring_occupancy = head >= tail ? head - tail : 0;
-    out->dropped = atomic_load_explicit(&ring->dropped, memory_order_relaxed);
+    const tactus_ring_stats *stats = &ring->stats;
     out->ordinary_dropped = atomic_load_explicit(
-        &ring->ordinary_dropped, memory_order_relaxed);
+        &stats->ordinary_dropped, memory_order_relaxed);
     out->critical_dropped = atomic_load_explicit(
-        &ring->critical_dropped, memory_order_relaxed);
+        &stats->critical_dropped, memory_order_relaxed);
+    out->dropped = out->ordinary_dropped + out->critical_dropped;
     out->enqueue_attempts = atomic_load_explicit(
-        &ring->attempts, memory_order_relaxed);
-    out->enqueued = atomic_load_explicit(&ring->enqueued, memory_order_relaxed);
+        &stats->attempts, memory_order_relaxed);
+    out->enqueued = atomic_load_explicit(&stats->enqueued, memory_order_relaxed);
     out->ring_high_water = atomic_load_explicit(
-        &ring->high_water, memory_order_relaxed);
+        &stats->high_water, memory_order_relaxed);
     out->last_event_ns = atomic_load_explicit(
-        &ring->last_event_ns, memory_order_relaxed);
+        &stats->last_event_ns, memory_order_relaxed);
     out->last_receipt_ns = atomic_load_explicit(
-        &ring->last_receipt_ns, memory_order_relaxed);
+        &stats->last_receipt_ns, memory_order_relaxed);
     out->last_sequence = atomic_load_explicit(
-        &ring->last_sequence, memory_order_relaxed);
+        &stats->last_sequence, memory_order_relaxed);
     out->last_source = atomic_load_explicit(
-        &ring->last_source, memory_order_relaxed);
+        &stats->last_source, memory_order_relaxed);
     out->last_resolution_ns = atomic_load_explicit(
-        &ring->last_resolution_ns, memory_order_relaxed);
-    for (size_t i = 0; i < sizeof(ring->source_counts) /
-                              sizeof(ring->source_counts[0]); ++i) {
+        &stats->last_resolution_ns, memory_order_relaxed);
+    for (size_t i = 0; i < sizeof(stats->source_counts) /
+                              sizeof(stats->source_counts[0]); ++i) {
         out->source_counts[i] = atomic_load_explicit(
-            &ring->source_counts[i], memory_order_relaxed);
+            &stats->source_counts[i], memory_order_relaxed);
     }
     out->ring_capacity = TACTUS_RING_CAPACITY;
     out->ring_ordinary_limit = TACTUS_RING_ORDINARY_LIMIT;
@@ -1688,21 +1692,22 @@ static void core_error_set(
     va_end(ap);
 }
 
-static tact *core_create_internal(
+static int core_validate_request(
     tact_backend requested, const tact_backend *preferred,
     size_t preferred_count, int preferred_mode,
     const tactus_registry_entry *explicit_entry,
-    char *error, size_t error_cap) {
-    if (error && error_cap > 0) error[0] = '\0';
-    const int explicit_single = !preferred_mode &&
+    const tactus_registry_entry **resolved_entry,
+    int *explicit_single, char *error, size_t error_cap) {
+    *explicit_single = !preferred_mode &&
         requested != TACT_BACKEND_AUTO && requested != TACT_BACKEND_NONE;
+    *resolved_entry = explicit_entry;
 
     if (preferred_mode) {
         if (!preferred || preferred_count == 0) {
             core_error_set(
                 error, error_cap,
                 "preferred backend list is empty or NULL");
-            return NULL;
+            return -1;
         }
         for (size_t i = 0; i < preferred_count; ++i) {
             const tact_backend selector = preferred[i];
@@ -1713,126 +1718,50 @@ static tact *core_create_internal(
                 core_error_set(
                     error, error_cap,
                     "invalid preferred backend selector %d", (int)selector);
-                return NULL;
+                return -1;
             }
         }
-    } else if (explicit_single) {
+    } else if (*explicit_single) {
         if (requested == TACT_BACKEND_CUSTOM) {
             if (!explicit_entry) {
                 core_error_set(
                     error, error_cap,
                     "custom backend requires a registered name");
-                return NULL;
+                return -1;
             }
         } else {
             if (!tactus_registry_selector_known(requested)) {
                 core_error_set(
                     error, error_cap,
                     "invalid backend selector %d", (int)requested);
-                return NULL;
+                return -1;
             }
-            explicit_entry = tactus_registry_find_selector(requested);
-            if (!explicit_entry) {
+            *resolved_entry = tactus_registry_find_selector(requested);
+            if (!*resolved_entry) {
                 core_error_set(
                     error, error_cap,
                     "backend '%s' is not compiled for this target",
                     tactus_registry_selector_name(requested));
-                return NULL;
+                return -1;
             }
         }
     }
+    return 0;
+}
 
-    tact *input = core_allocate();
-    if (!input) {
-        core_error_set(error, error_cap, "handle allocation failed");
-        return NULL;
-    }
-    memset(input, 0, sizeof(*input));
+static size_t core_max_candidates(
+    tact_backend requested, size_t preferred_count, int preferred_mode) {
+    if (preferred_mode) return preferred_count;
+    if (requested == TACT_BACKEND_AUTO) return TACTUS_REGISTRY_MAX_ENTRIES;
+    if (requested != TACT_BACKEND_NONE) return 1;
+    return 0;
+}
 
-    input->compiled_features = tactus_registry_compiled_features();
-    input->caps = (tact_capabilities){
-        .backend = TACT_BACKEND_NONE,
-        .flags = 0,
-        .backend_name = "none",
-        .unavailable_reason = NULL,
-        .compiled_features = input->compiled_features,
-    };
-    input->reason[0] = '\0';
-    input->diagnostics[0] = '\0';
-    input->requested_backend = requested;
-    input->resolved_backend = TACT_BACKEND_NONE;
-    tactus_ring_init(&input->ring);
-    atomic_init(&input->output_attempts, 0);
-    atomic_init(&input->output_failures, 0);
-    atomic_init(&input->last_output_error, 0);
-    tactus_core_set_timestamp_hint(input, TACT_TIMESTAMP_RECEIPT, 0);
-
-    input->device_lock = calloc(1, sizeof(tactus_core_lock));
-    if (!input->device_lock) {
-        core_deallocate(input);
-        core_error_set(error, error_cap, "device lock allocation failed");
-        return NULL;
-    }
-    core_lock_init(input->device_lock);
-    input->command_lock = calloc(1, sizeof(tactus_core_lock));
-    if (!input->command_lock) {
-        core_lock_destroy(input->device_lock);
-        free(input->device_lock);
-        core_deallocate(input);
-        core_error_set(error, error_cap, "command lock allocation failed");
-        return NULL;
-    }
-    core_lock_init(input->command_lock);
-    input->command_head = NULL;
-    input->command_tail = NULL;
-    input->devices = NULL;
-    input->device_count = 0;
-    input->device_capacity = 0;
-    input->next_device_id = 0;
-
-    atomic_init(&input->capture_state, 0);
-    atomic_init(&input->release_epoch, 0);
-    atomic_init(&input->enter_epoch, 0);
-
-    input->last_active = 0;
-    input->seen_release_epoch = 0;
-    input->seen_enter_epoch = 0;
-
-    atomic_init(&input->stop, 0);
-    atomic_init(&input->ready, 0);
-    atomic_init(&input->wake_done, 0);
-    atomic_init(&input->started, 0);
-    input->init_ok = 0;
-
-#ifdef _WIN32
-    input->thread = NULL;
-#else
-    input->thread_started = 0;
-#endif
-
-    size_t max_candidates = 0;
-    if (preferred_mode) {
-        max_candidates = preferred_count;
-    } else if (requested == TACT_BACKEND_AUTO) {
-        max_candidates = TACTUS_REGISTRY_MAX_ENTRIES;
-    } else if (requested != TACT_BACKEND_NONE) {
-        max_candidates = 1;
-    }
-
-    if (max_candidates > 0) {
-        input->candidate_entries = (const tactus_registry_entry **)calloc(
-            max_candidates, sizeof(*input->candidate_entries));
-        if (!input->candidate_entries) {
-            core_lock_destroy(input->command_lock);
-            free(input->command_lock);
-            core_lock_destroy(input->device_lock);
-            free(input->device_lock);
-            core_deallocate(input);
-            core_error_set(error, error_cap, "candidate allocation failed");
-            return NULL;
-        }
-    }
-
+static void core_build_candidates(
+    tact *input, tact_backend requested, const tact_backend *preferred,
+    size_t preferred_count, int preferred_mode,
+    const tactus_registry_entry *explicit_entry, size_t max_candidates) {
+    if (max_candidates == 0) return;
     if (preferred_mode) {
         for (size_t i = 0; i < preferred_count; ++i) {
             const tactus_registry_entry *entry =
@@ -1857,6 +1786,79 @@ static tact *core_create_internal(
         input->candidate_entries[0] = explicit_entry;
         input->candidate_count = 1;
     }
+}
+
+static tact *core_create_internal(
+    tact_backend requested, const tact_backend *preferred,
+    size_t preferred_count, int preferred_mode,
+    const tactus_registry_entry *explicit_entry,
+    char *error, size_t error_cap) {
+    if (error && error_cap > 0) error[0] = '\0';
+    int explicit_single = 0;
+    const tactus_registry_entry *resolved_entry = NULL;
+    if (core_validate_request(
+            requested, preferred, preferred_count, preferred_mode,
+            explicit_entry, &resolved_entry, &explicit_single,
+            error, error_cap) != 0) {
+        return NULL;
+    }
+
+    tact *input = core_allocate();
+    if (!input) {
+        core_error_set(error, error_cap, "handle allocation failed");
+        return NULL;
+    }
+    memset(input, 0, sizeof(*input));
+    input->compiled_features = tactus_registry_compiled_features();
+    input->caps = (tact_capabilities){
+        .backend = TACT_BACKEND_NONE,
+        .flags = 0,
+        .backend_name = "none",
+        .unavailable_reason = NULL,
+        .compiled_features = input->compiled_features,
+    };
+    input->requested_backend = requested;
+    input->resolved_backend = TACT_BACKEND_NONE;
+    tactus_ring_init(&input->ring);
+    atomic_init(&input->output_attempts, 0);
+    atomic_init(&input->output_failures, 0);
+    atomic_init(&input->last_output_error, 0);
+    tactus_core_set_timestamp_hint(input, TACT_TIMESTAMP_RECEIPT, 0);
+    atomic_init(&input->capture_state, 0);
+    atomic_init(&input->release_epoch, 0);
+    atomic_init(&input->enter_epoch, 0);
+    atomic_init(&input->stop, 0);
+    atomic_init(&input->ready, 0);
+    atomic_init(&input->wake_done, 0);
+    atomic_init(&input->started, 0);
+
+    const char *failure = NULL;
+    input->device_lock = calloc(1, sizeof(tactus_core_lock));
+    if (!input->device_lock) {
+        failure = "device lock allocation failed";
+        goto fail;
+    }
+    core_lock_init(input->device_lock);
+    input->command_lock = calloc(1, sizeof(tactus_core_lock));
+    if (!input->command_lock) {
+        failure = "command lock allocation failed";
+        goto fail;
+    }
+    core_lock_init(input->command_lock);
+
+    const size_t max_candidates = core_max_candidates(
+        requested, preferred_count, preferred_mode);
+    if (max_candidates > 0) {
+        input->candidate_entries = (const tactus_registry_entry **)calloc(
+            max_candidates, sizeof(*input->candidate_entries));
+        if (!input->candidate_entries) {
+            failure = "candidate allocation failed";
+            goto fail;
+        }
+    }
+    core_build_candidates(
+        input, requested, preferred, preferred_count, preferred_mode,
+        resolved_entry, max_candidates);
 
     if (input->candidate_count == 0) {
         if (requested == TACT_BACKEND_NONE) {
@@ -1914,6 +1916,11 @@ static tact *core_create_internal(
         return NULL;
     }
     return input;
+
+fail:
+    core_error_set(error, error_cap, "%s", failure);
+    tact_destroy(input);
+    return NULL;
 }
 
 tact *tact_create(tact_backend requested) {
@@ -2029,17 +2036,24 @@ static uint32_t output_kind_feature(tact_output_kind kind) {
     }
 }
 
-uint32_t tact_device_features_get(const tact_device_info *device) {
-    if (!device) return 0;
+static uint32_t device_base_features(
+    uint32_t class_flags, uint32_t max_contacts, uint32_t output_count) {
     uint32_t mask = 0;
-    if (device->max_contacts > 0) mask |= TACT_FEATURE_CONTACTS;
-    if ((device->class_flags & TACT_DEVICE_CLASS_GAMEPAD) != 0) {
+    if (max_contacts > 0) mask |= TACT_FEATURE_CONTACTS;
+    if ((class_flags & TACT_DEVICE_CLASS_GAMEPAD) != 0) {
         mask |= TACT_FEATURE_GAMEPAD;
     }
-    if ((device->class_flags & TACT_DEVICE_CLASS_TABLET) != 0) {
+    if ((class_flags & TACT_DEVICE_CLASS_TABLET) != 0) {
         mask |= TACT_FEATURE_CONTACTS;
     }
-    if (device->output_count > 0) mask |= TACT_FEATURE_OUTPUT;
+    if (output_count > 0) mask |= TACT_FEATURE_OUTPUT;
+    return mask;
+}
+
+uint32_t tact_device_features_get(const tact_device_info *device) {
+    if (!device) return 0;
+    uint32_t mask = device_base_features(
+        device->class_flags, device->max_contacts, device->output_count);
     for (uint32_t i = 0; i < device->output_count; ++i) {
         mask |= output_kind_feature(device->outputs[i].kind);
     }
@@ -2050,17 +2064,13 @@ static uint32_t core_device_features_locked(const tact *input) {
     uint32_t mask = 0;
     for (size_t i = 0; i < input->device_count; ++i) {
         const tactus_device_token *device = input->devices[i];
-        if (device->max_contacts > 0) mask |= TACT_FEATURE_CONTACTS;
-        if ((device->class_flags & TACT_DEVICE_CLASS_GAMEPAD) != 0) {
-            mask |= TACT_FEATURE_GAMEPAD;
+        uint32_t features = device_base_features(
+            device->class_flags, device->max_contacts,
+            device->output_count);
+        for (uint32_t o = 0; o < device->output_count; ++o) {
+            features |= output_kind_feature(device->outputs[o].kind);
         }
-        if ((device->class_flags & TACT_DEVICE_CLASS_TABLET) != 0) {
-            mask |= TACT_FEATURE_CONTACTS;
-        }
-        if (device->output_count > 0) mask |= TACT_FEATURE_OUTPUT;
-        for (uint32_t j = 0; j < device->output_count; ++j) {
-            mask |= output_kind_feature(device->outputs[j].kind);
-        }
+        mask |= features;
     }
     return mask;
 }

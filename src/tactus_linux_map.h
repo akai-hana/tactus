@@ -22,136 +22,140 @@ static inline tact_control_role tactus_linux_button_to_role(unsigned button) {
     }
 }
 
+typedef struct tactus_linux_key_entry {
+    unsigned code;
+    tact_control_role role;
+    uint32_t hid_usage;
+    int media;
+} tactus_linux_key_entry;
+
+/* Single source of truth for physical Linux key identity and HID usage. */
+static const tactus_linux_key_entry tactus_linux_keys[] = {
+    { KEY_A, TACT_ROLE_KEY_A, 0x04u, 0 },
+    { KEY_B, TACT_ROLE_KEY_B, 0x05u, 0 },
+    { KEY_C, TACT_ROLE_KEY_C, 0x06u, 0 },
+    { KEY_D, TACT_ROLE_KEY_D, 0x07u, 0 },
+    { KEY_E, TACT_ROLE_KEY_E, 0x08u, 0 },
+    { KEY_F, TACT_ROLE_KEY_F, 0x09u, 0 },
+    { KEY_G, TACT_ROLE_KEY_G, 0x0Au, 0 },
+    { KEY_H, TACT_ROLE_KEY_H, 0x0Bu, 0 },
+    { KEY_I, TACT_ROLE_KEY_I, 0x0Cu, 0 },
+    { KEY_J, TACT_ROLE_KEY_J, 0x0Du, 0 },
+    { KEY_K, TACT_ROLE_KEY_K, 0x0Eu, 0 },
+    { KEY_L, TACT_ROLE_KEY_L, 0x0Fu, 0 },
+    { KEY_M, TACT_ROLE_KEY_M, 0x10u, 0 },
+    { KEY_N, TACT_ROLE_KEY_N, 0x11u, 0 },
+    { KEY_O, TACT_ROLE_KEY_O, 0x12u, 0 },
+    { KEY_P, TACT_ROLE_KEY_P, 0x13u, 0 },
+    { KEY_Q, TACT_ROLE_KEY_Q, 0x14u, 0 },
+    { KEY_R, TACT_ROLE_KEY_R, 0x15u, 0 },
+    { KEY_S, TACT_ROLE_KEY_S, 0x16u, 0 },
+    { KEY_T, TACT_ROLE_KEY_T, 0x17u, 0 },
+    { KEY_U, TACT_ROLE_KEY_U, 0x18u, 0 },
+    { KEY_V, TACT_ROLE_KEY_V, 0x19u, 0 },
+    { KEY_W, TACT_ROLE_KEY_W, 0x1Au, 0 },
+    { KEY_X, TACT_ROLE_KEY_X, 0x1Bu, 0 },
+    { KEY_Y, TACT_ROLE_KEY_Y, 0x1Cu, 0 },
+    { KEY_Z, TACT_ROLE_KEY_Z, 0x1Du, 0 },
+    { KEY_1, TACT_ROLE_KEY_1, 0x1Eu, 0 },
+    { KEY_2, TACT_ROLE_KEY_2, 0x1Fu, 0 },
+    { KEY_3, TACT_ROLE_KEY_3, 0x20u, 0 },
+    { KEY_4, TACT_ROLE_KEY_4, 0x21u, 0 },
+    { KEY_5, TACT_ROLE_KEY_5, 0x22u, 0 },
+    { KEY_6, TACT_ROLE_KEY_6, 0x23u, 0 },
+    { KEY_7, TACT_ROLE_KEY_7, 0x24u, 0 },
+    { KEY_8, TACT_ROLE_KEY_8, 0x25u, 0 },
+    { KEY_9, TACT_ROLE_KEY_9, 0x26u, 0 },
+    { KEY_0, TACT_ROLE_KEY_0, 0x27u, 0 },
+    { KEY_F1, TACT_ROLE_KEY_F1, 0x3Au, 0 },
+    { KEY_F2, TACT_ROLE_KEY_F2, 0x3Bu, 0 },
+    { KEY_F3, TACT_ROLE_KEY_F3, 0x3Cu, 0 },
+    { KEY_F4, TACT_ROLE_KEY_F4, 0x3Du, 0 },
+    { KEY_F5, TACT_ROLE_KEY_F5, 0x3Eu, 0 },
+    { KEY_F6, TACT_ROLE_KEY_F6, 0x3Fu, 0 },
+    { KEY_F7, TACT_ROLE_KEY_F7, 0x40u, 0 },
+    { KEY_F8, TACT_ROLE_KEY_F8, 0x41u, 0 },
+    { KEY_F9, TACT_ROLE_KEY_F9, 0x42u, 0 },
+    { KEY_F10, TACT_ROLE_KEY_F10, 0x43u, 0 },
+    { KEY_F11, TACT_ROLE_KEY_F11, 0x44u, 0 },
+    { KEY_F12, TACT_ROLE_KEY_F12, 0x45u, 0 },
+    { KEY_ENTER, TACT_ROLE_KEY_ENTER, 0x28u, 0 },
+    { KEY_ESC, TACT_ROLE_KEY_ESCAPE, 0x29u, 0 },
+    { KEY_BACKSPACE, TACT_ROLE_KEY_BACKSPACE, 0x2Au, 0 },
+    { KEY_TAB, TACT_ROLE_KEY_TAB, 0x2Bu, 0 },
+    { KEY_SPACE, TACT_ROLE_KEY_SPACE, 0x2Cu, 0 },
+    { KEY_MINUS, TACT_ROLE_KEY_MINUS, 0x2Du, 0 },
+    { KEY_EQUAL, TACT_ROLE_KEY_EQUAL, 0x2Eu, 0 },
+    { KEY_LEFTBRACE, TACT_ROLE_KEY_LEFT_BRACKET, 0x2Fu, 0 },
+    { KEY_RIGHTBRACE, TACT_ROLE_KEY_RIGHT_BRACKET, 0x30u, 0 },
+    { KEY_BACKSLASH, TACT_ROLE_KEY_BACKSLASH, 0x31u, 0 },
+    { KEY_SEMICOLON, TACT_ROLE_KEY_SEMICOLON, 0x33u, 0 },
+    { KEY_APOSTROPHE, TACT_ROLE_KEY_APOSTROPHE, 0x34u, 0 },
+    { KEY_GRAVE, TACT_ROLE_KEY_GRAVE, 0x35u, 0 },
+    { KEY_COMMA, TACT_ROLE_KEY_COMMA, 0x36u, 0 },
+    { KEY_DOT, TACT_ROLE_KEY_PERIOD, 0x37u, 0 },
+    { KEY_SLASH, TACT_ROLE_KEY_SLASH, 0x38u, 0 },
+    { KEY_CAPSLOCK, TACT_ROLE_KEY_CAPS_LOCK, 0x39u, 0 },
+    { KEY_SYSRQ, TACT_ROLE_KEY_PRINT_SCREEN, 0x46u, 0 },
+    { KEY_SCROLLLOCK, TACT_ROLE_KEY_SCROLL_LOCK, 0x47u, 0 },
+    { KEY_PAUSE, TACT_ROLE_KEY_PAUSE, 0x48u, 0 },
+    { KEY_INSERT, TACT_ROLE_KEY_INSERT, 0x49u, 0 },
+    { KEY_HOME, TACT_ROLE_KEY_HOME, 0x4Au, 0 },
+    { KEY_PAGEUP, TACT_ROLE_KEY_PAGE_UP, 0x4Bu, 0 },
+    { KEY_DELETE, TACT_ROLE_KEY_DELETE, 0x4Cu, 0 },
+    { KEY_END, TACT_ROLE_KEY_END, 0x4Du, 0 },
+    { KEY_PAGEDOWN, TACT_ROLE_KEY_PAGE_DOWN, 0x4Eu, 0 },
+    { KEY_RIGHT, TACT_ROLE_KEY_RIGHT, 0x4Fu, 0 },
+    { KEY_LEFT, TACT_ROLE_KEY_LEFT, 0x50u, 0 },
+    { KEY_DOWN, TACT_ROLE_KEY_DOWN, 0x51u, 0 },
+    { KEY_UP, TACT_ROLE_KEY_UP, 0x52u, 0 },
+    { KEY_NUMLOCK, TACT_ROLE_KEY_NUM_LOCK, 0x53u, 0 },
+    { KEY_KPSLASH, TACT_ROLE_KEY_KP_DIVIDE, 0x54u, 0 },
+    { KEY_KPASTERISK, TACT_ROLE_KEY_KP_MULTIPLY, 0x55u, 0 },
+    { KEY_KPMINUS, TACT_ROLE_KEY_KP_SUBTRACT, 0x56u, 0 },
+    { KEY_KPPLUS, TACT_ROLE_KEY_KP_ADD, 0x57u, 0 },
+    { KEY_KPENTER, TACT_ROLE_KEY_KP_ENTER, 0x58u, 0 },
+    { KEY_KP1, TACT_ROLE_KEY_KP_1, 0x59u, 0 },
+    { KEY_KP2, TACT_ROLE_KEY_KP_2, 0x5Au, 0 },
+    { KEY_KP3, TACT_ROLE_KEY_KP_3, 0x5Bu, 0 },
+    { KEY_KP4, TACT_ROLE_KEY_KP_4, 0x5Cu, 0 },
+    { KEY_KP5, TACT_ROLE_KEY_KP_5, 0x5Du, 0 },
+    { KEY_KP6, TACT_ROLE_KEY_KP_6, 0x5Eu, 0 },
+    { KEY_KP7, TACT_ROLE_KEY_KP_7, 0x5Fu, 0 },
+    { KEY_KP8, TACT_ROLE_KEY_KP_8, 0x60u, 0 },
+    { KEY_KP9, TACT_ROLE_KEY_KP_9, 0x61u, 0 },
+    { KEY_KP0, TACT_ROLE_KEY_KP_0, 0x62u, 0 },
+    { KEY_KPDOT, TACT_ROLE_KEY_KP_DECIMAL, 0x63u, 0 },
+    { KEY_KPCOMMA, TACT_ROLE_KEY_KP_DECIMAL, 0x85u, 0 },
+    { KEY_102ND, TACT_ROLE_NONE, 0x64u, 0 },
+    { KEY_COMPOSE, TACT_ROLE_KEY_MENU, 0x65u, 0 },
+    { KEY_MENU, TACT_ROLE_KEY_MENU, 0x65u, 0 },
+    { KEY_KPEQUAL, TACT_ROLE_NONE, 0x67u, 0 },
+    { KEY_LEFTCTRL, TACT_ROLE_KEY_LEFT_CONTROL, 0xE0u, 0 },
+    { KEY_LEFTSHIFT, TACT_ROLE_KEY_LEFT_SHIFT, 0xE1u, 0 },
+    { KEY_LEFTALT, TACT_ROLE_KEY_LEFT_ALT, 0xE2u, 0 },
+    { KEY_LEFTMETA, TACT_ROLE_KEY_LEFT_SUPER, 0xE3u, 0 },
+    { KEY_RIGHTCTRL, TACT_ROLE_KEY_RIGHT_CONTROL, 0xE4u, 0 },
+    { KEY_RIGHTSHIFT, TACT_ROLE_KEY_RIGHT_SHIFT, 0xE5u, 0 },
+    { KEY_RIGHTALT, TACT_ROLE_KEY_RIGHT_ALT, 0xE6u, 0 },
+    { KEY_RIGHTMETA, TACT_ROLE_KEY_RIGHT_SUPER, 0xE7u, 0 },
+    { KEY_PLAYPAUSE, TACT_ROLE_MEDIA_PLAY_PAUSE, 0xCDu, 1 },
+    { KEY_PLAYCD, TACT_ROLE_MEDIA_PLAY_PAUSE, 0xCDu, 1 },
+    { KEY_PLAY, TACT_ROLE_MEDIA_PLAY_PAUSE, 0xCDu, 1 },
+    { KEY_STOPCD, TACT_ROLE_MEDIA_STOP, 0xB7u, 1 },
+    { KEY_STOP, TACT_ROLE_MEDIA_STOP, 0xB7u, 1 },
+    { KEY_NEXTSONG, TACT_ROLE_MEDIA_NEXT, 0xB5u, 1 },
+    { KEY_PREVIOUSSONG, TACT_ROLE_MEDIA_PREVIOUS, 0xB6u, 1 },
+    { KEY_VOLUMEUP, TACT_ROLE_MEDIA_VOLUME_UP, 0xE9u, 1 },
+    { KEY_VOLUMEDOWN, TACT_ROLE_MEDIA_VOLUME_DOWN, 0xEAu, 1 },
+    { KEY_MUTE, TACT_ROLE_MEDIA_MUTE, 0xE2u, 1 },
+};
+
 static inline tact_control_role tactus_linux_keycode_to_role(unsigned code) {
-    switch (code) {
-        case KEY_A: return TACT_ROLE_KEY_A;
-        case KEY_B: return TACT_ROLE_KEY_B;
-        case KEY_C: return TACT_ROLE_KEY_C;
-        case KEY_D: return TACT_ROLE_KEY_D;
-        case KEY_E: return TACT_ROLE_KEY_E;
-        case KEY_F: return TACT_ROLE_KEY_F;
-        case KEY_G: return TACT_ROLE_KEY_G;
-        case KEY_H: return TACT_ROLE_KEY_H;
-        case KEY_I: return TACT_ROLE_KEY_I;
-        case KEY_J: return TACT_ROLE_KEY_J;
-        case KEY_K: return TACT_ROLE_KEY_K;
-        case KEY_L: return TACT_ROLE_KEY_L;
-        case KEY_M: return TACT_ROLE_KEY_M;
-        case KEY_N: return TACT_ROLE_KEY_N;
-        case KEY_O: return TACT_ROLE_KEY_O;
-        case KEY_P: return TACT_ROLE_KEY_P;
-        case KEY_Q: return TACT_ROLE_KEY_Q;
-        case KEY_R: return TACT_ROLE_KEY_R;
-        case KEY_S: return TACT_ROLE_KEY_S;
-        case KEY_T: return TACT_ROLE_KEY_T;
-        case KEY_U: return TACT_ROLE_KEY_U;
-        case KEY_V: return TACT_ROLE_KEY_V;
-        case KEY_W: return TACT_ROLE_KEY_W;
-        case KEY_X: return TACT_ROLE_KEY_X;
-        case KEY_Y: return TACT_ROLE_KEY_Y;
-        case KEY_Z: return TACT_ROLE_KEY_Z;
-
-        case KEY_0: return TACT_ROLE_KEY_0;
-        case KEY_1: return TACT_ROLE_KEY_1;
-        case KEY_2: return TACT_ROLE_KEY_2;
-        case KEY_3: return TACT_ROLE_KEY_3;
-        case KEY_4: return TACT_ROLE_KEY_4;
-        case KEY_5: return TACT_ROLE_KEY_5;
-        case KEY_6: return TACT_ROLE_KEY_6;
-        case KEY_7: return TACT_ROLE_KEY_7;
-        case KEY_8: return TACT_ROLE_KEY_8;
-        case KEY_9: return TACT_ROLE_KEY_9;
-
-        case KEY_F1: return TACT_ROLE_KEY_F1;
-        case KEY_F2: return TACT_ROLE_KEY_F2;
-        case KEY_F3: return TACT_ROLE_KEY_F3;
-        case KEY_F4: return TACT_ROLE_KEY_F4;
-        case KEY_F5: return TACT_ROLE_KEY_F5;
-        case KEY_F6: return TACT_ROLE_KEY_F6;
-        case KEY_F7: return TACT_ROLE_KEY_F7;
-        case KEY_F8: return TACT_ROLE_KEY_F8;
-        case KEY_F9: return TACT_ROLE_KEY_F9;
-        case KEY_F10: return TACT_ROLE_KEY_F10;
-        case KEY_F11: return TACT_ROLE_KEY_F11;
-        case KEY_F12: return TACT_ROLE_KEY_F12;
-
-        case KEY_ESC: return TACT_ROLE_KEY_ESCAPE;
-        case KEY_TAB: return TACT_ROLE_KEY_TAB;
-        case KEY_CAPSLOCK: return TACT_ROLE_KEY_CAPS_LOCK;
-        case KEY_BACKSPACE: return TACT_ROLE_KEY_BACKSPACE;
-        case KEY_ENTER: return TACT_ROLE_KEY_ENTER;
-        case KEY_SPACE: return TACT_ROLE_KEY_SPACE;
-
-        case KEY_LEFTSHIFT: return TACT_ROLE_KEY_LEFT_SHIFT;
-        case KEY_RIGHTSHIFT: return TACT_ROLE_KEY_RIGHT_SHIFT;
-        case KEY_LEFTCTRL: return TACT_ROLE_KEY_LEFT_CONTROL;
-        case KEY_RIGHTCTRL: return TACT_ROLE_KEY_RIGHT_CONTROL;
-        case KEY_LEFTALT: return TACT_ROLE_KEY_LEFT_ALT;
-        case KEY_RIGHTALT: return TACT_ROLE_KEY_RIGHT_ALT;
-        case KEY_LEFTMETA: return TACT_ROLE_KEY_LEFT_SUPER;
-        case KEY_RIGHTMETA: return TACT_ROLE_KEY_RIGHT_SUPER;
-
-        case KEY_MINUS: return TACT_ROLE_KEY_MINUS;
-        case KEY_EQUAL: return TACT_ROLE_KEY_EQUAL;
-        case KEY_LEFTBRACE: return TACT_ROLE_KEY_LEFT_BRACKET;
-        case KEY_RIGHTBRACE: return TACT_ROLE_KEY_RIGHT_BRACKET;
-        case KEY_BACKSLASH: return TACT_ROLE_KEY_BACKSLASH;
-        case KEY_SEMICOLON: return TACT_ROLE_KEY_SEMICOLON;
-        case KEY_APOSTROPHE: return TACT_ROLE_KEY_APOSTROPHE;
-        case KEY_GRAVE: return TACT_ROLE_KEY_GRAVE;
-        case KEY_COMMA: return TACT_ROLE_KEY_COMMA;
-        case KEY_DOT: return TACT_ROLE_KEY_PERIOD;
-        case KEY_SLASH: return TACT_ROLE_KEY_SLASH;
-
-        case KEY_INSERT: return TACT_ROLE_KEY_INSERT;
-        case KEY_DELETE: return TACT_ROLE_KEY_DELETE;
-        case KEY_HOME: return TACT_ROLE_KEY_HOME;
-        case KEY_END: return TACT_ROLE_KEY_END;
-        case KEY_PAGEUP: return TACT_ROLE_KEY_PAGE_UP;
-        case KEY_PAGEDOWN: return TACT_ROLE_KEY_PAGE_DOWN;
-        case KEY_UP: return TACT_ROLE_KEY_UP;
-        case KEY_DOWN: return TACT_ROLE_KEY_DOWN;
-        case KEY_LEFT: return TACT_ROLE_KEY_LEFT;
-        case KEY_RIGHT: return TACT_ROLE_KEY_RIGHT;
-
-        case KEY_KP0: return TACT_ROLE_KEY_KP_0;
-        case KEY_KP1: return TACT_ROLE_KEY_KP_1;
-        case KEY_KP2: return TACT_ROLE_KEY_KP_2;
-        case KEY_KP3: return TACT_ROLE_KEY_KP_3;
-        case KEY_KP4: return TACT_ROLE_KEY_KP_4;
-        case KEY_KP5: return TACT_ROLE_KEY_KP_5;
-        case KEY_KP6: return TACT_ROLE_KEY_KP_6;
-        case KEY_KP7: return TACT_ROLE_KEY_KP_7;
-        case KEY_KP8: return TACT_ROLE_KEY_KP_8;
-        case KEY_KP9: return TACT_ROLE_KEY_KP_9;
-        case KEY_KPDOT:
-        case KEY_KPCOMMA: return TACT_ROLE_KEY_KP_DECIMAL;
-        case KEY_KPSLASH: return TACT_ROLE_KEY_KP_DIVIDE;
-        case KEY_KPASTERISK: return TACT_ROLE_KEY_KP_MULTIPLY;
-        case KEY_KPMINUS: return TACT_ROLE_KEY_KP_SUBTRACT;
-        case KEY_KPPLUS: return TACT_ROLE_KEY_KP_ADD;
-        case KEY_KPENTER: return TACT_ROLE_KEY_KP_ENTER;
-        case KEY_NUMLOCK: return TACT_ROLE_KEY_NUM_LOCK;
-
-        case KEY_SYSRQ: return TACT_ROLE_KEY_PRINT_SCREEN;
-        case KEY_SCROLLLOCK: return TACT_ROLE_KEY_SCROLL_LOCK;
-        case KEY_PAUSE: return TACT_ROLE_KEY_PAUSE;
-        case KEY_COMPOSE:
-        case KEY_MENU: return TACT_ROLE_KEY_MENU;
-
-        /* Media / consumer keys (non-layout physical identity). */
-        case KEY_PLAYPAUSE:
-        case KEY_PLAYCD:
-        case KEY_PLAY: return TACT_ROLE_MEDIA_PLAY_PAUSE;
-        case KEY_STOPCD:
-        case KEY_STOP: return TACT_ROLE_MEDIA_STOP;
-        case KEY_NEXTSONG: return TACT_ROLE_MEDIA_NEXT;
-        case KEY_PREVIOUSSONG: return TACT_ROLE_MEDIA_PREVIOUS;
-        case KEY_VOLUMEUP: return TACT_ROLE_MEDIA_VOLUME_UP;
-        case KEY_VOLUMEDOWN: return TACT_ROLE_MEDIA_VOLUME_DOWN;
-        case KEY_MUTE: return TACT_ROLE_MEDIA_MUTE;
-        default: return TACT_ROLE_NONE;
+    for (size_t i = 0; i < sizeof(tactus_linux_keys) / sizeof(tactus_linux_keys[0]); ++i) {
+        if (tactus_linux_keys[i].code == code) return tactus_linux_keys[i].role;
     }
+    return TACT_ROLE_NONE;
 }
 
 static inline tact_control_role tactus_linux_gamepad_button_to_role(
@@ -181,138 +185,23 @@ static inline tact_control_role tactus_linux_gamepad_button_to_role(
 /* Physical Linux key code to USB HID keyboard usage (page 0x07), or 0 when
  * no standard HID keyboard usage corresponds to the code. */
 static inline uint32_t tactus_linux_keycode_to_hid_usage(unsigned code) {
-    switch (code) {
-        case KEY_A: return 0x04u;
-        case KEY_B: return 0x05u;
-        case KEY_C: return 0x06u;
-        case KEY_D: return 0x07u;
-        case KEY_E: return 0x08u;
-        case KEY_F: return 0x09u;
-        case KEY_G: return 0x0Au;
-        case KEY_H: return 0x0Bu;
-        case KEY_I: return 0x0Cu;
-        case KEY_J: return 0x0Du;
-        case KEY_K: return 0x0Eu;
-        case KEY_L: return 0x0Fu;
-        case KEY_M: return 0x10u;
-        case KEY_N: return 0x11u;
-        case KEY_O: return 0x12u;
-        case KEY_P: return 0x13u;
-        case KEY_Q: return 0x14u;
-        case KEY_R: return 0x15u;
-        case KEY_S: return 0x16u;
-        case KEY_T: return 0x17u;
-        case KEY_U: return 0x18u;
-        case KEY_V: return 0x19u;
-        case KEY_W: return 0x1Au;
-        case KEY_X: return 0x1Bu;
-        case KEY_Y: return 0x1Cu;
-        case KEY_Z: return 0x1Du;
-
-        case KEY_1: return 0x1Eu;
-        case KEY_2: return 0x1Fu;
-        case KEY_3: return 0x20u;
-        case KEY_4: return 0x21u;
-        case KEY_5: return 0x22u;
-        case KEY_6: return 0x23u;
-        case KEY_7: return 0x24u;
-        case KEY_8: return 0x25u;
-        case KEY_9: return 0x26u;
-        case KEY_0: return 0x27u;
-
-        case KEY_F1: return 0x3Au;
-        case KEY_F2: return 0x3Bu;
-        case KEY_F3: return 0x3Cu;
-        case KEY_F4: return 0x3Du;
-        case KEY_F5: return 0x3Eu;
-        case KEY_F6: return 0x3Fu;
-        case KEY_F7: return 0x40u;
-        case KEY_F8: return 0x41u;
-        case KEY_F9: return 0x42u;
-        case KEY_F10: return 0x43u;
-        case KEY_F11: return 0x44u;
-        case KEY_F12: return 0x45u;
-
-        case KEY_ENTER: return 0x28u;
-        case KEY_ESC: return 0x29u;
-        case KEY_BACKSPACE: return 0x2Au;
-        case KEY_TAB: return 0x2Bu;
-        case KEY_SPACE: return 0x2Cu;
-        case KEY_MINUS: return 0x2Du;
-        case KEY_EQUAL: return 0x2Eu;
-        case KEY_LEFTBRACE: return 0x2Fu;
-        case KEY_RIGHTBRACE: return 0x30u;
-        case KEY_BACKSLASH: return 0x31u;
-        case KEY_SEMICOLON: return 0x33u;
-        case KEY_APOSTROPHE: return 0x34u;
-        case KEY_GRAVE: return 0x35u;
-        case KEY_COMMA: return 0x36u;
-        case KEY_DOT: return 0x37u;
-        case KEY_SLASH: return 0x38u;
-        case KEY_CAPSLOCK: return 0x39u;
-        case KEY_SYSRQ: return 0x46u;
-        case KEY_SCROLLLOCK: return 0x47u;
-        case KEY_PAUSE: return 0x48u;
-        case KEY_INSERT: return 0x49u;
-        case KEY_HOME: return 0x4Au;
-        case KEY_PAGEUP: return 0x4Bu;
-        case KEY_DELETE: return 0x4Cu;
-        case KEY_END: return 0x4Du;
-        case KEY_PAGEDOWN: return 0x4Eu;
-        case KEY_RIGHT: return 0x4Fu;
-        case KEY_LEFT: return 0x50u;
-        case KEY_DOWN: return 0x51u;
-        case KEY_UP: return 0x52u;
-        case KEY_NUMLOCK: return 0x53u;
-        case KEY_KPSLASH: return 0x54u;
-        case KEY_KPASTERISK: return 0x55u;
-        case KEY_KPMINUS: return 0x56u;
-        case KEY_KPPLUS: return 0x57u;
-        case KEY_KPENTER: return 0x58u;
-        case KEY_KP1: return 0x59u;
-        case KEY_KP2: return 0x5Au;
-        case KEY_KP3: return 0x5Bu;
-        case KEY_KP4: return 0x5Cu;
-        case KEY_KP5: return 0x5Du;
-        case KEY_KP6: return 0x5Eu;
-        case KEY_KP7: return 0x5Fu;
-        case KEY_KP8: return 0x60u;
-        case KEY_KP9: return 0x61u;
-        case KEY_KP0: return 0x62u;
-        case KEY_KPDOT: return 0x63u;
-        case KEY_KPCOMMA: return 0x85u;
-        case KEY_102ND: return 0x64u;
-        case KEY_COMPOSE:
-        case KEY_MENU: return 0x65u;
-        case KEY_KPEQUAL: return 0x67u;
-        case KEY_LEFTCTRL: return 0xE0u;
-        case KEY_LEFTSHIFT: return 0xE1u;
-        case KEY_LEFTALT: return 0xE2u;
-        case KEY_LEFTMETA: return 0xE3u;
-        case KEY_RIGHTCTRL: return 0xE4u;
-        case KEY_RIGHTSHIFT: return 0xE5u;
-        case KEY_RIGHTALT: return 0xE6u;
-        case KEY_RIGHTMETA: return 0xE7u;
-        default: return 0;
+    for (size_t i = 0; i < sizeof(tactus_linux_keys) / sizeof(tactus_linux_keys[0]); ++i) {
+        if (!tactus_linux_keys[i].media && tactus_linux_keys[i].code == code) {
+            return tactus_linux_keys[i].hid_usage;
+        }
     }
+    return 0;
 }
 
 /* Physical Linux media key code to USB HID consumer-page usage (0x0c), or 0
  * when no standard usage corresponds. */
 static inline uint32_t tactus_linux_media_keycode_to_hid_usage(unsigned code) {
-    switch (code) {
-        case KEY_PLAYPAUSE:
-        case KEY_PLAYCD:
-        case KEY_PLAY: return 0xCDu;
-        case KEY_STOPCD:
-        case KEY_STOP: return 0xB7u;
-        case KEY_NEXTSONG: return 0xB5u;
-        case KEY_PREVIOUSSONG: return 0xB6u;
-        case KEY_VOLUMEUP: return 0xE9u;
-        case KEY_VOLUMEDOWN: return 0xEAu;
-        case KEY_MUTE: return 0xE2u;
-        default: return 0;
+    for (size_t i = 0; i < sizeof(tactus_linux_keys) / sizeof(tactus_linux_keys[0]); ++i) {
+        if (tactus_linux_keys[i].media && tactus_linux_keys[i].code == code) {
+            return tactus_linux_keys[i].hid_usage;
+        }
     }
+    return 0;
 }
 
 #endif /* TACTUS_LINUX_MAP_H */

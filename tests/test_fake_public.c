@@ -7,12 +7,11 @@
 #include <tactus_fake.h>
 
 static int failures = 0;
-#define CHECK(cond) do { \
-    if (!(cond)) { \
-        fprintf(stderr, "FAIL %s:%d: %s\n", __FILE__, __LINE__, #cond); \
-        ++failures; \
-    } \
+#define TEST_FAIL(...) do { \
+    fprintf(stderr, __VA_ARGS__); \
+    ++failures; \
 } while (0)
+#include "test_util.h"
 
 static void drain_all(tact *input, tact_event *out, size_t cap, size_t *count) {
     *count = 0;

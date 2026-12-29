@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: MPL-2.0 */
-/* tactus_x11.c split: input concern. */
+/* X11 input event translation and dispatch. */
 #include "tactus_x11_internal.h"
 
 

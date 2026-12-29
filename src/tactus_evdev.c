@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: MPL-2.0 */
-/* tactus_evdev.c split: main concern. */
+/* Linux evdev backend lifecycle, event loop, and host callbacks. */
 #include "tactus_evdev_internal.h"
 
 

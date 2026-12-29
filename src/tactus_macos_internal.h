@@ -27,6 +27,7 @@
  * synthetic neutralization belong to the core.
  */
 #include "tactus_backend_util.h"
+#include "tactus_gamepad.h"
 
 #include <Availability.h>
 #include <Carbon/Carbon.h>
@@ -93,7 +94,7 @@
 #define MACOS_HID_USAGE_DIGITIZER_TILT_X 0x3Du
 #define MACOS_HID_USAGE_DIGITIZER_TILT_Y 0x3Eu
 #define MACOS_HID_PAGE_LED 0x08u
-#define MACOS_MAX_CONTACTS 64u
+#define MACOS_MAX_CONTACTS TACTUS_MAX_CONTACTS
 #define MACOS_GAMECONTROLLER_POLL_INTERVAL 0.008
 
 enum {
@@ -200,9 +201,9 @@ typedef struct macos_gc_device {
     void *controller;
     tactus_device_token *token;
     uint32_t button_ids[15];
-    float last_buttons[15];
+    uint32_t last_buttons;
     uint32_t axis_ids[6];
-    float last_axes[6];
+    int32_t last_axes[6];
     int has_state;
 } macos_gc_device;
 

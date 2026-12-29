@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: MPL-2.0 */
-/* tactus_evdev.c split: device concern. */
+/* Linux evdev device discovery, registration, and state mapping. */
 #include "tactus_evdev_internal.h"
 
 

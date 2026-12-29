@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: MPL-2.0 */
-/* tactus_wayland.c split: main concern. */
+/* Wayland backend lifecycle, event loop, and host callbacks. */
 #include "tactus_wayland_internal.h"
 
 

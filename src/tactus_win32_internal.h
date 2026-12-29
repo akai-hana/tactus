@@ -47,6 +47,7 @@
  */
 #define WIN32_LEAN_AND_MEAN
 #include "tactus_backend_util.h"
+#include "tactus_gamepad.h"
 
 #include <windows.h>
 #include <hidusage.h>

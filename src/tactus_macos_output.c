@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: MPL-2.0 */
-/* tactus_macos.c split: output concern. */
+/* macOS HID output and feature report handling. */
 #include "tactus_macos_internal.h"
 
 

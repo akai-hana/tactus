@@ -685,7 +685,7 @@ static int fake_wait_seq(
     return failed ? -1 : 0;
 }
 
-int tactus_fake_add_device(
+int tact_fake_add_device(
     tact *input, const tactus_device_desc *desc, uint32_t *device_id) {
     fake_state *st = fake_state_for(input);
     if (!st || !desc) return -1;
@@ -706,7 +706,7 @@ int tactus_fake_add_device(
     return result.status;
 }
 
-int tactus_fake_remove_device(tact *input, uint32_t device_id) {
+int tact_fake_remove_device(tact *input, uint32_t device_id) {
     fake_state *st = fake_state_for(input);
     if (!st || device_id == 0) return -1;
 
@@ -722,7 +722,7 @@ int tactus_fake_remove_device(tact *input, uint32_t device_id) {
     return result.status;
 }
 
-int tactus_fake_submit_frame(
+int tact_fake_submit_frame(
     tact *input,
     uint32_t device_id,
     uint64_t timestamp_ns,
@@ -755,7 +755,7 @@ int tactus_fake_submit_frame(
     return 0;
 }
 
-int tactus_fake_submit_frame_timed(
+int tact_fake_submit_frame_timed(
     tact *input, uint32_t device_id, const tact_event_time *time,
     uint32_t frame, const tactus_frame_entry *entries, size_t count) {
     fake_state *st = fake_state_for(input);
@@ -784,7 +784,7 @@ int tactus_fake_submit_frame_timed(
     return 0;
 }
 
-int tactus_fake_set_resync(
+int tact_fake_set_resync(
     tact *input,
     uint32_t device_id,
     const tactus_frame_entry *entries,
@@ -820,7 +820,7 @@ int tactus_fake_set_resync(
     return result.status;
 }
 
-int tactus_fake_barrier(tact *input, uint32_t timeout_ms) {
+int tact_fake_barrier(tact *input, uint32_t timeout_ms) {
     fake_state *st = fake_state_for(input);
     if (!st) return -1;
 
@@ -832,7 +832,7 @@ int tactus_fake_barrier(tact *input, uint32_t timeout_ms) {
     return fake_wait_seq(st, seq, timeout_ms);
 }
 
-void tactus_fake_pause(tact *input) {
+void tact_fake_pause(tact *input) {
     fake_state *st = fake_state_for(input);
     if (!st) return;
     fake_lock(st);
@@ -840,7 +840,7 @@ void tactus_fake_pause(tact *input) {
     fake_unlock(st);
 }
 
-void tactus_fake_resume(tact *input) {
+void tact_fake_resume(tact *input) {
     fake_state *st = fake_state_for(input);
     if (!st) return;
     fake_lock(st);
@@ -850,7 +850,7 @@ void tactus_fake_resume(tact *input) {
 }
 
 
-int tactus_fake_submit_contact(
+int tact_fake_submit_contact(
     tact *input, uint32_t device_id, uint64_t timestamp_ns,
     const tact_contact_event *contact) {
     if (!contact) return -1;
@@ -866,7 +866,7 @@ int tactus_fake_submit_contact(
     return 0;
 }
 
-int tactus_fake_submit_gesture(
+int tact_fake_submit_gesture(
     tact *input, uint32_t device_id, uint64_t timestamp_ns,
     const tact_gesture_event *gesture) {
     if (!gesture) return -1;
@@ -882,7 +882,7 @@ int tactus_fake_submit_gesture(
     return 0;
 }
 
-int tactus_fake_submit_text(
+int tact_fake_submit_text(
     tact *input, uint32_t device_id, uint64_t timestamp_ns,
     uint32_t codepoint) {
     fake_state *st = fake_state_for(input);
@@ -897,7 +897,7 @@ int tactus_fake_submit_text(
     return 0;
 }
 
-int tactus_fake_submit_contact_timed(
+int tact_fake_submit_contact_timed(
     tact *input, uint32_t device_id, const tact_event_time *time,
     const tact_contact_event *contact) {
     if (!contact) return -1;
@@ -913,7 +913,7 @@ int tactus_fake_submit_contact_timed(
     return 0;
 }
 
-int tactus_fake_submit_gesture_timed(
+int tact_fake_submit_gesture_timed(
     tact *input, uint32_t device_id, const tact_event_time *time,
     const tact_gesture_event *gesture) {
     if (!gesture) return -1;
@@ -929,7 +929,7 @@ int tactus_fake_submit_gesture_timed(
     return 0;
 }
 
-int tactus_fake_submit_text_timed(
+int tact_fake_submit_text_timed(
     tact *input, uint32_t device_id, const tact_event_time *time,
     uint32_t codepoint) {
     fake_state *st = fake_state_for(input);
@@ -944,12 +944,12 @@ int tactus_fake_submit_text_timed(
     return 0;
 }
 
-uint32_t tactus_fake_output_count(tact *input) {
+uint32_t tact_fake_output_count(tact *input) {
     fake_state *st = fake_state_for(input);
     return st ? st->output_count : 0;
 }
 
-int tactus_fake_last_output(
+int tact_fake_last_output(
     tact *input, uint32_t *device_id, uint32_t *output_id,
     int32_t *value, int32_t *high, uint32_t *duration_ms,
     size_t *report_size) {
@@ -962,100 +962,4 @@ int tactus_fake_last_output(
     if (duration_ms) *duration_ms = st->last_output_duration;
     if (report_size) *report_size = st->last_report_size;
     return 0;
-}
-
-/* Public wrappers from <tactus_fake.h>. */
-int tact_fake_add_device(
-    tact *input, const tact_device_desc *desc, uint32_t *device_id) {
-    return tactus_fake_add_device(input, desc, device_id);
-}
-
-int tact_fake_remove_device(tact *input, uint32_t device_id) {
-    return tactus_fake_remove_device(input, device_id);
-}
-
-int tact_fake_submit_frame(
-    tact *input, uint32_t device_id, uint64_t timestamp_ns, uint32_t frame,
-    const tact_frame_entry *entries, size_t count) {
-    return tactus_fake_submit_frame(
-        input, device_id, timestamp_ns, frame, entries, count);
-}
-
-int tact_fake_submit_frame_timed(
-    tact *input, uint32_t device_id, const tact_event_time *time,
-    uint32_t frame, const tact_frame_entry *entries, size_t count) {
-    return tactus_fake_submit_frame_timed(
-        input, device_id, time, frame, entries, count);
-}
-
-int tact_fake_submit_contact(
-    tact *input, uint32_t device_id, uint64_t timestamp_ns,
-    const tact_contact_event *contact) {
-    return tactus_fake_submit_contact(
-        input, device_id, timestamp_ns, contact);
-}
-
-int tact_fake_submit_contact_timed(
-    tact *input, uint32_t device_id, const tact_event_time *time,
-    const tact_contact_event *contact) {
-    return tactus_fake_submit_contact_timed(
-        input, device_id, time, contact);
-}
-
-int tact_fake_submit_gesture(
-    tact *input, uint32_t device_id, uint64_t timestamp_ns,
-    const tact_gesture_event *gesture) {
-    return tactus_fake_submit_gesture(
-        input, device_id, timestamp_ns, gesture);
-}
-
-int tact_fake_submit_gesture_timed(
-    tact *input, uint32_t device_id, const tact_event_time *time,
-    const tact_gesture_event *gesture) {
-    return tactus_fake_submit_gesture_timed(
-        input, device_id, time, gesture);
-}
-
-int tact_fake_submit_text(
-    tact *input, uint32_t device_id, uint64_t timestamp_ns,
-    uint32_t codepoint) {
-    return tactus_fake_submit_text(
-        input, device_id, timestamp_ns, codepoint);
-}
-
-int tact_fake_submit_text_timed(
-    tact *input, uint32_t device_id, const tact_event_time *time,
-    uint32_t codepoint) {
-    return tactus_fake_submit_text_timed(
-        input, device_id, time, codepoint);
-}
-
-int tact_fake_set_resync(
-    tact *input, uint32_t device_id,
-    const tact_frame_entry *entries, size_t count) {
-    return tactus_fake_set_resync(input, device_id, entries, count);
-}
-
-uint32_t tact_fake_output_count(tact *input) {
-    return tactus_fake_output_count(input);
-}
-
-int tact_fake_last_output(
-    tact *input, uint32_t *device_id, uint32_t *output_id,
-    int32_t *value, int32_t *high, uint32_t *duration_ms,
-    size_t *report_size) {
-    return tactus_fake_last_output(
-        input, device_id, output_id, value, high, duration_ms, report_size);
-}
-
-int tact_fake_barrier(tact *input, uint32_t timeout_ms) {
-    return tactus_fake_barrier(input, timeout_ms);
-}
-
-void tact_fake_pause(tact *input) {
-    tactus_fake_pause(input);
-}
-
-void tact_fake_resume(tact *input) {
-    tactus_fake_resume(input);
 }

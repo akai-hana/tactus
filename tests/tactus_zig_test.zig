@@ -54,13 +54,13 @@ const FakeFrameEntry = extern struct {
     flags: u32,
 };
 
-extern fn tactus_fake_add_device(
+extern fn tact_fake_add_device(
     input: *tactus.Handle,
     desc: *const FakeDeviceDesc,
     device_id: *u32,
 ) c_int;
-extern fn tactus_fake_remove_device(input: *tactus.Handle, device_id: u32) c_int;
-extern fn tactus_fake_submit_frame(
+extern fn tact_fake_remove_device(input: *tactus.Handle, device_id: u32) c_int;
+extern fn tact_fake_submit_frame(
     input: *tactus.Handle,
     device_id: u32,
     timestamp_ns: u64,
@@ -68,22 +68,22 @@ extern fn tactus_fake_submit_frame(
     entries: [*]const FakeFrameEntry,
     count: usize,
 ) c_int;
-extern fn tactus_fake_set_resync(
+extern fn tact_fake_set_resync(
     input: *tactus.Handle,
     device_id: u32,
     entries: [*]const FakeFrameEntry,
     count: usize,
 ) c_int;
-extern fn tactus_fake_barrier(input: *tactus.Handle, timeout_ms: u32) c_int;
+extern fn tact_fake_barrier(input: *tactus.Handle, timeout_ms: u32) c_int;
 
 fn addDevice(input: *tactus.Handle, desc: *const FakeDeviceDesc) !u32 {
     var id: u32 = 0;
-    if (tactus_fake_add_device(input, desc, &id) != 0) return error.FakeAddFailed;
+    if (tact_fake_add_device(input, desc, &id) != 0) return error.FakeAddFailed;
     return id;
 }
 
 fn barrier(input: *tactus.Handle) !void {
-    if (tactus_fake_barrier(input, 5000) != 0) return error.FakeBarrierFailed;
+    if (tact_fake_barrier(input, 5000) != 0) return error.FakeBarrierFailed;
 }
 
 fn expectValue(actual: anytype, expected: anytype) !void {
@@ -160,8 +160,8 @@ test "AUTO returns a handle whether or not a backend initializes" {
 test "version constants, events, and helpers are exposed" {
     try expectValue(@as(u32, 2), tactus.version_major);
     try expectValue(@as(u32, 0), tactus.version_minor);
-    try expectValue(@as(u32, 1), tactus.version_patch);
-    try std.testing.expectEqualStrings("2.0.1", tactus.version_string);
+    try expectValue(@as(u32, 2), tactus.version_patch);
+    try std.testing.expectEqualStrings("2.0.2", tactus.version_string);
 
     try expectValue(@as(u32, 1), asU32(tactus.event_device_added));
     try expectValue(@as(u32, 2), asU32(tactus.event_device_removed));
@@ -399,7 +399,7 @@ test "fake generic devices, frames, capture neutralization, and resync" {
         .{ .control_id = 4, .value = 0, .flags = 0 },
         .{ .control_id = 5, .value = 99, .flags = 0 },
     };
-    try expectValue(@as(c_int, 0), tactus_fake_submit_frame(handle, id, 0, 0, &entries, entries.len));
+    try expectValue(@as(c_int, 0), tact_fake_submit_frame(handle, id, 0, 0, &entries, entries.len));
     try barrier(handle);
 
     var live: [8]tactus.Event = undefined;
@@ -475,7 +475,7 @@ test "fake generic devices, frames, capture neutralization, and resync" {
         .{ .control_id = 2, .value = tactus.axis_full_scale / 4, .flags = 0 },
         .{ .control_id = 4, .value = 1, .flags = 0 },
     };
-    try expectValue(@as(c_int, 0), tactus_fake_set_resync(handle, id, &resync_entries, resync_entries.len));
+    try expectValue(@as(c_int, 0), tact_fake_set_resync(handle, id, &resync_entries, resync_entries.len));
     try std.testing.expect(tactus.setCapture(handle, true, true));
     try barrier(handle);
     var resync_events: [8]tactus.Event = undefined;
@@ -497,7 +497,7 @@ test "fake generic devices, frames, capture neutralization, and resync" {
     try expectValue(tactus.role_switch_lid, resync_events[1].role);
     try expectValue(@as(i32, 1), resync_events[1].value);
 
-    try expectValue(@as(c_int, 0), tactus_fake_remove_device(handle, id));
+    try expectValue(@as(c_int, 0), tact_fake_remove_device(handle, id));
     var removal_events: [8]tactus.Event = undefined;
     try expectValue(@as(usize, 2), tactus.drain(handle, &removal_events));
     try std.testing.expect(tactus.eventIsAxis(&removal_events[0]));
@@ -555,7 +555,7 @@ test "device snapshots survive removal and handle destruction" {
     const list = tactus.loadDevices(handle) orelse return error.UnexpectedNull;
     defer tactus.unloadDevices(list);
 
-    try expectValue(@as(c_int, 0), tactus_fake_remove_device(handle, id));
+    try expectValue(@as(c_int, 0), tact_fake_remove_device(handle, id));
     tactus.destroy(handle);
 
     try expectValue(@as(u32, 1), list.count);
@@ -606,7 +606,7 @@ test "timed drain, statistics, backend info, and preferred selection" {
     };
     const id = try addDevice(handle, &desc);
     try barrier(handle);
-    try expectValue(@as(c_int, 0), tactus_fake_submit_frame(
+    try expectValue(@as(c_int, 0), tact_fake_submit_frame(
         handle,
         id,
         4242,

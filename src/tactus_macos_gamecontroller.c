@@ -1,7 +1,6 @@
 /* SPDX-License-Identifier: MPL-2.0 */
-/* tactus_macos.c split: gamecontroller concern. */
+/* macOS GameController framework gamepad adapter. */
 #include "tactus_macos_internal.h"
-
 
 uint64_t macos_now_ns(const macos_state *st) {
     const uint64_t ticks = mach_absolute_time();
@@ -57,41 +56,32 @@ void macos_objc_release(void *obj) {
 }
 
 int macos_gc_button_pressed(void *gamepad, int index) {
-    void *button = NULL;
-    switch (index) {
-        case 0: button = macos_objc_id(gamepad, "buttonA"); break;
-        case 1: button = macos_objc_id(gamepad, "buttonB"); break;
-        case 2: button = macos_objc_id(gamepad, "buttonX"); break;
-        case 3: button = macos_objc_id(gamepad, "buttonY"); break;
-        case 4: {
-            void *dpad = macos_objc_id(gamepad, "dpad");
-            button = macos_objc_id(dpad, "up");
-            break;
-        }
-        case 5: {
-            void *dpad = macos_objc_id(gamepad, "dpad");
-            button = macos_objc_id(dpad, "down");
-            break;
-        }
-        case 6: {
-            void *dpad = macos_objc_id(gamepad, "dpad");
-            button = macos_objc_id(dpad, "left");
-            break;
-        }
-        case 7: {
-            void *dpad = macos_objc_id(gamepad, "dpad");
-            button = macos_objc_id(dpad, "right");
-            break;
-        }
-        case 8: button = macos_objc_id(gamepad, "leftShoulder"); break;
-        case 9: button = macos_objc_id(gamepad, "rightShoulder"); break;
-        case 10: button = macos_objc_id(gamepad, "buttonMenu"); break;
-        case 11: button = macos_objc_id(gamepad, "buttonOptions"); break;
-        case 12: button = macos_objc_id(gamepad, "buttonHome"); break;
-        case 13: button = macos_objc_id(gamepad, "leftThumbstickButton"); break;
-        case 14: button = macos_objc_id(gamepad, "rightThumbstickButton"); break;
-        default: break;
+    static const struct {
+        const char *selector;
+        const char *dpad_direction;
+    } buttons[15] = {
+        { "buttonA", NULL },
+        { "buttonB", NULL },
+        { "buttonX", NULL },
+        { "buttonY", NULL },
+        { "up", "dpad" },
+        { "down", "dpad" },
+        { "left", "dpad" },
+        { "right", "dpad" },
+        { "leftShoulder", NULL },
+        { "rightShoulder", NULL },
+        { "buttonMenu", NULL },
+        { "buttonOptions", NULL },
+        { "buttonHome", NULL },
+        { "leftThumbstickButton", NULL },
+        { "rightThumbstickButton", NULL },
+    };
+    if (index < 0 || index >= 15) return 0;
+    void *target = gamepad;
+    if (buttons[index].dpad_direction) {
+        target = macos_objc_id(gamepad, buttons[index].dpad_direction);
     }
+    void *button = macos_objc_id(target, buttons[index].selector);
     return button ? macos_objc_bool(button, "pressed") : 0;
 }
 
@@ -122,80 +112,65 @@ float macos_gc_axis_value(void *gamepad, int index) {
     }
 }
 
+static const tactus_gamepad_button_spec macos_gc_buttons[15] = {
+    { 1u << 0, TACT_ROLE_GAMEPAD_SOUTH, NULL },
+    { 1u << 1, TACT_ROLE_GAMEPAD_EAST, NULL },
+    { 1u << 2, TACT_ROLE_GAMEPAD_WEST, NULL },
+    { 1u << 3, TACT_ROLE_GAMEPAD_NORTH, NULL },
+    { 1u << 4, TACT_ROLE_GAMEPAD_DPAD_UP, NULL },
+    { 1u << 5, TACT_ROLE_GAMEPAD_DPAD_DOWN, NULL },
+    { 1u << 6, TACT_ROLE_GAMEPAD_DPAD_LEFT, NULL },
+    { 1u << 7, TACT_ROLE_GAMEPAD_DPAD_RIGHT, NULL },
+    { 1u << 8, TACT_ROLE_GAMEPAD_LEFT_SHOULDER, NULL },
+    { 1u << 9, TACT_ROLE_GAMEPAD_RIGHT_SHOULDER, NULL },
+    { 1u << 10, TACT_ROLE_GAMEPAD_START, NULL },
+    { 1u << 11, TACT_ROLE_GAMEPAD_SELECT, NULL },
+    { 1u << 12, TACT_ROLE_GAMEPAD_HOME, NULL },
+    { 1u << 13, TACT_ROLE_GAMEPAD_LEFT_STICK_BUTTON, NULL },
+    { 1u << 14, TACT_ROLE_GAMEPAD_RIGHT_STICK_BUTTON, NULL },
+};
+
+static const tactus_gamepad_axis_spec macos_gc_axes[6] = {
+    { TACT_ROLE_GAMEPAD_LEFT_STICK_X, NULL,
+      -TACT_AXIS_FULL_SCALE, TACT_AXIS_FULL_SCALE },
+    { TACT_ROLE_GAMEPAD_LEFT_STICK_Y, NULL,
+      -TACT_AXIS_FULL_SCALE, TACT_AXIS_FULL_SCALE },
+    { TACT_ROLE_GAMEPAD_RIGHT_STICK_X, NULL,
+      -TACT_AXIS_FULL_SCALE, TACT_AXIS_FULL_SCALE },
+    { TACT_ROLE_GAMEPAD_RIGHT_STICK_Y, NULL,
+      -TACT_AXIS_FULL_SCALE, TACT_AXIS_FULL_SCALE },
+    { TACT_ROLE_GAMEPAD_LEFT_TRIGGER, NULL, 0, TACT_AXIS_FULL_SCALE },
+    { TACT_ROLE_GAMEPAD_RIGHT_TRIGGER, NULL, 0, TACT_AXIS_FULL_SCALE },
+};
+
+static const tactus_gamepad_layout macos_gc_layout = {
+    .native_type = MACOS_NATIVE_GAMECONTROLLER,
+    .vendor_id = 0,
+    .device_name = "GameController Gamepad",
+    .button_name = "GameController Button",
+    .axis_name = "GameController Axis",
+    .buttons = macos_gc_buttons,
+    .button_count = 15,
+    .axes = macos_gc_axes,
+    .axis_count = 6,
+    .button_usage_page = 0,
+    .axis_usage_page = 0,
+    .axis_usage_base = 0,
+    .sequential_button_codes = 1,
+    .sequential_axis_codes = 1,
+    .rumble_max = 0,
+};
+
 int macos_gc_register(
     macos_state *st, macos_gc_device *dev, void *controller) {
-    tactus_control_desc controls[21];
-    memset(controls, 0, sizeof(controls));
-    static const tact_control_role button_roles[15] = {
-        TACT_ROLE_GAMEPAD_SOUTH,
-        TACT_ROLE_GAMEPAD_EAST,
-        TACT_ROLE_GAMEPAD_WEST,
-        TACT_ROLE_GAMEPAD_NORTH,
-        TACT_ROLE_GAMEPAD_DPAD_UP,
-        TACT_ROLE_GAMEPAD_DPAD_DOWN,
-        TACT_ROLE_GAMEPAD_DPAD_LEFT,
-        TACT_ROLE_GAMEPAD_DPAD_RIGHT,
-        TACT_ROLE_GAMEPAD_LEFT_SHOULDER,
-        TACT_ROLE_GAMEPAD_RIGHT_SHOULDER,
-        TACT_ROLE_GAMEPAD_START,
-        TACT_ROLE_GAMEPAD_SELECT,
-        TACT_ROLE_GAMEPAD_HOME,
-        TACT_ROLE_GAMEPAD_LEFT_STICK_BUTTON,
-        TACT_ROLE_GAMEPAD_RIGHT_STICK_BUTTON,
-    };
-    static const tact_control_role axis_roles[6] = {
-        TACT_ROLE_GAMEPAD_LEFT_STICK_X,
-        TACT_ROLE_GAMEPAD_LEFT_STICK_Y,
-        TACT_ROLE_GAMEPAD_RIGHT_STICK_X,
-        TACT_ROLE_GAMEPAD_RIGHT_STICK_Y,
-        TACT_ROLE_GAMEPAD_LEFT_TRIGGER,
-        TACT_ROLE_GAMEPAD_RIGHT_TRIGGER,
-    };
-    for (int i = 0; i < 15; ++i) {
-        tactus_control_desc *desc = &controls[i];
-        desc->kind = TACT_CONTROL_KIND_BUTTON;
-        desc->role = button_roles[i];
-        desc->native_type = MACOS_NATIVE_GAMECONTROLLER;
-        desc->native_code = (uint32_t)i + 1u;
-        desc->min_value = 0;
-        desc->max_value = 1;
-        desc->neutral_value = 0;
-        desc->initial_value = 0;
-        desc->name = "GameController Button";
-    }
-    for (int i = 0; i < 6; ++i) {
-        tactus_control_desc *desc = &controls[15 + i];
-        desc->kind = TACT_CONTROL_KIND_ABSOLUTE_AXIS;
-        desc->role = axis_roles[i];
-        desc->flags = i < 4 ? TACT_CONTROL_FLAG_BIPOLAR : 0;
-        desc->native_type = MACOS_NATIVE_GAMECONTROLLER;
-        desc->native_code = (uint32_t)(15 + i) + 1u;
-        desc->min_value = i < 4 ? -TACT_AXIS_FULL_SCALE : 0;
-        desc->max_value = TACT_AXIS_FULL_SCALE;
-        desc->neutral_value = 0;
-        desc->initial_value = 0;
-        desc->name = "GameController Axis";
-    }
-    const tactus_device_desc desc = {
-        .class_flags = TACT_DEVICE_CLASS_GAMEPAD,
-        .vendor_id = 0,
-        .product_id = 0,
-        .bus = 0,
-        .name = "GameController Gamepad",
-        .controls = controls,
-        .control_count = 21,
-        .max_contacts = 0,
-        .outputs = NULL,
-        .output_count = 0,
-    };
-    tactus_device_token *token =
-        tactus_backend_register_device(st->host, &desc);
-    if (!token) return -1;
     memset(dev, 0, sizeof(*dev));
+    if (tactus_gamepad_register_layout(
+            st->host, &macos_gc_layout, &dev->token,
+            dev->button_ids, dev->axis_ids) != 0) {
+        dev->token = NULL;
+        return -1;
+    }
     dev->controller = macos_objc_retain(controller);
-    dev->token = token;
-    for (int i = 0; i < 15; ++i) dev->button_ids[i] = (uint32_t)i + 1u;
-    for (int i = 0; i < 6; ++i) dev->axis_ids[i] = (uint32_t)(15 + i) + 1u;
     return 0;
 }
 
@@ -267,20 +242,15 @@ void macos_gc_sync(macos_state *st) {
         if (!dev->token) continue;
         void *gamepad = macos_objc_id(dev->controller, "extendedGamepad");
         if (!gamepad) continue;
-        tactus_frame_entry entries[21];
-        size_t entry_count = 0;
-        const int initial = !dev->has_state;
+        uint32_t buttons = 0;
+        uint32_t button_masks[15];
         for (int b = 0; b < 15; ++b) {
-            const int pressed = macos_gc_button_pressed(gamepad, b) ? 1 : 0;
-            const float last = dev->last_buttons[b];
-            if (initial ? pressed != 0 : (float)pressed != last) {
-                entries[entry_count].control_id = dev->button_ids[b];
-                entries[entry_count].value = pressed;
-                entries[entry_count].flags = 0;
-                ++entry_count;
+            button_masks[b] = macos_gc_buttons[b].mask;
+            if (macos_gc_button_pressed(gamepad, b)) {
+                buttons |= button_masks[b];
             }
-            dev->last_buttons[b] = (float)pressed;
         }
+        int32_t axes[6];
         for (int a = 0; a < 6; ++a) {
             const float raw = macos_gc_axis_value(gamepad, a);
             int32_t value = 0;
@@ -303,14 +273,13 @@ void macos_gc_sync(macos_state *st) {
                     value = (int32_t)(scaled + 0.5f);
                 }
             }
-            if (initial ? value != 0 : (float)value != dev->last_axes[a]) {
-                entries[entry_count].control_id = dev->axis_ids[a];
-                entries[entry_count].value = value;
-                entries[entry_count].flags = 0;
-                ++entry_count;
-            }
-            dev->last_axes[a] = (float)value;
+            axes[a] = value;
         }
+        tactus_frame_entry entries[21];
+        const size_t entry_count = tactus_gamepad_diff_state(
+            entries, 21, button_masks, dev->button_ids, 15,
+            buttons, &dev->last_buttons,
+            axes, dev->axis_ids, 6, dev->last_axes, dev->has_state);
         dev->has_state = 1;
         if (entry_count > 0) {
             (void)tactus_backend_submit_frame(

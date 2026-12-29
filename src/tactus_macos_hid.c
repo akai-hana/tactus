@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: MPL-2.0 */
-/* tactus_macos.c split: hid concern. */
+/* macOS IOHIDManager device discovery, control mapping, and callbacks. */
 #include "tactus_macos_internal.h"
 
 int32_t macos_clamp_i32(int64_t value) {

@@ -1,6 +1,6 @@
 .{
     .name = .tactus,
-    .version = "2.0.1",
+    .version = "2.0.2",
     .minimum_zig_version = "0.17.1",
     .fingerprint = 0x640c85ddc62a6ee1,
     .paths = .{

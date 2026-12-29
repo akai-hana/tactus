@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: MPL-2.0 */
-/* tactus_evdev.c split: map concern. */
+/* Linux evdev key and button mapping helpers. */
 #include "tactus_evdev_internal.h"
 
 int evdev_bit_set(const uint8_t *bits, size_t bits_len, unsigned bit) {

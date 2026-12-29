@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: MPL-2.0 */
-/* tactus_x11.c split: device concern. */
+/* X11 device discovery, registration, and state mapping. */
 #include "tactus_x11_internal.h"
 
 int32_t round_to_i32(double value) {

@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: MPL-2.0 */
-/* tactus_win32.c split: output concern. */
+/* Windows HID output report and LED handling. */
 #include "tactus_win32_internal.h"
 
 
