@@ -320,7 +320,7 @@ int tactus_x11_button_to_wheel(
 #endif
 
 #ifdef TACTUS_HAS_WIN32
-extern const tactus_backend_ops tactus_win32_ops;
+extern const tact_backend_ops tactus_win32_ops;
 tact_control_role tactus_win32_raw_key_role(
     unsigned vkey, unsigned make_code, unsigned flags);
 tact_control_role tactus_win32_mouse_button_to_role(unsigned flag);
@@ -343,7 +343,7 @@ tact_control_role tactus_wayland_keycode_to_role(unsigned keycode);
 #endif
 
 #ifdef TACTUS_HAS_MACOS
-extern const tactus_backend_ops tactus_macos_ops;
+extern const tact_backend_ops tactus_macos_ops;
 tact_control_role tactus_macos_hid_usage_to_role(uint32_t usage);
 tact_control_role tactus_macos_hid_button_to_role(unsigned usage);
 #endif

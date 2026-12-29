@@ -195,8 +195,7 @@ void macos_flush(void *state) {
     }
     for (size_t i = 0; i < st->gc_device_count; ++i) {
         st->gc_devices[i].has_state = 0;
-        memset(st->gc_devices[i].last_buttons, 0,
-               sizeof(st->gc_devices[i].last_buttons));
+        st->gc_devices[i].last_buttons = 0;
         memset(st->gc_devices[i].last_axes, 0,
                sizeof(st->gc_devices[i].last_axes));
     }
