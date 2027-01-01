@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-project(tactus VERSION 2.0.2 LANGUAGES C)
+project(tactus VERSION 3.0.0 LANGUAGES C)
 
 include(GNUInstallDirs)
 include(CMakePackageConfigHelpers)
@@ -12,15 +12,18 @@ endif()
 option(TACTUS_BUILD_TESTS "Build Tactus tests" ${TACTUS_BUILD_TESTS_DEFAULT})
 option(TACTUS_INSTALL_MAN "Install section 3 man pages" ON)
 option(TACTUS_BUILD_FUZZ "Build fuzz/edge-case harness" ${TACTUS_BUILD_TESTS_DEFAULT})
-option(TACTUS_BUILD_BENCH "Build fake-backend benchmark harness" ${TACTUS_BUILD_TESTS_DEFAULT})
+option(TACTUS_BUILD_BENCH "Build test-backend benchmark harness" ${TACTUS_BUILD_TESTS_DEFAULT})
 
 option(TACTUS_ENABLE_WIN32 "Build the Windows Raw Input backend" ON)
 option(TACTUS_ENABLE_MACOS "Build the macOS IOHID backend" ON)
 option(TACTUS_ENABLE_EVDEV "Build the Linux evdev backend" ON)
 option(TACTUS_ENABLE_X11 "Build the Linux X11/XInput2 backend" ON)
 option(TACTUS_ENABLE_WAYLAND "Build the Linux Wayland/libinput backend" ON)
+option(TACTUS_ENABLE_TEST_BACKEND "Build the optional test backend and test seam" OFF)
+option(TACTUS_ENABLE_CUSTOM_BACKEND "Enable runtime custom backend registration" ON)
 
 set(TACTUS_SOURCES "")
+set(TACTUS_TEST_BACKEND_SOURCE "")
 set(TACTUS_PLATFORM_DEFINES "")
 set(TACTUS_PLATFORM_LIBS "")
 set(TACTUS_PC_LIBS "")
@@ -43,6 +46,12 @@ foreach(line IN LISTS TACTUS_MANIFEST_LINES)
     endif()
     if(line MATCHES "^core\\|([^|]+)$")
         list(APPEND TACTUS_SOURCES "${CMAKE_MATCH_1}")
+        continue()
+    endif()
+    if(line MATCHES "^optional\\|([^|]*)\\|([^|]+)$")
+        if(CMAKE_MATCH_1 STREQUAL "test")
+            set(TACTUS_TEST_BACKEND_SOURCE "${CMAKE_MATCH_2}")
+        endif()
         continue()
     endif()
     if(line MATCHES "^backend\\|([^|]*)\\|([^|]*)\\|([^|]*)\\|([^|]*)\\|([^|]*)\\|([^|]*)\\|(.*)$")
@@ -196,6 +205,13 @@ if(TACTUS_PC_LIBS)
     string(STRIP "${TACTUS_PC_LIBS}" TACTUS_PC_LIBS)
 endif()
 
+if(TACTUS_ENABLE_TEST_BACKEND AND TACTUS_TEST_BACKEND_SOURCE)
+    list(APPEND TACTUS_SOURCES "${TACTUS_TEST_BACKEND_SOURCE}")
+endif()
+if(TACTUS_ENABLE_CUSTOM_BACKEND)
+    list(APPEND TACTUS_PLATFORM_DEFINES TACTUS_ENABLE_CUSTOM_BACKEND=1)
+endif()
+
 if(BUILD_SHARED_LIBS)
     set(TACTUS_PC_CFLAGS "-DTACT_SHARED=1")
 endif()
@@ -235,6 +251,9 @@ target_compile_definitions(tactus PRIVATE
     TACT_BUILDING_LIBRARY=1
     ${TACTUS_PLATFORM_DEFINES}
 )
+if(TACTUS_ENABLE_TEST_BACKEND)
+    target_compile_definitions(tactus PRIVATE TACTUS_ENABLE_TEST_BACKEND=1)
+endif()
 if(BUILD_SHARED_LIBS)
     target_compile_definitions(tactus PUBLIC TACT_SHARED=1)
 endif()
@@ -244,11 +263,16 @@ if(TACTUS_BUILD_TESTS OR TACTUS_BUILD_FUZZ OR TACTUS_BUILD_BENCH)
     # Tests and harnesses exercise internal contracts and test-only clock
     # hooks, so they link a non-installed static library rather than the
     # installed production shared library.
-    add_library(tactus_testlib STATIC ${TACTUS_SOURCES})
+    set(TACTUS_TESTLIB_SOURCES ${TACTUS_SOURCES})
+    if(TACTUS_TEST_BACKEND_SOURCE AND NOT TACTUS_ENABLE_TEST_BACKEND)
+        list(APPEND TACTUS_TESTLIB_SOURCES "${TACTUS_TEST_BACKEND_SOURCE}")
+    endif()
+    add_library(tactus_testlib STATIC ${TACTUS_TESTLIB_SOURCES})
     tactus_apply_target_settings(tactus_testlib)
     target_compile_definitions(tactus_testlib PRIVATE
         TACT_BUILDING_LIBRARY=1
         TACTUS_ENABLE_TEST_HOOKS=1
+        TACTUS_ENABLE_TEST_BACKEND=1
         ${TACTUS_PLATFORM_DEFINES}
     )
     target_link_libraries(tactus_testlib PUBLIC ${TACTUS_PLATFORM_LIBS})
@@ -303,9 +327,11 @@ install(TARGETS tactus EXPORT tactusTargets
 install(FILES
     include/tactus.h
     include/tactus_backend.h
-    include/tactus_fake.h
     DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}
 )
+if(TACTUS_ENABLE_TEST_BACKEND)
+    install(FILES include/tactus_test.h DESTINATION ${CMAKE_INSTALL_INCLUDEDIR})
+endif()
 install(EXPORT tactusTargets
     FILE tactusTargets.cmake
     NAMESPACE tactus::
@@ -400,10 +426,12 @@ if(TACTUS_BUILD_TESTS)
         SOURCES ${TACTUS_TEST_TACTUS_SOURCES}
         DEFINITIONS ${test_tactus_definitions})
 
-    tactus_add_c_test(test_fake_public PUBLIC TIMEOUT 30
-        SOURCES tests/test_fake_public.c)
-    tactus_add_c_test(test_custom_backend PUBLIC TIMEOUT 30
-        SOURCES tests/test_custom_backend.c)
+    tactus_add_c_test(test_backend_seam TIMEOUT 30
+        SOURCES tests/test_backend_seam.c)
+    if(TACTUS_ENABLE_CUSTOM_BACKEND)
+        tactus_add_c_test(test_custom_backend PUBLIC TIMEOUT 30
+            SOURCES tests/test_custom_backend.c)
+    endif()
 
     # Compile every public example against the production API.
     tactus_add_c_executable(example_generic PUBLIC SOURCES examples/generic.c)
@@ -451,7 +479,7 @@ if(TACTUS_BUILD_TESTS)
             add_test(NAME test_abi_exports
                 COMMAND "${Python3_EXECUTABLE}"
                     "${CMAKE_CURRENT_SOURCE_DIR}/tools/check_exports.py"
-                    "${CMAKE_CURRENT_SOURCE_DIR}/include"
+                    "${CMAKE_CURRENT_SOURCE_DIR}/include/tactus.h"
                     "$<TARGET_FILE:tactus>"
             )
         endif()

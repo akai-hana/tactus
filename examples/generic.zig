@@ -57,11 +57,11 @@ fn describeControl(
 }
 
 pub fn main() void {
-    const input = tactus.create(tactus.backend_auto) orelse {
+    const input = tactus.open(null) orelse {
         std.debug.print("tactus: allocation or backend selection failed\n", .{});
         return;
     };
-    defer tactus.destroy(input);
+    defer tactus.close(input);
 
     const caps = tactus.capabilities(input);
     if (caps.backend == tactus.backend_none) {
@@ -110,7 +110,7 @@ pub fn main() void {
         }
     }
 
-    const dropped = tactus.droppedCount(input);
+    const dropped = if (tactus.statistics(input)) |stats| stats.dropped else 0;
     if (dropped != 0) {
         std.debug.print("tactus: dropped {d} events; reload a snapshot\n", .{dropped});
     }

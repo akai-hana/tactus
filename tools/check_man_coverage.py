@@ -179,7 +179,7 @@ def main(argv: list[str] | None = None) -> int:
     elif header.is_file():
         header_paths = [header]
         if header.name == "tactus.h":
-            for sibling in ("tactus_backend.h", "tactus_fake.h"):
+            for sibling in ("tactus_backend.h", "tactus_test.h"):
                 candidate = header.parent / sibling
                 if candidate.is_file():
                     header_paths.append(candidate)

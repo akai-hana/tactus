@@ -2,10 +2,10 @@
 const std = @import("std");
 const tactus = @import("tactus");
 
-// Test-only view of the fake backend's C API (src/tactus_internal.h). The fake
-// backend is always compiled into the module but is not part of the public
-// header; declare the ABI here so Zig tests can drive arbitrary devices.
-const FakeControlDesc = extern struct {
+// Test-only view of the optional public test seam (include/tactus_test.h).
+// The test backend is always compiled into the Zig test module; declare the
+// ABI here so Zig tests can drive arbitrary devices.
+const TestControlDesc = extern struct {
     kind: tactus.ControlKind,
     flags: u32,
     role: tactus.ControlRole,
@@ -22,7 +22,7 @@ const FakeControlDesc = extern struct {
     unit: ?[*:0]const u8,
 };
 
-const FakeOutputDesc = extern struct {
+const TestOutputDesc = extern struct {
     kind: tactus.OutputKind,
     flags: u32,
     usage_page: u32,
@@ -35,55 +35,55 @@ const FakeOutputDesc = extern struct {
     name: ?[*:0]const u8,
 };
 
-const FakeDeviceDesc = extern struct {
+const TestDeviceDesc = extern struct {
     class_flags: u32,
     vendor_id: u32,
     product_id: u32,
     bus: u32,
     name: ?[*:0]const u8,
-    controls: ?[*]const FakeControlDesc,
+    controls: ?[*]const TestControlDesc,
     control_count: u32,
     max_contacts: u32,
-    outputs: ?[*]const FakeOutputDesc,
+    outputs: ?[*]const TestOutputDesc,
     output_count: u32,
 };
 
-const FakeFrameEntry = extern struct {
+const TestFrameEntry = extern struct {
     control_id: u32,
     value: i32,
     flags: u32,
 };
 
-extern fn tact_fake_add_device(
+extern fn tact_test_add_device(
     input: *tactus.Handle,
-    desc: *const FakeDeviceDesc,
+    desc: *const TestDeviceDesc,
     device_id: *u32,
 ) c_int;
-extern fn tact_fake_remove_device(input: *tactus.Handle, device_id: u32) c_int;
-extern fn tact_fake_submit_frame(
+extern fn tact_test_remove_device(input: *tactus.Handle, device_id: u32) c_int;
+extern fn tact_test_submit_frame(
     input: *tactus.Handle,
     device_id: u32,
     timestamp_ns: u64,
     frame: u32,
-    entries: [*]const FakeFrameEntry,
+    entries: [*]const TestFrameEntry,
     count: usize,
 ) c_int;
-extern fn tact_fake_set_resync(
+extern fn tact_test_set_resync(
     input: *tactus.Handle,
     device_id: u32,
-    entries: [*]const FakeFrameEntry,
+    entries: [*]const TestFrameEntry,
     count: usize,
 ) c_int;
-extern fn tact_fake_barrier(input: *tactus.Handle, timeout_ms: u32) c_int;
+extern fn tact_test_barrier(input: *tactus.Handle, timeout_ms: c_int) c_int;
 
-fn addDevice(input: *tactus.Handle, desc: *const FakeDeviceDesc) !u32 {
+fn addDevice(input: *tactus.Handle, desc: *const TestDeviceDesc) !u32 {
     var id: u32 = 0;
-    if (tact_fake_add_device(input, desc, &id) != 0) return error.FakeAddFailed;
+    if (tact_test_add_device(input, desc, &id) != 0) return error.TestAddFailed;
     return id;
 }
 
 fn barrier(input: *tactus.Handle) !void {
-    if (tact_fake_barrier(input, 5000) != 0) return error.FakeBarrierFailed;
+    if (tact_test_barrier(input, 5000) != 0) return error.TestBarrierFailed;
 }
 
 fn expectValue(actual: anytype, expected: anytype) !void {
@@ -101,7 +101,7 @@ fn asU32(value: anytype) u32 {
 
 test "NONE mode handle reports unavailable and supports API calls" {
     const handle = tactus.create(tactus.backend_none) orelse return error.UnexpectedNull;
-    defer tactus.destroy(handle);
+    defer tactus.close(handle);
 
     const caps = tactus.capabilities(handle);
     try expectValue(tactus.backend_none, caps.backend);
@@ -114,7 +114,7 @@ test "NONE mode handle reports unavailable and supports API calls" {
     var events: [4]tactus.Event = undefined;
     try expectValue(@as(usize, 0), tactus.drain(handle, &events));
     try std.testing.expect(tactus.setCapture(handle, true, true));
-    try expectValue(@as(u64, 0), tactus.droppedCount(handle));
+    try expectValue(@as(u64, 0), tactus.statistics(handle).?.dropped);
     try std.testing.expect(tactus.nowNs() > 0);
 
     const list = tactus.loadDevices(handle) orelse return error.UnexpectedNull;
@@ -123,30 +123,30 @@ test "NONE mode handle reports unavailable and supports API calls" {
     try std.testing.expect(tactus.findDevice(list, 0) == null);
 }
 
-test "fake backend exposes generic capabilities and lifecycle" {
-    const handle = tactus.create(tactus.backend_fake) orelse return error.UnexpectedNull;
-    defer tactus.destroy(handle);
+test "test backend exposes generic capabilities and lifecycle" {
+    const handle = tactus.create(tactus.backend_test) orelse return error.UnexpectedNull;
+    defer tactus.close(handle);
 
     const caps = tactus.capabilities(handle);
-    try expectValue(tactus.backend_fake, caps.backend);
-    try expectValue(tactus.cap_hotplug | tactus.cap_state_query |
-        tactus.cap_contacts | tactus.cap_gestures | tactus.cap_text |
-        tactus.cap_output | tactus.feature_frame_grouping |
+    try expectValue(tactus.backend_test, caps.backend);
+    try expectValue(tactus.feature_hotplug | tactus.feature_state_query |
+        tactus.feature_contacts | tactus.feature_gestures | tactus.feature_text |
+        tactus.feature_output | tactus.feature_frame_grouping |
         tactus.feature_gamepad | tactus.feature_active_layout_text |
         tactus.feature_output_led | tactus.feature_output_rumble |
         tactus.feature_output_report, caps.flags);
     try std.testing.expect(caps.unavailable_reason == null);
-    try std.testing.expectEqualStrings("fake", tactus.cString(caps.backend_name));
+    try std.testing.expectEqualStrings("test", tactus.cString(caps.backend_name));
     try std.testing.expect(tactus.setCapture(handle, true, true));
 
     var events: [8]tactus.Event = undefined;
     try expectValue(@as(usize, 0), tactus.drain(handle, &events));
-    try expectValue(@as(u64, 0), tactus.droppedCount(handle));
+    try expectValue(@as(u64, 0), tactus.statistics(handle).?.dropped);
 }
 
 test "AUTO returns a handle whether or not a backend initializes" {
     const handle = tactus.create(tactus.backend_auto) orelse return error.UnexpectedNull;
-    defer tactus.destroy(handle);
+    defer tactus.close(handle);
 
     const caps = tactus.capabilities(handle);
     try std.testing.expect(caps.backend_name != null);
@@ -158,10 +158,10 @@ test "AUTO returns a handle whether or not a backend initializes" {
 }
 
 test "version constants, events, and helpers are exposed" {
-    try expectValue(@as(u32, 2), tactus.version_major);
+    try expectValue(@as(u32, 3), tactus.version_major);
     try expectValue(@as(u32, 0), tactus.version_minor);
-    try expectValue(@as(u32, 2), tactus.version_patch);
-    try std.testing.expectEqualStrings("2.0.2", tactus.version_string);
+    try expectValue(@as(u32, 0), tactus.version_patch);
+    try std.testing.expectEqualStrings("3.0.0", tactus.version_string);
 
     try expectValue(@as(u32, 1), asU32(tactus.event_device_added));
     try expectValue(@as(u32, 2), asU32(tactus.event_device_removed));
@@ -170,10 +170,10 @@ test "version constants, events, and helpers are exposed" {
     try expectValue(@as(u32, 5), asU32(tactus.event_contact));
     try expectValue(@as(u32, 6), asU32(tactus.event_gesture));
     try expectValue(@as(u32, 7), asU32(tactus.event_text));
-    try expectValue(@as(u32, 1 << 2), asU32(tactus.cap_contacts));
-    try expectValue(@as(u32, 1 << 3), asU32(tactus.cap_gestures));
-    try expectValue(@as(u32, 1 << 4), asU32(tactus.cap_text));
-    try expectValue(@as(u32, 1 << 5), asU32(tactus.cap_output));
+    try expectValue(@as(u32, 1 << 2), asU32(tactus.feature_contacts));
+    try expectValue(@as(u32, 1 << 3), asU32(tactus.feature_gestures));
+    try expectValue(@as(u32, 1 << 4), asU32(tactus.feature_text));
+    try expectValue(@as(u32, 1 << 5), asU32(tactus.feature_output));
     try expectValue(@as(u32, 1), asU32(tactus.event_flag_synthetic));
     try expectValue(@as(u32, 2), asU32(tactus.event_flag_resync));
     try expectValue(@as(i32, 1 << 30), tactus.axis_full_scale);
@@ -217,9 +217,9 @@ test "output enums are exposed" {
     try expectValue(@as(u32, 2), asU32(tactus.output_kind_led));
 }
 
-test "fake generic devices, frames, capture neutralization, and resync" {
-    const handle = tactus.create(tactus.backend_fake) orelse return error.UnexpectedNull;
-    defer tactus.destroy(handle);
+test "test generic devices, frames, capture neutralization, and resync" {
+    const handle = tactus.create(tactus.backend_test) orelse return error.UnexpectedNull;
+    defer tactus.close(handle);
     try std.testing.expect(tactus.setCapture(handle, true, true));
 
     var dev_name: [16:0]u8 = undefined;
@@ -229,7 +229,7 @@ test "fake generic devices, frames, capture neutralization, and resync" {
     @memcpy(button_name[0..4], "Left");
     button_name[4] = 0;
 
-    const controls = [_]FakeControlDesc{
+    const controls = [_]TestControlDesc{
         .{
             .kind = tactus.control_kind_button,
             .flags = 0,
@@ -312,7 +312,7 @@ test "fake generic devices, frames, capture neutralization, and resync" {
         },
     };
 
-    var desc = FakeDeviceDesc{
+    var desc = TestDeviceDesc{
         .class_flags = asU32(tactus.device_class_pointer) |
             asU32(tactus.device_class_gamepad) |
             asU32(tactus.device_class_switch),
@@ -392,14 +392,14 @@ test "fake generic devices, frames, capture neutralization, and resync" {
         return error.MissingControl;
     try expectValue(@as(u32, 5), no_role.id);
 
-    const entries = [_]FakeFrameEntry{
+    const entries = [_]TestFrameEntry{
         .{ .control_id = 1, .value = 1, .flags = 0 },
         .{ .control_id = 2, .value = tactus.axis_full_scale / 2, .flags = 0 },
         .{ .control_id = 3, .value = -7, .flags = 0 },
         .{ .control_id = 4, .value = 0, .flags = 0 },
         .{ .control_id = 5, .value = 99, .flags = 0 },
     };
-    try expectValue(@as(c_int, 0), tact_fake_submit_frame(handle, id, 0, 0, &entries, entries.len));
+    try expectValue(@as(c_int, 0), tact_test_submit_frame(handle, id, 0, 0, &entries, entries.len));
     try barrier(handle);
 
     var live: [8]tactus.Event = undefined;
@@ -471,11 +471,11 @@ test "fake generic devices, frames, capture neutralization, and resync" {
     try expectValue(@as(u32, 5), release_events[2].control_id);
     try expectValue(@as(i32, 0), release_events[2].value);
 
-    const resync_entries = [_]FakeFrameEntry{
+    const resync_entries = [_]TestFrameEntry{
         .{ .control_id = 2, .value = tactus.axis_full_scale / 4, .flags = 0 },
         .{ .control_id = 4, .value = 1, .flags = 0 },
     };
-    try expectValue(@as(c_int, 0), tact_fake_set_resync(handle, id, &resync_entries, resync_entries.len));
+    try expectValue(@as(c_int, 0), tact_test_set_resync(handle, id, &resync_entries, resync_entries.len));
     try std.testing.expect(tactus.setCapture(handle, true, true));
     try barrier(handle);
     var resync_events: [8]tactus.Event = undefined;
@@ -497,7 +497,7 @@ test "fake generic devices, frames, capture neutralization, and resync" {
     try expectValue(tactus.role_switch_lid, resync_events[1].role);
     try expectValue(@as(i32, 1), resync_events[1].value);
 
-    try expectValue(@as(c_int, 0), tact_fake_remove_device(handle, id));
+    try expectValue(@as(c_int, 0), tact_test_remove_device(handle, id));
     var removal_events: [8]tactus.Event = undefined;
     try expectValue(@as(usize, 2), tactus.drain(handle, &removal_events));
     try std.testing.expect(tactus.eventIsAxis(&removal_events[0]));
@@ -519,9 +519,9 @@ test "fake generic devices, frames, capture neutralization, and resync" {
 }
 
 test "device snapshots survive removal and handle destruction" {
-    const handle = tactus.create(tactus.backend_fake) orelse return error.UnexpectedNull;
+    const handle = tactus.create(tactus.backend_test) orelse return error.UnexpectedNull;
 
-    const controls = [_]FakeControlDesc{
+    const controls = [_]TestControlDesc{
         .{
             .kind = tactus.control_kind_button,
             .flags = 0,
@@ -539,7 +539,7 @@ test "device snapshots survive removal and handle destruction" {
             .unit = null,
         },
     };
-    const desc = FakeDeviceDesc{
+    const desc = TestDeviceDesc{
         .class_flags = asU32(tactus.device_class_keyboard),
         .vendor_id = 1,
         .product_id = 2,
@@ -555,8 +555,8 @@ test "device snapshots survive removal and handle destruction" {
     const list = tactus.loadDevices(handle) orelse return error.UnexpectedNull;
     defer tactus.unloadDevices(list);
 
-    try expectValue(@as(c_int, 0), tact_fake_remove_device(handle, id));
-    tactus.destroy(handle);
+    try expectValue(@as(c_int, 0), tact_test_remove_device(handle, id));
+    tactus.close(handle);
 
     try expectValue(@as(u32, 1), list.count);
     const dev = tactus.findDevice(list, id) orelse return error.MissingDevice;
@@ -569,12 +569,18 @@ test "device snapshots survive removal and handle destruction" {
     try expectValue(tactus.control_kind_button, key.kind);
 }
 
-test "timed drain, statistics, backend info, and preferred selection" {
-    const handle = tactus.create(tactus.backend_fake) orelse return error.UnexpectedNull;
-    defer tactus.destroy(handle);
+test "caller-driven configuration drives test input on the owner thread" {
+    var config = tactus.configDefault();
+    config.backend = tactus.backend_test;
+    config.caller_driven = 1;
+    config.ring_capacity = 128;
+    const handle = tactus.open(&config) orelse return error.UnexpectedNull;
+    defer tactus.close(handle);
+    const info = tactus.capabilities(handle);
+    try expectValue(tactus.backend_test, info.backend);
     try std.testing.expect(tactus.setCapture(handle, true, true));
 
-    const controls = [_]FakeControlDesc{
+    const controls = [_]TestControlDesc{
         .{
             .kind = tactus.control_kind_button,
             .flags = 0,
@@ -592,7 +598,49 @@ test "timed drain, statistics, backend info, and preferred selection" {
             .unit = null,
         },
     };
-    const desc = FakeDeviceDesc{
+    const desc = TestDeviceDesc{
+        .class_flags = asU32(tactus.device_class_keyboard),
+        .vendor_id = 1,
+        .product_id = 2,
+        .bus = 3,
+        .name = "Caller-driven Keyboard",
+        .controls = &controls,
+        .control_count = controls.len,
+        .max_contacts = 0,
+        .outputs = null,
+        .output_count = 0,
+    };
+    const id = try addDevice(handle, &desc);
+    const event = tactus.waitEvent(handle, 0) orelse return error.UnexpectedNull;
+    try expectValue(tactus.event_device_added, event.type);
+    try expectValue(id, event.device_id);
+    try std.testing.expect(tactus.waitEvent(handle, 0) == null);
+}
+
+test "timed drain, statistics, backend info, and preferred selection" {
+    const handle = tactus.create(tactus.backend_test) orelse return error.UnexpectedNull;
+    defer tactus.close(handle);
+    try std.testing.expect(tactus.setCapture(handle, true, true));
+
+    const controls = [_]TestControlDesc{
+        .{
+            .kind = tactus.control_kind_button,
+            .flags = 0,
+            .role = tactus.role_key_a,
+            .usage_page = 0x07,
+            .usage = 0x04,
+            .native_type = 1,
+            .native_code = 4,
+            .min_value = 0,
+            .max_value = 1,
+            .neutral_value = 0,
+            .initial_value = 0,
+            .initial_valid = 0,
+            .name = "A",
+            .unit = null,
+        },
+    };
+    const desc = TestDeviceDesc{
         .class_flags = asU32(tactus.device_class_keyboard),
         .vendor_id = 1,
         .product_id = 2,
@@ -606,7 +654,7 @@ test "timed drain, statistics, backend info, and preferred selection" {
     };
     const id = try addDevice(handle, &desc);
     try barrier(handle);
-    try expectValue(@as(c_int, 0), tact_fake_submit_frame(
+    try expectValue(@as(c_int, 0), tact_test_submit_frame(
         handle,
         id,
         4242,
@@ -635,17 +683,20 @@ test "timed drain, statistics, backend info, and preferred selection" {
     try expectValue(@as(u64, 0), stats.ring_occupancy);
     try expectValue(@as(u32, tactus.timestamp_source_receipt), stats.last_source);
 
-    const info = tactus.backendInfo(handle) orelse return error.UnexpectedNull;
-    try expectValue(tactus.backend_fake, info.requested);
-    try expectValue(tactus.backend_fake, info.backend);
-    try std.testing.expectEqualStrings("fake", tactus.cString(info.backend_name));
+    const info = tactus.capabilities(handle);
+    try expectValue(tactus.backend_test, info.requested);
+    try expectValue(tactus.backend_test, info.backend);
+    try std.testing.expectEqualStrings("test", tactus.cString(info.backend_name));
     try expectValue(@as(u32, 0), info.fallback_attempts);
     try std.testing.expect(tactus.cString(info.diagnostics).len > 0);
 
-    const candidates = [_]tactus.Backend{tactus.backend_fake};
+    const candidates = [_]tactus.Backend{tactus.backend_test};
     const preferred = tactus.createPreferred(&candidates) orelse return error.UnexpectedNull;
-    defer tactus.destroy(preferred);
+    defer tactus.close(preferred);
     const preferred_caps = tactus.capabilities(preferred);
-    try expectValue(tactus.backend_fake, preferred_caps.backend);
-    try std.testing.expect(tactus.createPreferred(&.{}) == null);
+    try expectValue(tactus.backend_test, preferred_caps.backend);
+
+    var invalid = tactus.configDefault();
+    invalid.preferred_count = 1;
+    try std.testing.expect(tactus.open(&invalid) == null);
 }

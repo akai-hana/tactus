@@ -21,7 +21,7 @@
  * reports, HID keyboard usages for HID keyboard collections) and independent
  * of active layout text. Focus/capture gating and synthetic neutralization
  * belong to the host. Raw Input cannot query current HID report state, so the
- * backend does not advertise TACT_CAP_STATE_QUERY; capture-entry flush
+ * backend does not advertise TACT_FEATURE_STATE_QUERY; capture-entry flush
  * discards stale reports and clears cached report deltas so the next report
  * resynchronizes live state naturally.
  *
@@ -32,7 +32,7 @@
  * dynamically loaded adapters expose XInput (xinput1_4/1_3/9_1_0) and WinRT
  * Windows.Gaming.Input Gamepad controllers as ordinary gamepad devices with
  * rumble. Windows raw input has no native gesture recognition protocol, so
- * TACT_CAP_GESTURES is not advertised.
+ * TACT_FEATURE_GESTURES is not advertised.
  *
  * Coverage limits are documented here rather than claimed at runtime:
  *   - Raw Input HID covers HID-exposed controls, not arbitrary vendor
@@ -504,7 +504,7 @@ int win32_any_xinput_rumble(win32_state *st);
 void win32_stop(void *state);
 void win32_wake(void *state);
 void win32_flush(void *state);
-void win32_wait(void *state);
+void win32_wait(void *state, int timeout_ms);
 int win32_start( const tact_host *host, void **state, char *err, size_t err_cap);
 
 #endif /* TACTUS_WIN32_INTERNAL_H */

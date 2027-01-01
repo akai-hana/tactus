@@ -19,8 +19,8 @@
  * using an XIM input context (including dead-key composition where the
  * active input method supports it) with an XLookupString fallback when XIM/XIC
  * creation is unavailable. XI2 has no native gesture protocol and X11 raw
- * input has no generic device output, so TACT_CAP_GESTURES and
- * TACT_CAP_OUTPUT are not advertised.
+ * input has no generic device output, so TACT_FEATURE_GESTURES and
+ * TACT_FEATURE_OUTPUT are not advertised.
  *
  * Focus/capture gating and synthetic neutralization belong to the core.
  */
@@ -143,6 +143,6 @@ void x11_emit_key_text( const tact_host *host, x11_state *st, x11_device *dev, c
 int32_t x11_normalize_touch_coord(double value, int extent);
 void x11_handle_touch( const tact_host *host, x11_state *st, int evtype, const XIDeviceEvent *event);
 void handle_xevent( const tact_host *host, x11_state *st, XEvent *event);
-void x11_wait(void *state);
+void x11_wait(void *state, int timeout_ms);
 
 #endif /* TACTUS_X11_INTERNAL_H */

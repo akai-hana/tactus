@@ -8,10 +8,10 @@
 /* ------------------------------------------------------------------------- */
 
 int test_constants_and_helpers(void) {
-    CHECK_EQ(TACT_VERSION_MAJOR, 2);
+    CHECK_EQ(TACT_VERSION_MAJOR, 3);
     CHECK_EQ(TACT_VERSION_MINOR, 0);
-    CHECK_EQ(TACT_VERSION_PATCH, 2);
-    CHECK(strcmp(TACT_VERSION_STRING, "2.0.2") == 0);
+    CHECK_EQ(TACT_VERSION_PATCH, 0);
+    CHECK(strcmp(TACT_VERSION_STRING, "3.0.0") == 0);
 
     CHECK_EQ(TACT_BACKEND_NONE, 0);
     CHECK_EQ(TACT_BACKEND_AUTO, 1);
@@ -19,7 +19,7 @@ int test_constants_and_helpers(void) {
     CHECK_EQ(TACT_BACKEND_EVDEV, 3);
     CHECK_EQ(TACT_BACKEND_WIN32, 4);
     CHECK_EQ(TACT_BACKEND_MACOS_HID, 5);
-    CHECK_EQ(TACT_BACKEND_FAKE, 6);
+    CHECK_EQ(TACT_BACKEND_TEST, 6);
     CHECK_EQ(TACT_BACKEND_WAYLAND, 7);
     CHECK_EQ(TACT_BACKEND_CUSTOM, 8);
     CHECK_EQ(TACT_EVENT_DEVICE_ADDED, 1);
@@ -29,12 +29,12 @@ int test_constants_and_helpers(void) {
     CHECK_EQ(TACT_EVENT_CONTACT, 5);
     CHECK_EQ(TACT_EVENT_GESTURE, 6);
     CHECK_EQ(TACT_EVENT_TEXT, 7);
-    CHECK_EQ(TACT_CAP_HOTPLUG, 1u << 0);
-    CHECK_EQ(TACT_CAP_STATE_QUERY, 1u << 1);
-    CHECK_EQ(TACT_CAP_CONTACTS, 1u << 2);
-    CHECK_EQ(TACT_CAP_GESTURES, 1u << 3);
-    CHECK_EQ(TACT_CAP_TEXT, 1u << 4);
-    CHECK_EQ(TACT_CAP_OUTPUT, 1u << 5);
+    CHECK_EQ(TACT_FEATURE_HOTPLUG, 1u << 0);
+    CHECK_EQ(TACT_FEATURE_STATE_QUERY, 1u << 1);
+    CHECK_EQ(TACT_FEATURE_CONTACTS, 1u << 2);
+    CHECK_EQ(TACT_FEATURE_GESTURES, 1u << 3);
+    CHECK_EQ(TACT_FEATURE_TEXT, 1u << 4);
+    CHECK_EQ(TACT_FEATURE_OUTPUT, 1u << 5);
     CHECK_EQ(TACT_CONTACT_PHASE_BEGIN, 1);
     CHECK_EQ(TACT_CONTACT_PHASE_UPDATE, 2);
     CHECK_EQ(TACT_CONTACT_PHASE_END, 3);
@@ -550,10 +550,14 @@ int test_backend_selection(void) {
     tact_unload_devices(NULL);
     CHECK(tact_find_device(NULL, 1) == NULL);
     CHECK_EQ(tact_drain(NULL, NULL, 0), 0);
-    CHECK_U64(tact_dropped_count(NULL), 0);
-    tact_destroy(NULL);
+    tact_event polled = {0};
+    CHECK_EQ(tact_poll_event(NULL, &polled), -1);
+    CHECK_EQ(tact_poll_event(NULL, NULL), -1);
+    tact_close(NULL);
 
-    tact *none = tact_create(TACT_BACKEND_NONE);
+    tact_config config = tact_config_default();
+    config.backend = TACT_BACKEND_NONE;
+    tact *none = tact_open(&config);
     CHECK(none != NULL);
     CHECK(((uintptr_t)none & 63u) == 0);
     const tact_capabilities *caps = tact_capabilities_get(none);
@@ -569,28 +573,30 @@ int test_backend_selection(void) {
     CHECK_EQ(empty->count, 0);
     CHECK(empty->items == NULL);
     tact_unload_devices(empty);
-    tact_destroy(none);
+    tact_close(none);
 
-    CHECK(tact_create((tact_backend)999) == NULL);
-    CHECK(tact_create((tact_backend)-1) == NULL);
+    config.backend = (tact_backend)999;
+    CHECK(tact_open(&config) == NULL);
+    config.backend = (tact_backend)-1;
+    CHECK(tact_open(&config) == NULL);
 
-    tact *fake = new_fake();
-    CHECK(fake != NULL);
-    caps = tact_capabilities_get(fake);
+    tact *test = new_test();
+    CHECK(test != NULL);
+    caps = tact_capabilities_get(test);
     CHECK(caps != NULL);
-    CHECK_EQ(caps->backend, TACT_BACKEND_FAKE);
-    CHECK_EQ(caps->flags, TACT_CAP_HOTPLUG | TACT_CAP_STATE_QUERY |
-        TACT_CAP_CONTACTS | TACT_CAP_GESTURES | TACT_CAP_TEXT |
-        TACT_CAP_OUTPUT | TACT_FEATURE_FRAME_GROUPING |
+    CHECK_EQ(caps->backend, TACT_BACKEND_TEST);
+    CHECK_EQ(caps->flags, TACT_FEATURE_HOTPLUG | TACT_FEATURE_STATE_QUERY |
+        TACT_FEATURE_CONTACTS | TACT_FEATURE_GESTURES | TACT_FEATURE_TEXT |
+        TACT_FEATURE_OUTPUT | TACT_FEATURE_FRAME_GROUPING |
         TACT_FEATURE_GAMEPAD | TACT_FEATURE_ACTIVE_LAYOUT_TEXT |
         TACT_FEATURE_OUTPUT_LED | TACT_FEATURE_OUTPUT_RUMBLE |
         TACT_FEATURE_OUTPUT_REPORT);
     CHECK(caps->backend_name != NULL);
-    CHECK(strcmp(caps->backend_name, "fake") == 0);
+    CHECK(strcmp(caps->backend_name, "test") == 0);
     CHECK(caps->unavailable_reason == NULL);
-    tact_destroy(fake);
+    tact_close(test);
 
-    tact *auto_input = tact_create(TACT_BACKEND_AUTO);
+    tact *auto_input = tact_open(NULL);
     CHECK(auto_input != NULL);
     caps = tact_capabilities_get(auto_input);
     CHECK(caps != NULL);
@@ -604,16 +610,17 @@ int test_backend_selection(void) {
         CHECK(strcmp(caps->backend_name, "none") != 0);
         CHECK(caps->unavailable_reason == NULL);
     }
-    tact_destroy(auto_input);
+    CHECK(caps->requested == TACT_BACKEND_AUTO);
+    tact_close(auto_input);
     return 0;
 }
 
 int test_timestamp_metadata(void) {
-    tact *t = new_fake();
+    tact *t = new_test();
     CHECK(t != NULL);
     tactus_test_clock_set(1000);
     CHECK_EQ(tact_set_capture(t, 1, 1), 0);
-    CHECK_EQ(tact_fake_barrier(t, 0), 0);
+    CHECK_EQ(tact_test_barrier(t, -1), 0);
 
     tactus_control_desc control = {
         .kind = TACT_CONTROL_KIND_BUTTON,
@@ -635,8 +642,8 @@ int test_timestamp_metadata(void) {
         .max_contacts = 1,
     };
     uint32_t id = 0;
-    CHECK_EQ(tact_fake_add_device(t, &desc, &id), 0);
-    CHECK_EQ(tact_fake_barrier(t, 0), 0);
+    CHECK_EQ(tact_test_add_device(t, &desc, &id), 0);
+    CHECK_EQ(tact_test_barrier(t, -1), 0);
 
     tact_event events[8];
     tact_event_time times[8];
@@ -656,9 +663,9 @@ int test_timestamp_metadata(void) {
         .source = TACT_TIMESTAMP_KERNEL,
         .resolution_ns = 1000,
     };
-    CHECK_EQ(tact_fake_submit_frame_timed(
+    CHECK_EQ(tact_test_submit_frame_timed(
                  t, id, &time, 0, &entry_down, 1), 0);
-    CHECK_EQ(tact_fake_barrier(t, 0), 0);
+    CHECK_EQ(tact_test_barrier(t, -1), 0);
     /* A backwards native timestamp is clamped per device, preserving order. */
     tact_event_time backwards = {
         .event_ns = 4000,
@@ -666,9 +673,9 @@ int test_timestamp_metadata(void) {
         .source = TACT_TIMESTAMP_KERNEL,
         .resolution_ns = 1000,
     };
-    CHECK_EQ(tact_fake_submit_frame_timed(
+    CHECK_EQ(tact_test_submit_frame_timed(
                  t, id, &backwards, 0, &entry_up, 1), 0);
-    CHECK_EQ(tact_fake_barrier(t, 0), 0);
+    CHECK_EQ(tact_test_barrier(t, -1), 0);
 
     const size_t drained = tact_drain_timed(
         t, events, times, ARRAY_LEN(events));
@@ -712,8 +719,8 @@ int test_timestamp_metadata(void) {
         .control_count = 2,
     };
     uint32_t tie_id = 0;
-    CHECK_EQ(tact_fake_add_device(t, &tie_desc, &tie_id), 0);
-    CHECK_EQ(tact_fake_barrier(t, 0), 0);
+    CHECK_EQ(tact_test_add_device(t, &tie_desc, &tie_id), 0);
+    CHECK_EQ(tact_test_barrier(t, -1), 0);
     CHECK_EQ(tact_drain_timed(t, events, times, ARRAY_LEN(events)), 1);
     CHECK_EQ(events[0].type, TACT_EVENT_DEVICE_ADDED);
     const tactus_frame_entry tied_entries[2] = {
@@ -726,9 +733,9 @@ int test_timestamp_metadata(void) {
         .source = TACT_TIMESTAMP_KERNEL,
         .resolution_ns = 1000,
     };
-    CHECK_EQ(tact_fake_submit_frame_timed(
+    CHECK_EQ(tact_test_submit_frame_timed(
                  t, tie_id, &tied_time, 0, tied_entries, 2), 0);
-    CHECK_EQ(tact_fake_barrier(t, 0), 0);
+    CHECK_EQ(tact_test_barrier(t, -1), 0);
     CHECK_EQ(tact_drain_timed(t, events, times, ARRAY_LEN(events)), 2);
     CHECK_EQ(events[0].type, TACT_EVENT_CONTROL);
     CHECK_EQ(events[1].type, TACT_EVENT_CONTROL);
@@ -746,8 +753,8 @@ int test_timestamp_metadata(void) {
         .source = TACT_TIMESTAMP_OS_SERVER,
         .resolution_ns = 7,
     };
-    CHECK_EQ(tact_fake_submit_text_timed(t, id, &text_time, 'A'), 0);
-    CHECK_EQ(tact_fake_barrier(t, 0), 0);
+    CHECK_EQ(tact_test_submit_text_timed(t, id, &text_time, 'A'), 0);
+    CHECK_EQ(tact_test_barrier(t, -1), 0);
     CHECK_EQ(tact_drain_timed(t, events, times, ARRAY_LEN(events)), 1);
     CHECK_EQ(events[0].type, TACT_EVENT_TEXT);
     CHECK_U64(events[0].timestamp_ns, 7000);
@@ -781,27 +788,27 @@ int test_timestamp_metadata(void) {
     CHECK_EQ(tact_drain_timed(t, NULL, times, 1), 0);
     CHECK_EQ(tact_drain_timed(t, events, NULL, 1), 0);
 
-    tact_backend_info info;
-    CHECK_EQ(tact_backend_info_get(NULL, &info), -1);
-    CHECK_EQ(tact_backend_info_get(t, NULL), -1);
-    CHECK_EQ(tact_backend_info_get(t, &info), 0);
-    CHECK_EQ(info.requested, TACT_BACKEND_FAKE);
-    CHECK_EQ(info.backend, TACT_BACKEND_FAKE);
-    CHECK(info.backend_name != NULL);
-    CHECK(strcmp(info.backend_name, "fake") == 0);
-    CHECK(info.unavailable_reason == NULL);
-    CHECK(info.diagnostics != NULL);
-    CHECK(strstr(info.diagnostics, "selected fake") != NULL);
-    CHECK_EQ(info.fallback_attempts, 0);
+    const tact_capabilities *caps = tact_capabilities_get(t);
+    CHECK(caps != NULL);
+    CHECK_EQ(caps->requested, TACT_BACKEND_TEST);
+    CHECK_EQ(caps->backend, TACT_BACKEND_TEST);
+    CHECK(caps->backend_name != NULL);
+    CHECK(strcmp(caps->backend_name, "test") == 0);
+    CHECK(caps->unavailable_reason == NULL);
+    CHECK(caps->diagnostics != NULL);
+    CHECK(strstr(caps->diagnostics, "selected test") != NULL);
+    CHECK_EQ(caps->fallback_attempts, 0);
+    CHECK(caps->timestamp_source == TACT_TIMESTAMP_RECEIPT);
+    CHECK_EQ(caps->timestamp_resolution_ns, 0);
 
     tactus_test_clock_clear();
-    tact_destroy(t);
+    tact_close(t);
     return 0;
 }
 
 int test_ring_telemetry(void) {
     tactus_ring ring;
-    tactus_ring_init(&ring);
+    tactus_ring_init(&ring, 0);
     tact_event ev = {0};
     ev.type = TACT_EVENT_CONTROL;
     ev.value = 1;
@@ -855,11 +862,12 @@ int test_ring_telemetry(void) {
     CHECK_U64(out_time[3].sequence, 4);
     tactus_ring_get_stats(&ring, &stats);
     CHECK_U64(stats.ring_occupancy, TACTUS_RING_CAPACITY - 4);
+    tactus_ring_destroy(&ring);
     return 0;
 }
 
 int test_synthetic_8khz_stress(void) {
-    tact *t = new_captured_fake();
+    tact *t = new_captured_test();
     CHECK(t != NULL);
 
     tactus_control_desc control = {
@@ -879,8 +887,8 @@ int test_synthetic_8khz_stress(void) {
         .control_count = 1,
     };
     uint32_t id = 0;
-    CHECK_EQ(tact_fake_add_device(t, &desc, &id), 0);
-    CHECK_EQ(tact_fake_barrier(t, 0), 0);
+    CHECK_EQ(tact_test_add_device(t, &desc, &id), 0);
+    CHECK_EQ(tact_test_barrier(t, -1), 0);
     tact_event added;
     CHECK_EQ(tact_drain(t, &added, 1), 1);
     CHECK_EQ(added.type, TACT_EVENT_DEVICE_ADDED);
@@ -909,10 +917,10 @@ int test_synthetic_8khz_stress(void) {
                 .control_id = 1,
                 .value = value++,
             };
-            CHECK_EQ(tact_fake_submit_frame_timed(
+            CHECK_EQ(tact_test_submit_frame_timed(
                          t, id, &time, 0, &entry, 1), 0);
         }
-        CHECK_EQ(tact_fake_barrier(t, 0), 0);
+        CHECK_EQ(tact_test_barrier(t, -1), 0);
         for (;;) {
             tact_event events[BATCH];
             tact_event_time times[BATCH];
@@ -953,58 +961,76 @@ int test_synthetic_8khz_stress(void) {
     CHECK_U64(stats.last_event_ns,
              base_ns + (FRAMES - 1) * interval_ns);
     tactus_test_clock_clear();
-    tact_destroy(t);
+    tact_close(t);
     return 0;
 }
 
 int test_backend_fallback(void) {
-    CHECK(tact_create_preferred(NULL, 1) == NULL);
+    tact_config config = tact_config_default();
+
+    config.preferred = NULL;
+    config.preferred_count = 1;
+    CHECK(tact_open(&config) == NULL);
     tact_backend invalid_none[] = { TACT_BACKEND_NONE };
-    CHECK(tact_create_preferred(invalid_none, 1) == NULL);
+    config.preferred = invalid_none;
+    CHECK(tact_open(&config) == NULL);
     tact_backend invalid_auto[] = { TACT_BACKEND_AUTO };
-    CHECK(tact_create_preferred(invalid_auto, 1) == NULL);
+    config.preferred = invalid_auto;
+    CHECK(tact_open(&config) == NULL);
     tact_backend invalid_enum[] = { (tact_backend)999 };
-    CHECK(tact_create_preferred(invalid_enum, 1) == NULL);
-    CHECK(tact_create_preferred(invalid_none, 0) == NULL);
+    config.preferred = invalid_enum;
+    CHECK(tact_open(&config) == NULL);
 
-    tact *pref = tact_create_preferred(invalid_none + 0, 0);
-    CHECK(pref == NULL);
+    /* preferred_count == 0 means the selector field is authoritative. */
+    config.preferred = invalid_none;
+    config.preferred_count = 0;
+    tact *auto_input = tact_open(&config);
+    CHECK(auto_input != NULL);
+    const tact_capabilities *auto_caps = tact_capabilities_get(auto_input);
+    CHECK(auto_caps && auto_caps->requested == TACT_BACKEND_AUTO);
+    tact_close(auto_input);
 
-    tact_backend only_fake[] = { TACT_BACKEND_FAKE };
-    pref = tact_create_preferred(only_fake, 1);
+    tact_backend only_test[] = { TACT_BACKEND_TEST };
+    config.preferred = only_test;
+    config.preferred_count = 1;
+    tact *pref = tact_open(&config);
     CHECK(pref != NULL);
     const tact_capabilities *caps = tact_capabilities_get(pref);
-    CHECK(caps && caps->backend == TACT_BACKEND_FAKE);
-    tact_backend_info info;
-    CHECK_EQ(tact_backend_info_get(pref, &info), 0);
-    CHECK_EQ(info.backend, TACT_BACKEND_FAKE);
-    CHECK_EQ(info.fallback_attempts, 0);
-    tact_destroy(pref);
+    CHECK(caps && caps->backend == TACT_BACKEND_TEST);
+    CHECK(caps && caps->requested == TACT_BACKEND_AUTO);
+    CHECK_EQ(caps->fallback_attempts, 0);
+    tact_close(pref);
 
-    tactus_test_fail_backend_start(TACT_BACKEND_FAKE);
+    tactus_test_fail_backend_start(TACT_BACKEND_TEST);
     char create_error[256];
-    tact *failed = tact_create_ex(
-        TACT_BACKEND_FAKE, create_error, sizeof create_error);
+    config = tact_config_default();
+    config.backend = TACT_BACKEND_TEST;
+    config.error = create_error;
+    config.error_capacity = sizeof create_error;
+    tact *failed = tact_open(&config);
     CHECK(failed == NULL);
-    CHECK(strstr(create_error, "fake") != NULL);
+    CHECK(strstr(create_error, "test") != NULL);
     CHECK(strstr(create_error, "test-injected") != NULL);
-    CHECK(tact_create(TACT_BACKEND_FAKE) == NULL);
+    config.error = NULL;
+    config.error_capacity = 0;
+    CHECK(tact_open(&config) == NULL);
     tactus_test_clear_backend_failures();
 
 #ifdef TACTUS_HAS_EVDEV
     tactus_test_fail_backend_start(TACT_BACKEND_EVDEV);
-    tact_backend chain[] = { TACT_BACKEND_EVDEV, TACT_BACKEND_FAKE };
-    pref = tact_create_preferred(chain, ARRAY_LEN(chain));
+    tact_backend chain[] = { TACT_BACKEND_EVDEV, TACT_BACKEND_TEST };
+    config = tact_config_default();
+    config.preferred = chain;
+    config.preferred_count = ARRAY_LEN(chain);
+    pref = tact_open(&config);
     CHECK(pref != NULL);
     caps = tact_capabilities_get(pref);
-    CHECK(caps && caps->backend == TACT_BACKEND_FAKE);
-    CHECK_EQ(tact_backend_info_get(pref, &info), 0);
-    CHECK_EQ(info.requested, TACT_BACKEND_AUTO);
-    CHECK_EQ(info.backend, TACT_BACKEND_FAKE);
-    CHECK_EQ(info.fallback_attempts, 1);
-    CHECK(strstr(info.diagnostics, "evdev") != NULL);
-    CHECK(strstr(info.diagnostics, "selected fake") != NULL);
-    tact_destroy(pref);
+    CHECK(caps && caps->backend == TACT_BACKEND_TEST);
+    CHECK_EQ(caps->requested, TACT_BACKEND_AUTO);
+    CHECK_EQ(caps->fallback_attempts, 1);
+    CHECK(strstr(caps->diagnostics, "evdev") != NULL);
+    CHECK(strstr(caps->diagnostics, "selected test") != NULL);
+    tact_close(pref);
     tactus_test_clear_backend_failures();
 #endif
     return 0;
@@ -1016,7 +1042,7 @@ int test_backend_fallback(void) {
 
 int test_ring(void) {
     tactus_ring ring;
-    tactus_ring_init(&ring);
+    tactus_ring_init(&ring, 0);
 
     tact_event ev = {0};
     for (uint32_t i = 0; i < TACTUS_RING_ORDINARY_LIMIT; ++i) {
@@ -1051,9 +1077,11 @@ int test_ring(void) {
         tactus_ring_drain(&ring, out, ARRAY_LEN(out));
     CHECK_EQ(rest, TACTUS_RING_CAPACITY - 10);
     CHECK_EQ(out[0].value, 10);
-    CHECK_EQ(out[1525].value, 1535);
-    CHECK_EQ(out[1526].value, 100000);
-    CHECK_EQ(out[1526 + TACTUS_RING_RESERVE - 1].value,
+    CHECK_EQ(out[TACTUS_RING_ORDINARY_LIMIT - 11].value,
+             (int32_t)(TACTUS_RING_ORDINARY_LIMIT - 1));
+    CHECK_EQ(out[TACTUS_RING_ORDINARY_LIMIT - 10].value, 100000);
+    CHECK_EQ(out[TACTUS_RING_ORDINARY_LIMIT - 10 +
+                 TACTUS_RING_RESERVE - 1].value,
              100000 + (int32_t)TACTUS_RING_RESERVE - 1);
     CHECK_EQ(tactus_ring_drain(&ring, out, ARRAY_LEN(out)), 0);
 
@@ -1071,5 +1099,136 @@ int test_ring(void) {
     CHECK_EQ(out[0].value, 203);
     CHECK_EQ(out[1].value, 204);
     CHECK_EQ(out[2].value, 205);
+    tactus_ring_destroy(&ring);
+    return 0;
+}
+
+
+typedef struct test_hook_ctx {
+    _Atomic size_t allocations;
+    _Atomic size_t frees;
+    _Atomic uint64_t now_ns;
+} test_hook_ctx;
+
+static void *test_hook_alloc(void *user, size_t size) {
+    test_hook_ctx *ctx = (test_hook_ctx *)user;
+    void *memory = malloc(size);
+    if (memory) {
+        (void)atomic_fetch_add_explicit(
+            &ctx->allocations, 1, memory_order_relaxed);
+    }
+    return memory;
+}
+
+static void test_hook_free(void *user, void *ptr) {
+    if (!ptr) return;
+    test_hook_ctx *ctx = (test_hook_ctx *)user;
+    (void)atomic_fetch_add_explicit(&ctx->frees, 1, memory_order_relaxed);
+    free(ptr);
+}
+
+static uint64_t test_hook_clock(void *user) {
+    test_hook_ctx *ctx = (test_hook_ctx *)user;
+    return atomic_load_explicit(&ctx->now_ns, memory_order_relaxed);
+}
+
+int test_hooks_and_caller_driven(void) {
+    test_hook_ctx ctx;
+    atomic_init(&ctx.allocations, 0);
+    atomic_init(&ctx.frees, 0);
+    atomic_init(&ctx.now_ns, 424242u);
+
+    char error[128] = {0};
+    tact_config config = tact_config_default();
+    config.backend = TACT_BACKEND_TEST;
+    config.error = error;
+    config.error_capacity = sizeof error;
+
+    tact_hooks invalid = {
+        .user = &ctx,
+        .alloc = test_hook_alloc,
+        .free = NULL,
+        .clock_ns = test_hook_clock,
+    };
+    config.hooks = &invalid;
+    CHECK(tact_open(&config) == NULL);
+    CHECK(error[0] != '\0');
+
+    tact *threaded = new_test();
+    CHECK(threaded != NULL);
+    tact_event event = {0};
+    CHECK_EQ(tact_wait_event(threaded, &event, 0), -1);
+    tact_close(threaded);
+
+    tact_hooks hooks = {
+        .user = &ctx,
+        .alloc = test_hook_alloc,
+        .free = test_hook_free,
+        .clock_ns = test_hook_clock,
+    };
+    config.hooks = &hooks;
+    config.caller_driven = 1;
+    config.ring_capacity = 256;
+    error[0] = '\0';
+    tact *input = tact_open(&config);
+    CHECK(input != NULL);
+    if (!input) return 0;
+    const tact_capabilities *caps = tact_capabilities_get(input);
+    CHECK(caps && caps->backend == TACT_BACKEND_TEST);
+    CHECK(atomic_load_explicit(&ctx.allocations, memory_order_relaxed) > 0);
+
+    const tact_output_desc led = {
+        .kind = TACT_OUTPUT_KIND_LED,
+        .min_value = 0,
+        .max_value = 1,
+        .name = "LED",
+    };
+    const tact_device_desc desc = {
+        .class_flags = TACT_DEVICE_CLASS_GAMEPAD,
+        .vendor_id = 1,
+        .product_id = 2,
+        .name = "Caller-driven Pad",
+        .outputs = &led,
+        .output_count = 1,
+    };
+    uint32_t id = 0;
+    CHECK_EQ(tact_test_add_device(input, &desc, &id), 0);
+    CHECK(id != 0);
+
+    CHECK_EQ(tact_wait_event(input, &event, 1000), 1);
+    CHECK_EQ(event.type, TACT_EVENT_DEVICE_ADDED);
+    CHECK_U64(event.timestamp_ns, 424242u);
+
+    tact_device_list *snapshot = tact_load_devices(input);
+    CHECK(snapshot && snapshot->count == 1);
+
+    tact_test_pause(input);
+    CHECK_EQ(tact_test_barrier(input, 0), -1);
+    CHECK_EQ(tact_test_barrier(input, 20), -1);
+    tact_test_resume(input);
+    CHECK_EQ(tact_test_barrier(input, 0), 0);
+
+    /* A caller-driven handle queues up to the fixed output capacity and drains
+     * it when the owner calls tact_wait_event(). */
+    for (int i = 0; i < (int)TACTUS_OUTPUT_QUEUE_CAPACITY; ++i) {
+        CHECK_EQ(tact_set_output(input, id, 1, i & 1), 0);
+    }
+    CHECK_EQ(tact_set_output(input, id, 1, 1), -1);
+    CHECK_EQ(tact_test_output_count(input), 0);
+    CHECK_EQ(tact_wait_event(input, &event, 0), 0);
+    CHECK_EQ(tact_test_output_count(input), TACTUS_OUTPUT_QUEUE_CAPACITY);
+    CHECK_EQ(tact_set_output(input, id, 1, 1), 0);
+    CHECK_EQ(tact_wait_event(input, &event, 0), 0);
+    CHECK_EQ(tact_test_output_count(input), TACTUS_OUTPUT_QUEUE_CAPACITY + 1);
+    CHECK_EQ(tact_wait_event(input, &event, 1), 0);
+
+    tact_close(input);
+    const size_t before_unload =
+        atomic_load_explicit(&ctx.frees, memory_order_relaxed);
+    CHECK(before_unload <
+          atomic_load_explicit(&ctx.allocations, memory_order_relaxed));
+    tact_unload_devices(snapshot);
+    CHECK_EQ(atomic_load_explicit(&ctx.allocations, memory_order_relaxed),
+             atomic_load_explicit(&ctx.frees, memory_order_relaxed));
     return 0;
 }

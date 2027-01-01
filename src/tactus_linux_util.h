@@ -9,10 +9,12 @@
 
 #include <errno.h>
 #include <fcntl.h>
+#include <limits.h>
 #include <stdatomic.h>
 #include <stdint.h>
 #include <string.h>
 #include <sys/ioctl.h>
+#include <time.h>
 #include <unistd.h>
 
 #include <linux/input.h>
@@ -23,6 +25,42 @@
 #ifndef FF_RUMBLE
 #define FF_RUMBLE 0x50
 #endif
+
+/* Monotonic poll deadline shared by the Linux backends. timeout_ms uses the
+ * backend wait contract: negative = indefinite, positive = bounded, 0 = poll. */
+typedef struct tactus_linux_poll_deadline {
+    int finite;
+    struct timespec at;
+} tactus_linux_poll_deadline;
+
+static inline void tactus_linux_poll_deadline_init(
+    tactus_linux_poll_deadline *deadline, int timeout_ms) {
+    deadline->finite = timeout_ms >= 0;
+    if (!deadline->finite) return;
+    (void)clock_gettime(CLOCK_MONOTONIC, &deadline->at);
+    deadline->at.tv_sec += (time_t)(timeout_ms / 1000);
+    deadline->at.tv_nsec += (long)(timeout_ms % 1000) * 1000000L;
+    if (deadline->at.tv_nsec >= 1000000000L) {
+        deadline->at.tv_sec += 1;
+        deadline->at.tv_nsec -= 1000000000L;
+    }
+}
+
+/* Returns -1 for an indefinite wait, otherwise remaining milliseconds
+ * rounded up (0 once the deadline has expired). */
+static inline int tactus_linux_poll_timeout(
+    const tactus_linux_poll_deadline *deadline) {
+    if (!deadline->finite) return -1;
+    struct timespec now;
+    (void)clock_gettime(CLOCK_MONOTONIC, &now);
+    const int64_t sec = (int64_t)deadline->at.tv_sec - (int64_t)now.tv_sec;
+    const int64_t nsec =
+        (int64_t)deadline->at.tv_nsec - (int64_t)now.tv_nsec;
+    const int64_t remaining_ns = sec * 1000000000LL + nsec;
+    if (remaining_ns <= 0) return 0;
+    const int64_t ms = (remaining_ns + 999999LL) / 1000000LL;
+    return ms > INT_MAX ? INT_MAX : (int)ms;
+}
 
 static inline void tactus_linux_wake_pipe_init(int wake_pipe[2]) {
     wake_pipe[0] = -1;

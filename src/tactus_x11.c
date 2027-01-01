@@ -160,10 +160,12 @@ void x11_flush(void *state) {
     x11_drain_wake(st);
 }
 
-void x11_wait(void *state) {
+void x11_wait(void *state, int timeout_ms) {
     x11_state *st = (x11_state *)state;
     if (!st) return;
 
+    tactus_linux_poll_deadline deadline;
+    tactus_linux_poll_deadline_init(&deadline, timeout_ms);
     for (;;) {
         if (tactus_backend_stopping(st->host)) return;
         if (x11_take_wake(st)) return;
@@ -192,11 +194,13 @@ void x11_wait(void *state) {
             },
         };
 
-        const int rc = poll(fds, 2, -1);
+        const int rc = poll(
+            fds, 2, tactus_linux_poll_timeout(&deadline));
         if (rc < 0) {
             if (errno == EINTR) continue;
             return;
         }
+        if (rc == 0) return;
         if (fds[1].revents & POLLIN) {
             x11_drain_wake(st);
             return;
@@ -213,7 +217,7 @@ const tact_backend_ops tactus_x11_ops = {
     /* XI2 2.2 touch contacts and XIM/XLookupString text are implemented;
      * XI2 has no native gesture protocol here, and raw X11 input provides no
      * generic device output. */
-    .flags = TACT_CAP_HOTPLUG | TACT_CAP_CONTACTS | TACT_CAP_TEXT |
+    .flags = TACT_FEATURE_HOTPLUG | TACT_FEATURE_CONTACTS | TACT_FEATURE_TEXT |
         TACT_FEATURE_FRAME_GROUPING | TACT_FEATURE_ACTIVE_LAYOUT_TEXT,
     .start = x11_start,
     .stop = x11_stop,

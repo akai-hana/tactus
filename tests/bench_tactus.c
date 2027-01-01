@@ -1,11 +1,11 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 /*
- * Lightweight fake-backend benchmark/smoke harness.
+ * Lightweight test-backend benchmark/smoke harness.
  * Measures batched frame submission and drain throughput without requiring
  * real input hardware. Pass an iteration count as argv[1] (default 50000).
  */
 #include "../src/tactus_internal.h"
-#include "tactus_fake.h"
+#include "tactus_test.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -40,14 +40,16 @@ int main(int argc, char **argv) {
         if (end && *end == '\0' && parsed > 0) iterations = parsed;
     }
 
-    tact *input = tact_create(TACT_BACKEND_FAKE);
+    tact_config config = tact_config_default();
+    config.backend = TACT_BACKEND_TEST;
+    tact *input = tact_open(&config);
     if (!input) {
-        fprintf(stderr, "bench: tact_create failed\n");
+        fprintf(stderr, "bench: tact_open failed\n");
         return 1;
     }
     if (tact_set_capture(input, 1, 1) != 0) {
         fprintf(stderr, "bench: tact_set_capture failed\n");
-        tact_destroy(input);
+        tact_close(input);
         return 1;
     }
 
@@ -95,9 +97,9 @@ int main(int argc, char **argv) {
         .control_count = (uint32_t)(sizeof(controls) / sizeof(controls[0])),
     };
     uint32_t device_id = 0;
-    if (tact_fake_add_device(input, &desc, &device_id) != 0) {
-        fprintf(stderr, "bench: fake add failed\n");
-        tact_destroy(input);
+    if (tact_test_add_device(input, &desc, &device_id) != 0) {
+        fprintf(stderr, "bench: test add failed\n");
+        tact_close(input);
         return 1;
     }
 
@@ -119,17 +121,17 @@ int main(int argc, char **argv) {
             ? (iterations - frame)
             : batch_frames;
         for (unsigned long i = 0; i < chunk; ++i) {
-            if (tact_fake_submit_frame(
+            if (tact_test_submit_frame(
                     input, device_id, 0, 0,
                     entries, sizeof(entries) / sizeof(entries[0])) != 0) {
                 fprintf(stderr, "bench: submit failed\n");
-                tact_destroy(input);
+                tact_close(input);
                 return 1;
             }
         }
-        if (tact_fake_barrier(input, 5000) != 0) {
+        if (tact_test_barrier(input, 5000) != 0) {
             fprintf(stderr, "bench: barrier failed\n");
-            tact_destroy(input);
+            tact_close(input);
             return 1;
         }
         size_t got;
@@ -139,7 +141,9 @@ int main(int argc, char **argv) {
         frame += chunk;
     }
     const uint64_t elapsed = bench_now_ns() - start;
-    const uint64_t dropped = tact_dropped_count(input);
+    tact_statistics stats;
+    const uint64_t dropped =
+        tact_statistics_get(input, &stats) == 0 ? stats.dropped : 0;
     const double seconds = (double)elapsed / 1e9;
     const double rate = seconds > 0.0 ? (double)total_events / seconds : 0.0;
     const double ns_per_event =
@@ -149,6 +153,6 @@ int main(int argc, char **argv) {
            frame, (unsigned long long)total_events,
            (unsigned long long)dropped, (unsigned long long)elapsed,
            ns_per_event, rate);
-    tact_destroy(input);
+    tact_close(input);
     return dropped == 0 ? 0 : 2;
 }

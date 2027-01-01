@@ -52,7 +52,7 @@ static void describe_control(
 }
 
 int main(void) {
-    tact *input = tact_create(TACT_BACKEND_AUTO);
+    tact *input = tact_open(NULL);
     if (!input) {
         fprintf(stderr, "tactus: allocation or backend selection failed\n");
         return 1;
@@ -64,7 +64,7 @@ int main(void) {
                 caps && caps->unavailable_reason
                     ? caps->unavailable_reason
                     : "unknown reason");
-        tact_destroy(input);
+        tact_close(input);
         return 1;
     }
     printf("tactus %s on %s\n", TACT_VERSION_STRING,
@@ -73,7 +73,7 @@ int main(void) {
     print_devices(input);
 
     if (tact_set_capture(input, 1, 1) != 0) {
-        tact_destroy(input);
+        tact_close(input);
         return 1;
     }
 
@@ -109,7 +109,9 @@ int main(void) {
         }
     }
 
-    const uint64_t dropped = tact_dropped_count(input);
+    tact_statistics stats;
+    const uint64_t dropped =
+        tact_statistics_get(input, &stats) == 0 ? stats.dropped : 0;
     if (dropped != 0) {
         fprintf(stderr,
                 "tactus: dropped %" PRIu64 " events; reload a snapshot\n",
@@ -117,6 +119,6 @@ int main(void) {
     }
 
     tact_set_capture(input, 0, 0);
-    tact_destroy(input);
+    tact_close(input);
     return 0;
 }

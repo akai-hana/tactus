@@ -1,25 +1,21 @@
 .Dd December 29, 2026
 .Dt TACTUS 3
-.Os "Tactus 2.0.2"
+.Os "Tactus 3.0.0"
 .Sh NAME
 .Nm tactus ,
-.Nm tact_create ,
-.Nm tact_create_ex ,
-.Nm tact_create_preferred ,
-.Nm tact_create_preferred_ex ,
+.Nm tact_config_default ,
+.Nm tact_open ,
+.Nm tact_close ,
 .Nm tact_register_backend ,
 .Nm tact_unregister_backend ,
-.Nm tact_create_registered ,
-.Nm tact_destroy ,
 .Nm tact_capabilities_get ,
-.Nm tact_features_get ,
 .Nm tact_device_features_get ,
 .Nm tact_set_capture ,
 .Nm tact_drain ,
+.Nm tact_poll_event ,
+.Nm tact_wait_event ,
 .Nm tact_drain_timed ,
-.Nm tact_dropped_count ,
 .Nm tact_statistics_get ,
-.Nm tact_backend_info_get ,
 .Nm tact_now_ns ,
 .Nm tact_load_devices ,
 .Nm tact_unload_devices ,
@@ -29,22 +25,22 @@
 .Nm tact_set_output ,
 .Nm tact_rumble ,
 .Nm tact_send_output_report ,
-.Nm tact_fake_add_device ,
-.Nm tact_fake_remove_device ,
-.Nm tact_fake_submit_frame ,
-.Nm tact_fake_submit_frame_timed ,
-.Nm tact_fake_submit_contact ,
-.Nm tact_fake_submit_contact_timed ,
-.Nm tact_fake_submit_gesture ,
-.Nm tact_fake_submit_gesture_timed ,
-.Nm tact_fake_submit_text ,
-.Nm tact_fake_submit_text_timed ,
-.Nm tact_fake_set_resync ,
-.Nm tact_fake_output_count ,
-.Nm tact_fake_last_output ,
-.Nm tact_fake_barrier ,
-.Nm tact_fake_pause ,
-.Nm tact_fake_resume ,
+.Nm tact_test_add_device ,
+.Nm tact_test_remove_device ,
+.Nm tact_test_submit_frame ,
+.Nm tact_test_submit_frame_timed ,
+.Nm tact_test_submit_contact ,
+.Nm tact_test_submit_contact_timed ,
+.Nm tact_test_submit_gesture ,
+.Nm tact_test_submit_gesture_timed ,
+.Nm tact_test_submit_text ,
+.Nm tact_test_submit_text_timed ,
+.Nm tact_test_set_resync ,
+.Nm tact_test_output_count ,
+.Nm tact_test_last_output ,
+.Nm tact_test_barrier ,
+.Nm tact_test_pause ,
+.Nm tact_test_resume ,
 .Nm tact_event_is_device_added ,
 .Nm tact_event_is_device_removed ,
 .Nm tact_event_is_control ,
@@ -58,7 +54,7 @@
 .Sh SYNOPSIS
 .In tactus.h
 .In tactus_backend.h
-.In tactus_fake.h
+.In tactus_test.h
 .Ss Core API
 .Bd -literal -offset indent
 #if defined(TACT_SHARED) && defined(_WIN32)
@@ -73,42 +69,31 @@
 #define TACT_API
 #endif
 
-#define TACT_VERSION_MAJOR 2
+#define TACT_VERSION_MAJOR 3
 #define TACT_VERSION_MINOR 0
-#define TACT_VERSION_PATCH 2
-#define TACT_VERSION_STRING "2.0.2"
+#define TACT_VERSION_PATCH 0
+#define TACT_VERSION_STRING "3.0.0"
 
 #ifdef __cplusplus
 extern "C" {
 #endif
 
 typedef struct tact tact;
-tact *tact_create(tact_backend requested);
-tact *tact_create_ex(
-    tact_backend requested, char *error, size_t error_cap);
-tact *tact_create_preferred(
-    const tact_backend *candidates, size_t count);
-tact *tact_create_preferred_ex(
-    const tact_backend *candidates, size_t count,
-    char *error, size_t error_cap);
+tact_config tact_config_default(void);
+tact *tact_open(const tact_config *config);
+void tact_close(tact *input);
 int tact_register_backend(const struct tact_backend_desc *desc);
 int tact_unregister_backend(const char *name);
-tact *tact_create_registered(
-    const char *name, char *error, size_t error_cap);
-void tact_destroy(tact *input);
 const tact_capabilities *tact_capabilities_get(const tact *input);
-int tact_features_get(
-    const tact *input, uint32_t features, tact_feature_status *out);
 uint32_t tact_device_features_get(const tact_device_info *device);
 int tact_set_capture(tact *input, int focused, int captured);
 size_t tact_drain(tact *input, tact_event *out, size_t capacity);
+int tact_poll_event(tact *input, tact_event *out);
+int tact_wait_event(tact *input, tact_event *out, int timeout_ms);
 size_t tact_drain_timed(
     tact *input, tact_event *out, tact_event_time *time, size_t capacity);
-uint64_t tact_dropped_count(const tact *input);
 int tact_statistics_get(
     const tact *input, tact_statistics *out);
-int tact_backend_info_get(
-    const tact *input, tact_backend_info *out);
 uint64_t tact_now_ns(void);
 tact_device_list *tact_load_devices(const tact *input);
 void tact_unload_devices(tact_device_list *devices);
@@ -141,51 +126,51 @@ int tact_event_is_text(const tact_event *event);
 
 int tact_normalize_axis(int64_t raw, int32_t logical_min, int32_t logical_max, int32_t target_min, int32_t target_max, int32_t *out);
 .Ed
-.Ss Optional fake test seam
+.Ss Optional test seam
 .Bd -literal -offset indent
-int tact_fake_add_device(
+int tact_test_add_device(
     tact *input, const tact_device_desc *desc, uint32_t *device_id);
-int tact_fake_remove_device(tact *input, uint32_t device_id);
-int tact_fake_submit_frame(
+int tact_test_remove_device(tact *input, uint32_t device_id);
+int tact_test_submit_frame(
     tact *input, uint32_t device_id, uint64_t timestamp_ns, uint32_t frame,
     const tact_frame_entry *entries, size_t count);
-int tact_fake_submit_frame_timed(
+int tact_test_submit_frame_timed(
     tact *input, uint32_t device_id, const tact_event_time *time,
     uint32_t frame, const tact_frame_entry *entries, size_t count);
-int tact_fake_submit_contact(
+int tact_test_submit_contact(
     tact *input, uint32_t device_id, uint64_t timestamp_ns,
     const tact_contact_event *contact);
-int tact_fake_submit_contact_timed(
+int tact_test_submit_contact_timed(
     tact *input, uint32_t device_id, const tact_event_time *time,
     const tact_contact_event *contact);
-int tact_fake_submit_gesture(
+int tact_test_submit_gesture(
     tact *input, uint32_t device_id, uint64_t timestamp_ns,
     const tact_gesture_event *gesture);
-int tact_fake_submit_gesture_timed(
+int tact_test_submit_gesture_timed(
     tact *input, uint32_t device_id, const tact_event_time *time,
     const tact_gesture_event *gesture);
-int tact_fake_submit_text(
+int tact_test_submit_text(
     tact *input, uint32_t device_id, uint64_t timestamp_ns,
     uint32_t codepoint);
-int tact_fake_submit_text_timed(
+int tact_test_submit_text_timed(
     tact *input, uint32_t device_id, const tact_event_time *time,
     uint32_t codepoint);
-int tact_fake_set_resync(
+int tact_test_set_resync(
     tact *input, uint32_t device_id,
     const tact_frame_entry *entries, size_t count);
-uint32_t tact_fake_output_count(tact *input);
-int tact_fake_last_output(
+uint32_t tact_test_output_count(tact *input);
+int tact_test_last_output(
     tact *input, uint32_t *device_id, uint32_t *output_id,
     int32_t *value, int32_t *high, uint32_t *duration_ms,
     size_t *report_size);
-int tact_fake_barrier(tact *input, uint32_t timeout_ms);
-void tact_fake_pause(tact *input);
-void tact_fake_resume(tact *input);
+int tact_test_barrier(tact *input, int timeout_ms);
+void tact_test_pause(tact *input);
+void tact_test_resume(tact *input);
 .Ed
 .Sh DESCRIPTION
 Tactus is a small C library that reads raw input devices on a dedicated input
-thread and delivers timestamped, normalized events through a bounded lock-free
-single-producer/single-consumer (SPSC) ring.  It owns OS raw input acquisition,
+thread or in a caller-driven loop and delivers timestamped, normalized events
+through a bounded lock-free single-producer/single-consumer (SPSC) ring.  It owns OS raw input acquisition,
 device and control metadata, focus/capture gating, synthetic neutralization,
 and optional writable outputs.  Action binding, deadzones, acceleration, and
 game semantics belong to the application.
@@ -198,14 +183,15 @@ also emit active-layout Unicode scalars as
 events (dead-key composition is platform-native; full IME composition remains
 with the focused application).
 .Pp
-The public API is split across three installed headers: the core
+The public API is split across two installed headers: the core
 .In tactus.h ;
-the out-of-tree backend ABI
+and the out-of-tree backend ABI
 .In tactus_backend.h ,
 which lets an external backend register without editing the enum, core, or
-build lists; and the test-only
-.In tactus_fake.h .
-The optional backend and fake headers do not alter core acquisition behavior.
+build lists.  The optional test seam
+.In tactus_test.h
+is installed only when the test backend is enabled at build time.  These
+headers do not alter core acquisition behavior.
 
 .Sh CONSTANTS AND TYPES
 .Dv TACT_API
@@ -216,18 +202,12 @@ library builds also define
 .Dv TACT_BUILDING_LIBRARY .
 Do not define TACT_API directly.
 .Bd -literal -offset indent
-#define TACT_VERSION_MAJOR 2
+#define TACT_VERSION_MAJOR 3
 #define TACT_VERSION_MINOR 0
-#define TACT_VERSION_PATCH 2
-#define TACT_VERSION_STRING "2.0.2"
+#define TACT_VERSION_PATCH 0
+#define TACT_VERSION_STRING "3.0.0"
 #define TACT_EVENT_FLAG_SYNTHETIC (1u << 0)
 #define TACT_EVENT_FLAG_RESYNC (1u << 1)
-#define TACT_CAP_HOTPLUG TACT_FEATURE_HOTPLUG
-#define TACT_CAP_STATE_QUERY TACT_FEATURE_STATE_QUERY
-#define TACT_CAP_CONTACTS TACT_FEATURE_CONTACTS
-#define TACT_CAP_GESTURES TACT_FEATURE_GESTURES
-#define TACT_CAP_TEXT TACT_FEATURE_TEXT
-#define TACT_CAP_OUTPUT TACT_FEATURE_OUTPUT
 #define TACT_CONTROL_FLAG_VALUE_VALID (1u << 0)
 #define TACT_CONTROL_FLAG_BIPOLAR (1u << 1)
 #define TACT_AXIS_FULL_SCALE INT32_C(1073741824)
@@ -242,14 +222,11 @@ and
 .Vt tact_control_info
 borrow from that snapshot and become invalid at
 .Fn tact_unload_devices .
-Capability and backend-info strings are borrowed from the handle and remain
-valid until
-.Fn tact_destroy .
+Capability strings are borrowed from the handle and remain valid until
+.Fn tact_close .
 Functions that copy output structures overwrite all documented fields; string
 pointers in
 .Vt tact_capabilities
-and
-.Vt tact_backend_info
 are never NULL except
 .Va unavailable_reason ,
 which is non-NULL exactly when the selected backend is
@@ -262,7 +239,7 @@ typedef enum tact_backend {
     TACT_BACKEND_EVDEV = 3,
     TACT_BACKEND_WIN32 = 4,
     TACT_BACKEND_MACOS_HID = 5,
-    TACT_BACKEND_FAKE = 6,
+    TACT_BACKEND_TEST = 6,
     TACT_BACKEND_WAYLAND = 7,
     TACT_BACKEND_CUSTOM = 8
 } tact_backend;
@@ -292,19 +269,40 @@ typedef enum tact_feature {
     TACT_FEATURE_OUTPUT_REPORT      = 1u << 11
 } tact_feature;
 
-typedef struct tact_feature_status {
-    uint32_t compiled;
-    uint32_t available;
-    uint32_t device_features;
-    const char *unavailable_reason;
-} tact_feature_status;
+typedef void *(*tact_alloc_fn)(void *user, size_t size);
+typedef void (*tact_free_fn)(void *user, void *ptr);
+typedef uint64_t (*tact_clock_ns_fn)(void *user);
+
+typedef struct tact_hooks {
+    void *user;
+    tact_alloc_fn alloc;
+    tact_free_fn free;
+    tact_clock_ns_fn clock_ns;
+} tact_hooks;
+
+typedef struct tact_config {
+    tact_backend backend;
+    const tact_backend *preferred;
+    size_t preferred_count;
+    const char *registered_name;
+    uint32_t ring_capacity;
+    char *error;
+    size_t error_capacity;
+    const tact_hooks *hooks;
+    int caller_driven;
+} tact_config;
 
 typedef struct tact_capabilities {
+    tact_backend requested;
     tact_backend backend;
     uint32_t flags;
     const char *backend_name;
     const char *unavailable_reason;
     uint32_t compiled_features;
+    uint32_t timestamp_source;
+    uint32_t timestamp_resolution_ns;
+    uint32_t fallback_attempts;
+    const char *diagnostics;
 } tact_capabilities;
 
 typedef enum tact_timestamp_source {
@@ -344,18 +342,6 @@ typedef struct tact_statistics {
     uint64_t output_failures;
     int32_t last_output_error;
 } tact_statistics;
-
-typedef struct tact_backend_info {
-    tact_backend requested;
-    tact_backend backend;
-    uint32_t flags;
-    const char *backend_name;
-    const char *unavailable_reason;
-    uint32_t timestamp_source;
-    uint32_t timestamp_resolution_ns;
-    uint32_t fallback_attempts;
-    const char *diagnostics;
-} tact_backend_info;
 
 typedef enum tact_device_class {
     TACT_DEVICE_CLASS_NONE = 0,
@@ -785,7 +771,7 @@ typedef struct tact_backend_ops {
     void (*wake)(void *state);
     void (*flush)(void *state);
     void (*sync_state)(void *state);
-    void (*wait)(void *state);
+    void (*wait)(void *state, int timeout_ms);
 
     int (*output_scalar)(
         void *state, uint32_t device_id, uint32_t output_id, int32_t value);
@@ -807,12 +793,19 @@ typedef struct tactus_device_token tactus_device_token;
 .Ed
 .Sh FUNCTIONS
 .Bl -tag -width Ds
-.It Fn tact_create , Fn tact_create_ex
-Create a handle for the requested backend.  With
-.Dv TACT_BACKEND_NONE
-this returns a valid silent handle with no devices and a non-NULL
-.Va unavailable_reason .
+.It Fn tact_config_default
+Return the default configuration: AUTO backend, default ring capacity, no
+preferred list, no registered name, no error buffer, NULL hooks, and
+caller_driven = 0.
+.It Fn tact_open
+Open a handle from
+.Vt tact_config
+(NULL selects defaults).  Sets
+.Va config->error
+to a NUL-terminated diagnosis on NULL return and clears it at entry.
 With
+.Dv TACT_BACKEND_NONE
+this returns a valid silent handle.  With
 .Dv TACT_BACKEND_AUTO
 it tries compiled candidates in platform order (macOS IOHID on macOS, Win32 on
 Windows, Linux Wayland then X11 then evdev, then any active registered
@@ -823,27 +816,62 @@ candidates fail the handle reports
 .Dv TACT_BACKEND_NONE
 with the combined diagnostic chain.  An explicit compiled backend returns NULL
 if initialization fails, and an uncompiled, unknown, or invalid selector
-returns NULL.  The
-.Em _ex
-form writes a NUL-terminated diagnosis into
-.Va error
-when returning NULL and leaves it unchanged on success.  Null
-.Va input
-is accepted by all handle operations as documented; NULL error buffers are
-allowed.
-.It Fn tact_create_preferred , Fn tact_create_preferred_ex
-Try explicit compiled backend selectors in the supplied order, advancing on
-initialization failure.  Entries must be known non-AUTO/non-NONE/non-CUSTOM
-selectors; invalid entries or an empty/NULL list return NULL (with an error
-message in the
-.Em _ex
-form).  Unsupported uncompiled entries are skipped and recorded in
-diagnostics; if none start, the result is a valid NONE handle with a combined
-reason.  The returned handle's
-.Va requested
-field is AUTO and
-.Va diagnostics
-records skipped and failed attempts.
+returns NULL.
+.Pp
+When
+.Va preferred_count
+is non-zero,
+.Va preferred
+must be a valid ordered list of non-AUTO, non-NONE, non-CUSTOM selectors; it
+tries them in order and returns NULL for invalid entries.  When
+.Va backend
+is
+.Dv TACT_BACKEND_CUSTOM ,
+.Va registered_name
+must name a registered backend; unknown names or initialization failures return
+NULL.  Unsupported preferred selectors are skipped and recorded in
+diagnostics; if none start, the result is a usable NONE handle whose
+.Va caps.requested
+is AUTO.
+.Pp
+.Va ring_capacity
+selects the event ring size; 0 chooses the default 2048, otherwise it must be
+a power of two in [64, 65536].  The reserve is one quarter and the ordinary
+limit is three quarters of capacity.
+.Pp
+.Va hooks
+is optional and copied by value; NULL selects the default allocator and clock.
+.Va hooks->alloc
+and
+.Va hooks->free
+must both be NULL or both be set, otherwise
+.Fn tact_open
+returns NULL.  Core allocations (handle, ring, locks, device metadata, and
+snapshots) use these hooks; platform backends may still use libc allocations.
+.Va hooks->clock_ns
+replaces the handle's receipt/host clock when non-NULL and must be monotonic.
+The hooks user pointer and callbacks must remain valid until
+.Fn tact_close
+and until every snapshot loaded from the handle is unloaded, because snapshots
+retain the free hook/user.
+.Pp
+.Va caller_driven
+non-zero starts the backend synchronously on the calling thread without an
+input thread, so backend start callbacks may run before
+.Fn tact_open
+returns; the owner then drives it with
+.Fn tact_wait_event .
+Otherwise a dedicated input thread is started.
+.Pp
+All
+.Va timeout_ms
+arguments use one convention: negative waits indefinitely, 0 polls without
+blocking, and positive bounds the wait in milliseconds.
+.It Fn tact_close
+Stop the input thread (or, for caller-driven handles, stop the backend on the
+calling thread), wait for backend shutdown, release queued commands, devices,
+locks, and the handle.  NULL is a no-op.  Must not race any other call on the
+same handle; snapshots already loaded remain valid.
 .It Fn tact_register_backend , Fn tact_unregister_backend
 Register or unregister an out-of-tree
 .Vt tact_backend_ops
@@ -852,34 +880,22 @@ table described by
 Names are copied and must be non-empty and unique; built-in names are
 reserved.  Registration requires ABI version 1, non-NULL start/stop/wake/wait
 callbacks, and non-negative auto priority.  Returns 0 on success, -1 on invalid
-arguments, duplicate/reserved names, full registry, or unknown name.  Handles
-already created with a backend remain valid after its name is unregistered;
-the ops table and strings must stay valid until unregister and all such handles
-are destroyed.  Any thread; registration uses an internal lock.
-.It Fn tact_create_registered
-Create a handle explicitly selecting a registered backend name.  Unknown names
-or initialization failures return NULL and write a diagnosis into
-.Va error .
-The selected handle reports
-.Dv TACT_BACKEND_CUSTOM
-and the registered name.
-.It Fn tact_destroy
-Stop the input thread, wait for backend shutdown, release queued commands,
-devices, locks, and the handle.  NULL is a no-op.  Must not race any other call
-on the same handle; snapshots already loaded remain valid.
+arguments, duplicate/reserved names, full registry, disabled custom-backend
+support, or unknown name.  Handles already opened with a backend remain valid
+after its name is unregistered; the ops table and strings must stay valid
+until unregister and all such handles are closed.  Registry slots are bounded
+and not reclaimed.  Any thread; registration uses an internal lock.
 .It Fn tact_capabilities_get
 Return a borrowed capability snapshot (NULL for NULL input).  Fields report
-the selected backend enum/name, feature bitmask, compiled feature union, and
-a non-NULL diagnostic reason for
+the requested selector, selected backend enum/name, selected backend feature
+bitmask, compiled feature union, timestamp defaults, fallback attempt count,
+and a non-NULL diagnostic reason for
 .Dv TACT_BACKEND_NONE .
-Valid until destroy; safe from any thread.
-.It Fn tact_features_get , Fn tact_device_features_get
-Query structured features.  The first returns compiled support across the
-target and active registered backends, runtime capabilities of the selected
-backend, device-derived capabilities in current metadata, and an
-.Va unavailable_reason
-when any requested bit is absent from the selected backend.  The second
-derives the feature bitmask of one loaded device snapshot (contacts/tablet,
+Borrowed strings remain valid until
+.Fn tact_close ;
+safe from any thread.
+.It Fn tact_device_features_get
+Derive the feature bitmask of one loaded device snapshot (contacts/tablet,
 gamepad class, and LED/rumble/report outputs); NULL device returns 0.  Feature
 bits distinguish coarse capabilities from frame grouping, gamepad support,
 active-layout text, and output LED/rumble/report support.
@@ -897,21 +913,46 @@ parallel
 .Vt tact_event_time
 metadata in the same order.  NULL input, NULL output arrays, or zero capacity
 return 0.  The single consumer owns draining; events are removed as copied.
-.It Fn tact_dropped_count , Fn tact_statistics_get
-Return cumulative drop count (0 for NULL) and copy ring, timestamp, and output
-telemetry.  Statistics include ordinary/critical split drops, enqueue
-attempts/accepted counts, high-water/current occupancy, last timestamp metadata,
-per-source accepted counts, and asynchronous output attempts/failures/last
-non-zero backend status.  Returns 0 or -1 for NULL arguments; any thread.
-.It Fn tact_backend_info_get
-Copy backend selection diagnostics: requested selector, selected backend and
-name, legacy/capability flags, timestamp hint, failed-start attempt count, and
-the NUL-terminated attempt log.  Returns 0 or -1 for NULL arguments; pointers
-are borrowed from the handle until destroy.
+.It Fn tact_poll_event
+Drain at most one event into
+.Va out .
+Returns 1 when an event was copied, 0 when the ring is empty, and -1 for NULL
+arguments.  Single consumer; allocation-free.
+.It Fn tact_wait_event
+Wait for and consume one event from a caller-driven handle
+.Po
+.Va config.caller_driven != 0
+.Pc .
+It first synchronizes capture and processes queued output commands, returning
+an already-queued event without blocking; otherwise it invokes the backend
+wait/timeout callback and retries.
+.Va timeout_ms
+follows the shared convention: negative waits indefinitely, 0 polls, and
+positive bounds the wait.  Returns 1 when an event was copied, 0 on
+timeout/wake/NONE without an event, and -1 for NULL arguments or
+non-caller-driven handles.  Must be called from the owner thread only; wait,
+sync, and output callbacks run on this thread.  There is no need to drain the
+ring before calling it; the typical consuming loop is:
+.Bd -literal -offset indent
+while (tact_wait_event(input, &event, 16) == 1)
+    handle(&event);
+.Ed
+Calling
+.Fn tact_set_capture
+from another thread may wake a blocking call.
+.It Fn tact_statistics_get
+Copy ring, timestamp, and output telemetry.  Statistics include
+ordinary/critical split drops, enqueue attempts/accepted counts,
+high-water/current occupancy, configured capacity/ordinary limit, last
+timestamp metadata, per-source accepted counts, and asynchronous output
+attempts/failures/last non-zero backend status.  Returns 0 or -1 for NULL
+arguments; any thread.  The cumulative drop count is
+.Va dropped .
 .It Fn tact_now_ns
-Monotonic nanosecond clock shared by all event timestamps; usable without a
-handle.  Receipt timestamps and synthetic/forced fallback timestamps use this
-clock.
+Default monotonic nanosecond clock, usable without a handle.  Handles without
+.Va hooks->clock_ns
+use it for receipt/host timestamps and timestamp conversion; handles with a
+clock hook use that hook instead.
 .It Fn tact_load_devices , Fn tact_unload_devices , Fn tact_find_device , Fn tact_find_control , Fn tact_find_control_by_role
 Load an owned deep-copied device/control/output snapshot (NULL input or
 allocation failure returns NULL).  Snapshots refresh when topology events are
@@ -919,9 +960,14 @@ handled and do not become invalid when the handle is destroyed.  The find
 helpers return borrowed pointers into a loaded snapshot or NULL.  Unload NULL
 is a no-op.
 .It Fn tact_set_output , Fn tact_rumble , Fn tact_send_output_report
-Queue best-effort asynchronous output commands.  Return 0 once queued; -1 for
-NULL input, unknown device/output, unsupported output kind, invalid size, or
-allocation/queue failure.  The input thread invokes backend callbacks later;
+Queue best-effort asynchronous output commands in a fixed 32-entry allocation-free
+queue with inline report payloads up to 64 bytes.  Reports must match the
+declared nonzero
+.Va report_size .
+Return 0 once queued; -1 for NULL input, unknown device/output, unsupported
+output kind, invalid size, or a full queue.  The input thread (or
+.Fn tact_wait_event
+owner thread) invokes backend callbacks later;
 late failures increment
 .Va output_failures
 and record the last non-zero status in
@@ -933,24 +979,29 @@ Output calls may be used by one caller thread but must not race destroy.
 Inline predicates test event type/flags or return false for NULL.  They do not
 alter events.
 .El
-.Ss Optional deterministic fake backend
+.Ss Optional deterministic test backend
 .Bl -tag -width Ds
-.It Fn tact_fake_add_device , Fn tact_fake_remove_device
-Synchronously register/remove a fake device on a handle created with
-.Dv TACT_BACKEND_FAKE ;
-return 0 or -1.  The fake backend is never selected by AUTO.
-.It Fn tact_fake_submit_frame , Fn tact_fake_submit_frame_timed , Fn tact_fake_submit_contact , Fn tact_fake_submit_contact_timed , Fn tact_fake_submit_gesture , Fn tact_fake_submit_gesture_timed , Fn tact_fake_submit_text , Fn tact_fake_submit_text_timed , Fn tact_fake_set_resync
+.It Fn tact_test_add_device , Fn tact_test_remove_device
+Synchronously register/remove a test device on a handle created with
+.Dv TACT_BACKEND_TEST ;
+return 0 or -1.  The test backend is never selected by AUTO.
+.It Fn tact_test_submit_frame , Fn tact_test_submit_frame_timed , Fn tact_test_submit_contact , Fn tact_test_submit_contact_timed , Fn tact_test_submit_gesture , Fn tact_test_submit_gesture_timed , Fn tact_test_submit_text , Fn tact_test_submit_text_timed , Fn tact_test_set_resync
 Queue normalized frames, contacts, gestures, or text for input-thread
 dispatch, or configure state-query resync entries.  Submission functions are
 asynchronous and ordered before a later barrier; returns 0 or -1 for invalid
 arguments/handle.  The timed variants accept full provenance metadata.
-.It Fn tact_fake_output_count , Fn tact_fake_last_output
-Inspect output callbacks received by the fake backend; return 0/zero for NULL
-or non-fake handles.
-.It Fn tact_fake_barrier , Fn tact_fake_pause , Fn tact_fake_resume
-Wait until prior commands/capture transitions are processed (timeout_ms 0
-waits indefinitely; returns 0 or -1 on timeout/invalid handle), and pause or
-resume input dispatch so capture transitions can be observed deterministically.
+.It Fn tact_test_output_count , Fn tact_test_last_output
+Inspect output callbacks received by the test backend; return 0/zero for NULL
+or non-test handles.
+.It Fn tact_test_barrier , Fn tact_test_pause , Fn tact_test_resume
+Wait until prior commands/capture transitions are processed
+.Po
+.Va timeout_ms
+negative waits indefinitely, 0 polls once, positive bounds the wait; returns 0
+or -1 on timeout/invalid handle
+.Pc ,
+and pause or resume input dispatch so capture transitions can be observed
+deterministically.
 .El
 .Sh BEHAVIOR
 .Ss Capture and focus
@@ -979,18 +1030,24 @@ Contacts use normalized x/y/pressure and bipolar tilt; gesture positions/deltas
 use FULL_SCALE as 1.0, pinch scale uses FULL_SCALE for 1.0, rotation is
 millidegrees.  Text is one Unicode scalar value per event.
 .Ss Ring, snapshots, and overflow
-The ring holds 2048 events; the upper 512 slots reserve capacity for topology,
-synthetic neutralization, and resync.  Ordinary live events are accepted only
-while ordinary occupancy is below 1536 (ordinary limit), otherwise dropped and
-counted instead of overwriting queued data.  Critical events may use the
-reserve and are dropped/counted only when all 2048 slots are occupied.  Ring
-admission never allocates; dropping leaves gaps in the stream.  Snapshots copy
-all metadata deeply and reflect accepted state updates before those events are
-drained.  They remain valid after handle destruction until unloaded.
+The default ring holds 2048 events; the upper 512 slots reserve capacity for
+topology, synthetic neutralization, and resync.  Ordinary live events are
+accepted only while ordinary occupancy is below 1536 (ordinary limit),
+otherwise dropped and counted instead of overwriting queued data.  Critical
+events may use the reserve and are dropped/counted only when all 2048 slots are
+occupied.  Tactus config ring_capacity configures a power-of-two capacity from
+64 to 65536; reserve is one quarter and the ordinary limit is three quarters of
+that capacity.  Ring admission never allocates; dropping leaves gaps in the
+stream.  Snapshots copy all metadata deeply and reflect accepted state updates
+before those events are drained.  They remain valid after handle closure until
+unloaded.
 .Ss Timestamps and ordering
-Every event carries best-available event time on the
+Every event carries best-available event time on the handle's monotonic clock
+.Po
+.Va hooks->clock_ns
+when configured, otherwise
 .Fn tact_now_ns
-monotonic clock; timed drain exposes event time, receipt time, source,
+.Pc ; timed drain exposes event time, receipt time, source,
 resolution, and a global enqueue sequence starting at 1.  Native backend
 timestamps convert to that time base and report
 .Dv TACT_TIMESTAMP_KERNEL
@@ -1021,10 +1078,11 @@ Structured features are
 .Dv TACT_FEATURE_OUTPUT_LED ,
 .Dv TACT_FEATURE_OUTPUT_RUMBLE ,
 and
-.Dv TACT_FEATURE_OUTPUT_REPORT ;
-legacy TACT_CAP_* aliases cover the first six for source compatibility.
+.Dv TACT_FEATURE_OUTPUT_REPORT .
 Capabilities advertise implemented runtime behavior, not merely compiled code;
-query per-device output/record features with tact_device_features_get.
+capability flags report the selected backend, and per-device output/record
+features are queried with
+.Fn tact_device_features_get .
 .Bl -tag -width Ds
 .It Dv TACT_BACKEND_AUTO
 Request-only value.  Candidate order prioritizes current platform backends
@@ -1075,18 +1133,22 @@ reason.  Matches Generic Desktop/Consumer/digitizer HID collections, Carbon
 active-layout text with dead keys, IOHID kernel timestamps (mach time base
 conversion), and an Objective-C GameController gamepad adapter without
 haptics; unavailable timestamp conversion falls back to receipt.
-.It Dv TACT_BACKEND_FAKE
-Explicit-only deterministic test backend (never AUTO).  Caps: hotplug,
+.It Dv TACT_BACKEND_TEST
+Explicit-only deterministic test backend (never AUTO), compiled only when
+the test option is enabled.  Caps: hotplug,
 state-query, contacts, gestures, text, output, frame grouping, gamepad,
 active-layout text, LED/rumble/report.  Test helpers in
-.In tactus_fake.h
+.In tactus_test.h
 provide clock injection, command barriers, raw frame/typed event submission,
 resync configuration, and output inspection.
 .It Dv TACT_BACKEND_CUSTOM
-Explicit selection placeholder used by
-.Fn tact_create_registered
-for registered out-of-tree backends; its runtime capabilities and name come
-from the registered descriptor.  The backend interface owns its own state and
+Explicit selection for registered out-of-tree backends, opened with
+.Va backend = TACT_BACKEND_CUSTOM
+and
+.Va registered_name
+in
+.Vt tact_config ;
+its runtime capabilities and name come from the registered descriptor.  The backend interface owns its own state and
 mutates core state only through the
 .Vt tact_host
 callbacks.
@@ -1105,41 +1167,69 @@ and host callbacks.
 Tactus does not apply deadzones, acceleration, key bindings, or action names.
 Physical keyboard roles follow physical key identity; active-layout text is a
 separate optional TACT_EVENT_TEXT stream.  Output requests are queued
-asynchronously and accepted only for declared output IDs/kinds with valid
-sizes; completion/failure is observed through
+asynchronously in a fixed 32-entry queue with inline reports up to 64 bytes,
+accepted only for declared output IDs/kinds with valid sizes (nonzero
+report_size matching the payload), and rejected with -1 when full;
+completion/failure is observed through
 .Fn tact_statistics_get
 counters, and unsupported features are visible through capability bits and
-.Fn tact_features_get .
+.Fn tact_capabilities_get .
 .Sh THREADING
 .Bl -tag -width Ds
-.It Fn tact_create , Fn tact_create_ex , Fn tact_create_preferred , Fn tact_create_preferred_ex , Fn tact_create_registered , Fn tact_destroy
+.It Fn tact_config_default , Fn tact_open , Fn tact_close
 One owner thread, at startup/shutdown; do not race other calls on the same
-handle.  Registered backend tables must outlive handles created from them.
+handle.  Backend start callbacks may run on this owner thread during
+.Fn tact_open
+and stop callbacks during
+.Fn tact_close .
+Registered backend tables must outlive handles opened from them.
+Hook callbacks must be thread-safe and their user pointer must remain valid
+until handles are closed and all loaded snapshots are unloaded.
+.It Fn tact_wait_event
+Caller-driven handles only; strictly owner-thread only.  Backend wait, sync,
+flush, and output callbacks run on the calling thread, while start callbacks
+also run on the owner thread during
+.Fn tact_open
+and stop callbacks during
+.Fn tact_close .
+May be mixed with the drain consumer and
+.Fn tact_set_capture
+from another thread.  Not valid for handles with a dedicated input thread.
 .It Fn tact_set_capture
-One controller thread (usually main/window); wakes the input thread
+One controller thread (usually main/window); wakes the input thread (or a
+blocking
+.Fn tact_wait_event )
 asynchronously.  May run concurrently with a drain thread; repeated state is a
 no-op.
-.It Fn tact_drain , Fn tact_drain_timed
-Exactly one consumer thread at a time; the two functions may be mixed by that
+.It Fn tact_drain , Fn tact_poll_event , Fn tact_drain_timed
+Exactly one consumer thread at a time; these functions may be mixed by that
 consumer.  Allocation-free.
 .It Fn tact_load_devices , Fn tact_unload_devices
 Any thread while the handle lives; each snapshot is independently owned and
 may be read/unloaded without holding the handle.
-.It Fn tact_capabilities_get , Fn tact_features_get , Fn tact_device_features_get , Fn tact_dropped_count , Fn tact_statistics_get , Fn tact_backend_info_get , Fn tact_now_ns
-Safe from any thread.  Capability/backend-info pointers are borrowed until
-destroy; statistics output is copied.  Output request APIs are safe from one
-caller thread but not synchronized against destroy.
+.It Fn tact_capabilities_get , Fn tact_device_features_get , Fn tact_statistics_get , Fn tact_now_ns
+Safe from any thread.  Capability pointers are borrowed until
+.Fn tact_close ;
+statistics output is copied.  Output request APIs are safe from one caller
+thread but not synchronized against
+.Fn tact_close .
 .It Fn tact_register_backend , Fn tact_unregister_backend
 Thread-safe registry mutations; do not unregister while an ops table can be
 called by live handles (existing handles keep their entry alive, but the caller
-still owns ops/string lifetime).  Fake helpers and all backend callbacks run
+still owns ops/string lifetime).  Test helpers and all backend callbacks run
 on or synchronize with the input thread as documented in
 .In tactus_backend.h .
 .El
 .Pp
-Snapshots loaded before destroy remain valid.  Stop the consumer before
-destroying a handle.  Backend callbacks except wake/now_ns/stopping execute on
-the input thread; wake may run from any thread.
+Snapshots loaded before closure remain valid until unloaded (and may invoke the
+configured free hook after handle closure).  Stop the consumer before closing a
+handle.  Backend callbacks except wake/now_ns/stopping execute on the input
+thread, or on the owning caller thread during caller-driven
+.Fn tact_open ,
+.Fn tact_wait_event ,
+and
+.Fn tact_close ;
+wake may run from any thread.
 .Sh SEE ALSO
 .Xr tactus 3
 .Sh EXAMPLE
@@ -1149,27 +1239,31 @@ the input thread; wake may run from any thread.
 #include <tactus.h>
 
 int main(void) {
-    tact *input = tact_create(TACT_BACKEND_AUTO);
+    char error[256];
+    tact_config config = tact_config_default();
+    config.error = error;
+    config.error_capacity = sizeof error;
+    tact *input = tact_open(&config);
     if (!input) {
-        fputs("failed to allocate handle\\n", stderr);
+        fprintf(stderr, "tactus: %s\n", error);
         return 1;
     }
     const tact_capabilities *caps = tact_capabilities_get(input);
     if (!caps || caps->backend == TACT_BACKEND_NONE) {
-        fprintf(stderr, "no input backend: %s\\n",
+        fprintf(stderr, "no input backend: %s\n",
                 (caps && caps->unavailable_reason)
                     ? caps->unavailable_reason : "unavailable");
-        tact_destroy(input);
+        tact_close(input);
         return 1;
     }
     tact_device_list *devices = tact_load_devices(input);
     if (!devices) {
-        tact_destroy(input);
+        tact_close(input);
         return 1;
     }
     if (tact_set_capture(input, 1, 1) != 0) {
         tact_unload_devices(devices);
-        tact_destroy(input);
+        tact_close(input);
         return 1;
     }
     tact_event events[64];
@@ -1179,20 +1273,23 @@ int main(void) {
         for (size_t i = 0; i < n; ++i) {
             const tact_event *ev = &events[i];
             if (tact_event_is_device_added(ev)) {
-                printf("device %u added\\n", ev->device_id);
+                printf("device %u added\n", ev->device_id);
             } else if (tact_event_is_device_removed(ev)) {
-                printf("device %u removed\\n", ev->device_id);
+                printf("device %u removed\n", ev->device_id);
             } else if (ev->role == TACT_ROLE_GAMEPAD_SOUTH) {
-                printf("south button: %d\\n", ev->value);
+                printf("south button: %d\n", ev->value);
             } else if (tact_event_is_axis(ev) &&
                        ev->role == TACT_ROLE_GAMEPAD_LEFT_STICK_X) {
-                printf("left stick X: %d\\n", ev->value);
+                printf("left stick X: %d\n", ev->value);
             }
         }
     }
-    printf("dropped: %" PRIu64 "\\n", tact_dropped_count(input));
+    tact_statistics stats;
+    if (tact_statistics_get(input, &stats) == 0) {
+        printf("dropped: %" PRIu64 "\n", stats.dropped);
+    }
     tact_unload_devices(devices);
-    tact_destroy(input);
+    tact_close(input);
     return 0;
 }
 .Ed

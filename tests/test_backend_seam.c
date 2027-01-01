@@ -1,10 +1,10 @@
 /* SPDX-License-Identifier: MPL-2.0 */
-/* External integration test for the public deterministic fake seam. */
+/* External integration test for the public deterministic test seam. */
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
 #include <tactus.h>
-#include <tactus_fake.h>
+#include <tactus_test.h>
 
 static int failures = 0;
 #define TEST_FAIL(...) do { \
@@ -25,11 +25,15 @@ static void drain_all(tact *input, tact_event *out, size_t cap, size_t *count) {
 
 int main(void) {
     char error[256] = {0};
-    tact *input = tact_create_ex(TACT_BACKEND_FAKE, error, sizeof error);
+    tact_config config = tact_config_default();
+    config.backend = TACT_BACKEND_TEST;
+    config.error = error;
+    config.error_capacity = sizeof error;
+    tact *input = tact_open(&config);
     CHECK(input != NULL);
     if (!input) return 1;
     const tact_capabilities *caps = tact_capabilities_get(input);
-    CHECK(caps && caps->backend == TACT_BACKEND_FAKE);
+    CHECK(caps && caps->backend == TACT_BACKEND_TEST);
     CHECK(caps && (caps->flags & TACT_FEATURE_GAMEPAD) != 0);
     CHECK(caps && (caps->flags & TACT_FEATURE_GESTURES) != 0);
     tact_control_desc button = {0};
@@ -40,21 +44,21 @@ int main(void) {
     button.max_value = 1;
     button.neutral_value = 0;
     tact_device_desc device = {0};
-    device.name = "Public Fake Pad";
+    device.name = "Public Test Pad";
     device.controls = &button;
     device.control_count = 1;
     device.max_contacts = 1;
     uint32_t device_id = 0;
-    CHECK(tact_fake_add_device(input, &device, &device_id) == 0);
+    CHECK(tact_test_add_device(input, &device, &device_id) == 0);
     CHECK(device_id != 0);
     tact_frame_entry resync = {0};
     resync.control_id = 1;
     resync.value = 0;
-    CHECK(tact_fake_set_resync(input, device_id, &resync, 1) == 0);
+    CHECK(tact_test_set_resync(input, device_id, &resync, 1) == 0);
 
     /* Capture activation and synthetic resync are visible through the drain. */
     CHECK(tact_set_capture(input, 1, 1) == 0);
-    CHECK(tact_fake_barrier(input, 1000) == 0);
+    CHECK(tact_test_barrier(input, 1000) == 0);
     tact_event events[128];
     size_t count = 0;
     drain_all(input, events, 128, &count);
@@ -71,7 +75,7 @@ int main(void) {
     tact_frame_entry entry = {0};
     entry.control_id = 1;
     entry.value = 1;
-    CHECK(tact_fake_submit_frame(input, device_id, 0, 0, &entry, 1) == 0);
+    CHECK(tact_test_submit_frame(input, device_id, 0, 0, &entry, 1) == 0);
     const tact_contact_event contact = {
         .contact_id = 1,
         .phase = TACT_CONTACT_PHASE_BEGIN,
@@ -80,7 +84,7 @@ int main(void) {
         .y = 200,
         .pressure = 100,
     };
-    CHECK(tact_fake_submit_contact(input, device_id, 0, &contact) == 0);
+    CHECK(tact_test_submit_contact(input, device_id, 0, &contact) == 0);
     const tact_gesture_event gesture = {
         .kind = TACT_GESTURE_PINCH,
         .phase = TACT_GESTURE_PHASE_UPDATE,
@@ -88,9 +92,9 @@ int main(void) {
         .scale = TACT_AXIS_FULL_SCALE,
         .rotation = 500,
     };
-    CHECK(tact_fake_submit_gesture(input, device_id, 0, &gesture) == 0);
-    CHECK(tact_fake_submit_text(input, device_id, 0, 'A') == 0);
-    CHECK(tact_fake_barrier(input, 1000) == 0);
+    CHECK(tact_test_submit_gesture(input, device_id, 0, &gesture) == 0);
+    CHECK(tact_test_submit_text(input, device_id, 0, 'A') == 0);
+    CHECK(tact_test_barrier(input, 1000) == 0);
     drain_all(input, events, 128, &count);
     int saw_button = 0, saw_contact = 0, saw_gesture = 0, saw_text = 0;
     for (size_t i = 0; i < count; ++i) {
@@ -112,29 +116,34 @@ int main(void) {
     with_output.outputs = &output;
     with_output.output_count = 1;
     uint32_t second_id = 0;
-    CHECK(tact_fake_add_device(input, &with_output, &second_id) == 0);
+    CHECK(tact_test_add_device(input, &with_output, &second_id) == 0);
     CHECK(tact_set_output(input, second_id, 1, 1) == 0);
-    CHECK(tact_fake_barrier(input, 1000) == 0);
+    CHECK(tact_test_barrier(input, 1000) == 0);
     uint32_t out_device = 0, out_id = 0;
     int32_t value = 0;
-    CHECK(tact_fake_last_output(input, &out_device, &out_id, &value,
+    CHECK(tact_test_last_output(input, &out_device, &out_id, &value,
                                 NULL, NULL, NULL) == 0);
     CHECK(out_device == second_id && out_id == 1 && value == 1);
 
-    tact_fake_resume(input);
-    CHECK(tact_fake_submit_frame(input, device_id, 0, 0, &entry, 1) == 0);
-    CHECK(tact_fake_remove_device(input, device_id) == 0);
-    CHECK(tact_fake_barrier(input, 1000) == 0);
+    tact_test_pause(input);
+    CHECK(tact_test_barrier(input, 20) == -1);
+    tact_test_resume(input);
+    CHECK(tact_test_barrier(input, 1000) == 0);
+
+    tact_test_resume(input);
+    CHECK(tact_test_submit_frame(input, device_id, 0, 0, &entry, 1) == 0);
+    CHECK(tact_test_remove_device(input, device_id) == 0);
+    CHECK(tact_test_barrier(input, 1000) == 0);
     CHECK(tact_set_capture(input, 1, 1) == 0);
     CHECK(tact_set_output(input, 999, 1, 1) == -1);
-    CHECK(tact_fake_add_device(input, NULL, NULL) == -1);
+    CHECK(tact_test_add_device(input, NULL, NULL) == -1);
 
-    tact_fake_resume(input);
-    tact_destroy(input);
+    tact_test_resume(input);
+    tact_close(input);
     if (failures) {
-        fprintf(stderr, "test_fake_public: %d failure(s)\n", failures);
+        fprintf(stderr, "test_backend_seam: %d failure(s)\n", failures);
         return 1;
     }
-    puts("test_fake_public: ok");
+    puts("test_backend_seam: ok");
     return 0;
 }

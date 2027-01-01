@@ -70,19 +70,24 @@ static void wait_signal(wait_state *s) {
 #endif
 }
 
-static void wait_sleep(wait_state *s) {
+static void wait_sleep_ms(wait_state *s, uint32_t timeout_ms) {
 #ifdef _WIN32
-    SleepConditionVariableCS(&s->cond, &s->lock, 100);
+    SleepConditionVariableCS(&s->cond, &s->lock, timeout_ms);
 #else
     struct timespec ts;
     clock_gettime(CLOCK_REALTIME, &ts);
-    ts.tv_nsec += 100000000;
-    if (ts.tv_nsec >= 1000000000) {
+    ts.tv_sec += (time_t)(timeout_ms / 1000u);
+    ts.tv_nsec += (long)(timeout_ms % 1000u) * 1000000L;
+    if (ts.tv_nsec >= 1000000000L) {
         ts.tv_sec += 1;
-        ts.tv_nsec -= 1000000000;
+        ts.tv_nsec -= 1000000000L;
     }
-    pthread_cond_timedwait(&s->cond, &s->lock, &ts);
+    (void)pthread_cond_timedwait(&s->cond, &s->lock, &ts);
 #endif
+}
+
+static void wait_sleep(wait_state *s) {
+    wait_sleep_ms(s, 100);
 }
 
 static void sleep_ms(unsigned ms) {
@@ -132,10 +137,13 @@ static const tact_output_desc custom_outputs[] = {
     },
 };
 
+static const tact_host *active_host;
+
 static int custom_start(
     const tact_host *host, void **out_state, char *error, size_t error_cap) {
     if (!host || host->abi_version != TACT_BACKEND_ABI_VERSION ||
-        !host->register_device || !host->submit_frame) {
+        !host->register_device || !host->submit_frame ||
+        !host->append_diagnostic) {
         snprintf(error, error_cap, "bad host table");
         return -1;
     }
@@ -170,6 +178,8 @@ static int custom_start(
         free(s);
         return -1;
     }
+    host->append_diagnostic(host->user_data, "custom startup note");
+    active_host = host;
     *out_state = s;
     return 0;
 }
@@ -177,6 +187,7 @@ static int custom_start(
 static void custom_stop(void *state) {
     wait_state *s = (wait_state *)state;
     if (!s) return;
+    if (active_host == s->host) active_host = NULL;
 #ifdef _WIN32
     DeleteCriticalSection(&s->lock);
 #else
@@ -195,13 +206,61 @@ static void custom_wake(void *state) {
     wait_unlock(s);
 }
 
-static void custom_wait(void *state) {
+static void custom_wait(void *state, int timeout_ms) {
     wait_state *s = (wait_state *)state;
     if (!s) return;
     wait_lock(s);
+#ifdef _WIN32
+    const ULONGLONG deadline = timeout_ms < 0
+        ? 0 : GetTickCount64() + (ULONGLONG)timeout_ms;
     while (!s->woken && !s->host->stopping(s->host->user_data)) {
-        wait_sleep(s);
+        if (timeout_ms < 0) {
+            wait_sleep(s);
+        } else if (timeout_ms == 0) {
+            break;
+        } else {
+            const ULONGLONG now = GetTickCount64();
+            if (now >= deadline) break;
+            const ULONGLONG remaining = deadline - now;
+            wait_sleep_ms(s, remaining > 100 ? 100u : (uint32_t)remaining);
+        }
     }
+#else
+    struct timespec deadline;
+    if (timeout_ms >= 0) {
+        clock_gettime(CLOCK_REALTIME, &deadline);
+        deadline.tv_sec += (time_t)(timeout_ms / 1000);
+        deadline.tv_nsec += (long)(timeout_ms % 1000) * 1000000L;
+        if (deadline.tv_nsec >= 1000000000L) {
+            deadline.tv_sec += 1;
+            deadline.tv_nsec -= 1000000000L;
+        }
+    }
+    while (!s->woken && !s->host->stopping(s->host->user_data)) {
+        if (timeout_ms < 0) {
+            wait_sleep(s);
+        } else if (timeout_ms == 0) {
+            break;
+        } else {
+            struct timespec now;
+            clock_gettime(CLOCK_REALTIME, &now);
+            if (now.tv_sec > deadline.tv_sec ||
+                (now.tv_sec == deadline.tv_sec &&
+                 now.tv_nsec >= deadline.tv_nsec)) {
+                break;
+            }
+            const int64_t remaining_ns =
+                ((int64_t)deadline.tv_sec - (int64_t)now.tv_sec) * 1000000000LL +
+                ((int64_t)deadline.tv_nsec - (int64_t)now.tv_nsec);
+            uint32_t wait_ms = 100;
+            if (remaining_ns < (int64_t)wait_ms * 1000000LL) {
+                wait_ms = (uint32_t)((remaining_ns + 999999LL) / 1000000LL);
+                if (wait_ms == 0) wait_ms = 1;
+            }
+            wait_sleep_ms(s, wait_ms);
+        }
+    }
+#endif
     s->woken = 0;
     wait_unlock(s);
 }
@@ -234,8 +293,8 @@ static int custom_output_report(
 static const tact_backend_ops custom_ops = {
     .abi_version = TACT_BACKEND_ABI_VERSION,
     .name = "external-test-ops",
-    .flags = TACT_CAP_HOTPLUG | TACT_CAP_CONTACTS | TACT_CAP_TEXT |
-             TACT_CAP_OUTPUT | TACT_FEATURE_FRAME_GROUPING |
+    .flags = TACT_FEATURE_HOTPLUG | TACT_FEATURE_CONTACTS | TACT_FEATURE_TEXT |
+             TACT_FEATURE_OUTPUT | TACT_FEATURE_FRAME_GROUPING |
              TACT_FEATURE_GAMEPAD | TACT_FEATURE_OUTPUT_LED |
              TACT_FEATURE_OUTPUT_RUMBLE | TACT_FEATURE_OUTPUT_REPORT,
     .start = custom_start,
@@ -258,7 +317,7 @@ static int failing_start(
 static const tact_backend_ops failing_ops = {
     .abi_version = TACT_BACKEND_ABI_VERSION,
     .name = "failing-ops",
-    .flags = TACT_CAP_HOTPLUG,
+    .flags = TACT_FEATURE_HOTPLUG,
     .start = failing_start,
     .stop = custom_stop,
     .wake = custom_wake,
@@ -286,7 +345,12 @@ static int test_external_backend(void) {
     CHECK(tact_register_backend(&desc) == -1); /* duplicate */
 
     char error[256] = {0};
-    tact *input = tact_create_registered("external-pad", error, sizeof error);
+    tact_config config = tact_config_default();
+    config.backend = TACT_BACKEND_CUSTOM;
+    config.registered_name = "external-pad";
+    config.error = error;
+    config.error_capacity = sizeof error;
+    tact *input = tact_open(&config);
     CHECK(input != NULL);
     if (!input) return failures != 0;
     const tact_capabilities *caps = tact_capabilities_get(input);
@@ -299,7 +363,13 @@ static int test_external_backend(void) {
         CHECK((caps->flags & TACT_FEATURE_OUTPUT_LED) != 0);
         CHECK((caps->flags & TACT_FEATURE_OUTPUT_RUMBLE) != 0);
         CHECK(caps->compiled_features & TACT_FEATURE_GAMEPAD);
+        CHECK(strstr(caps->diagnostics, "custom startup note") != NULL);
     }
+    CHECK(active_host != NULL);
+    if (active_host) {
+        active_host->append_diagnostic(active_host->user_data, "late note");
+    }
+    CHECK(caps && strstr(caps->diagnostics, "late note") == NULL);
 
     tact_device_list *devices = tact_load_devices(input);
     CHECK(devices != NULL && devices->count == 1);
@@ -320,16 +390,9 @@ static int test_external_backend(void) {
     }
     if (devices) tact_unload_devices(devices);
 
-    tact_feature_status status;
-    CHECK(tact_features_get(
-              input, TACT_FEATURE_GAMEPAD | TACT_FEATURE_OUTPUT_LED,
-              &status) == 0);
-    CHECK((status.available & TACT_FEATURE_GAMEPAD) != 0);
-    CHECK((status.device_features & TACT_FEATURE_GAMEPAD) != 0);
-    CHECK(status.unavailable_reason == NULL);
-    CHECK(tact_features_get(
-              input, TACT_FEATURE_GESTURES, &status) == 0);
-    CHECK(status.unavailable_reason != NULL);
+    CHECK(caps && (caps->flags & TACT_FEATURE_GAMEPAD) != 0);
+    CHECK(caps && (caps->flags & TACT_FEATURE_OUTPUT_LED) != 0);
+    CHECK(caps && (caps->flags & TACT_FEATURE_GESTURES) == 0);
 
     const uint32_t device_id = 1;
     CHECK(tact_set_output(input, device_id, 1, 200) == 0);
@@ -349,9 +412,7 @@ static int test_external_backend(void) {
     CHECK(stats.output_attempts == 4);
     CHECK(stats.output_failures == 1);
     CHECK(stats.last_output_error == -7);
-    const tact_capabilities *caps_before = tact_capabilities_get(input);
-    (void)caps_before;
-    tact_destroy(input);
+    tact_close(input);
 
     /* An explicit failing registered backend returns NULL with a diagnosis. */
     const tact_backend_desc fail_desc = {
@@ -361,10 +422,13 @@ static int test_external_backend(void) {
     };
     CHECK(tact_register_backend(&fail_desc) == 0);
     error[0] = '\0';
-    CHECK(tact_create_registered("external-fail", error, sizeof error) == NULL);
+    config.registered_name = "external-fail";
+    CHECK(tact_open(&config) == NULL);
     CHECK(strstr(error, "deliberate external failure") != NULL);
-    CHECK(tact_create_registered("missing-backend", error, sizeof error) == NULL);
-    CHECK(tact_create(TACT_BACKEND_CUSTOM) == NULL);
+    config.registered_name = "missing-backend";
+    CHECK(tact_open(&config) == NULL);
+    config.registered_name = NULL;
+    CHECK(tact_open(&config) == NULL);
 
     /* AUTO traverses registered priority entries and reports failed attempts. */
     const tact_backend_desc auto_fail = {
@@ -373,30 +437,34 @@ static int test_external_backend(void) {
         .ops = &failing_ops,
     };
     CHECK(tact_register_backend(&auto_fail) == 0);
-    tact *automatic = tact_create(TACT_BACKEND_AUTO);
+    tact *automatic = tact_open(NULL);
     CHECK(automatic != NULL);
     if (automatic) {
-        tact_backend_info info;
-        CHECK(tact_backend_info_get(automatic, &info) == 0);
-        CHECK(info.requested == TACT_BACKEND_AUTO);
-        CHECK(info.fallback_attempts >= 1);
-        CHECK(strstr(info.diagnostics, "auto-fail") != NULL);
-        CHECK(strstr(info.diagnostics, "deliberate external failure") != NULL);
-        /* The higher-priority custom backend succeeds after auto-fail. */
-        CHECK(info.backend == TACT_BACKEND_CUSTOM);
-        CHECK(strcmp(info.backend_name, "external-pad") == 0);
-        tact_destroy(automatic);
+        const tact_capabilities *info = tact_capabilities_get(automatic);
+        CHECK(info != NULL);
+        if (info) {
+            CHECK(info->requested == TACT_BACKEND_AUTO);
+            CHECK(info->fallback_attempts >= 1);
+            CHECK(strstr(info->diagnostics, "auto-fail") != NULL);
+            CHECK(strstr(info->diagnostics,
+                         "deliberate external failure") != NULL);
+            /* The higher-priority custom backend succeeds after auto-fail. */
+            CHECK(info->backend == TACT_BACKEND_CUSTOM);
+            CHECK(strcmp(info->backend_name, "external-pad") == 0);
+        }
+        tact_close(automatic);
     }
 
     /* Existing handles remain valid after unregistering the name. */
-    tact *old = tact_create_registered("external-pad", error, sizeof error);
+    config.registered_name = "external-pad";
+    tact *old = tact_open(&config);
     CHECK(old != NULL);
     CHECK(tact_unregister_backend("external-pad") == 0);
     if (old) {
         const tact_capabilities *old_caps = tact_capabilities_get(old);
         CHECK(old_caps && strcmp(old_caps->backend_name, "external-pad") == 0);
-        CHECK(tact_create_registered("external-pad", error, sizeof error) == NULL);
-        tact_destroy(old);
+        CHECK(tact_open(&config) == NULL);
+        tact_close(old);
     }
     CHECK(tact_unregister_backend("auto-fail") == 0);
     CHECK(tact_unregister_backend("external-fail") == 0);

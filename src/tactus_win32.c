@@ -120,10 +120,12 @@ void win32_flush(void *state) {
     memset(st->key_state, 0, sizeof(st->key_state));
 }
 
-void win32_wait(void *state) {
+void win32_wait(void *state, int timeout_ms) {
     win32_state *st = (win32_state *)state;
     if (!st || !st->wake_event) return;
     const tact_host *host = st->host;
+    const int finite = timeout_ms >= 0;
+    const ULONGLONG start = GetTickCount64();
     for (;;) {
         if (tactus_backend_stopping(st->host)) return;
         if (st->xinput_get_state) {
@@ -132,15 +134,27 @@ void win32_wait(void *state) {
         if (st->winrt_factory) {
             (void)win32_winrt_sync(host, st);
         }
+        const int periodic = st->xinput_get_state || st->winrt_factory ||
+            win32_any_xinput_rumble(st);
+        DWORD timeout = periodic ? 8u : INFINITE;
+        if (finite) {
+            const ULONGLONG elapsed = GetTickCount64() - start;
+            if (elapsed >= timeout_ms) return;
+            const ULONGLONG remaining = (ULONGLONG)timeout_ms - elapsed;
+            timeout = remaining < (ULONGLONG)timeout
+                ? (DWORD)remaining : timeout;
+        }
         const HANDLE handles[1] = { st->wake_event };
-        const DWORD timeout = (st->xinput_get_state || st->winrt_factory ||
-                               win32_any_xinput_rumble(st)) ? 8u : INFINITE;
         const DWORD wait = MsgWaitForMultipleObjectsEx(
             1, handles, timeout, QS_ALLINPUT,
             MWMO_INPUTAVAILABLE);
         if (tactus_backend_stopping(st->host)) return;
         if (wait == WAIT_OBJECT_0) return;
-        if (wait == WAIT_TIMEOUT) return;
+        if (wait == WAIT_TIMEOUT) {
+            if (!finite) return;
+            if (GetTickCount64() - start >= timeout_ms) return;
+            continue;
+        }
         if (wait == WAIT_OBJECT_0 + 1) {
             MSG message;
             while (PeekMessageW(&message, NULL, 0, 0, PM_REMOVE)) {
@@ -241,8 +255,8 @@ fail:
 const tact_backend_ops tactus_win32_ops = {
     .abi_version = TACT_BACKEND_ABI_VERSION,
     .name = "win32-raw-input",
-    .flags = TACT_CAP_HOTPLUG | TACT_CAP_CONTACTS |
-        TACT_CAP_TEXT | TACT_CAP_OUTPUT |
+    .flags = TACT_FEATURE_HOTPLUG | TACT_FEATURE_CONTACTS |
+        TACT_FEATURE_TEXT | TACT_FEATURE_OUTPUT |
         TACT_FEATURE_FRAME_GROUPING | TACT_FEATURE_GAMEPAD |
         TACT_FEATURE_ACTIVE_LAYOUT_TEXT | TACT_FEATURE_OUTPUT_LED |
         TACT_FEATURE_OUTPUT_RUMBLE | TACT_FEATURE_OUTPUT_REPORT,

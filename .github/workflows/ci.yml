@@ -49,6 +49,56 @@ jobs:
         run: |
           rm -rf "$RUNNER_TEMP/tactus-prefix"
           tools/install_smoke.sh build "$RUNNER_TEMP/tactus-prefix" "$PWD"
+      - name: Check static archive size
+        if: matrix.build_type == 'Release' && matrix.linking == 'static'
+        run: |
+          size=$(wc -c < build/libtactus.a)
+          echo "libtactus.a: $size bytes"
+          test "$size" -le 524288
+
+  linux-options:
+    name: Linux CMake options (${{ matrix.name }})
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: test on, custom on
+            cmake_args: -DTACTUS_ENABLE_TEST_BACKEND=ON -DTACTUS_ENABLE_CUSTOM_BACKEND=ON
+            test_header: present
+          - name: test off, custom off
+            cmake_args: -DTACTUS_ENABLE_TEST_BACKEND=OFF -DTACTUS_ENABLE_CUSTOM_BACKEND=OFF
+            test_header: absent
+          - name: backendless with test
+            cmake_args: -DTACTUS_ENABLE_EVDEV=OFF -DTACTUS_ENABLE_X11=OFF -DTACTUS_ENABLE_WAYLAND=OFF -DTACTUS_ENABLE_TEST_BACKEND=ON
+            test_header: present
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            cmake ninja-build gcc pkg-config python3
+      - name: Configure
+        run: |
+          cmake -S . -B build -G Ninja \
+            -DCMAKE_BUILD_TYPE=Debug \
+            ${{ matrix.cmake_args }} \
+            -DTACTUS_BUILD_TESTS=ON \
+            -DTACTUS_BUILD_FUZZ=ON \
+            -DTACTUS_BUILD_BENCH=ON
+      - name: Build
+        run: cmake --build build
+      - name: Test
+        run: ctest --test-dir build --output-on-failure -E test_install_smoke
+      - name: Check installed optional test header
+        run: |
+          cmake --install build --prefix "$RUNNER_TEMP/tactus-prefix"
+          if [ "${{ matrix.test_header }}" = present ]; then
+            test -f "$RUNNER_TEMP/tactus-prefix/include/tactus_test.h"
+          else
+            test ! -e "$RUNNER_TEMP/tactus-prefix/include/tactus_test.h"
+          fi
 
   linux-zig:
     name: Linux Zig build/tests/install
@@ -71,8 +121,10 @@ jobs:
           test -f zig-install/lib/libtactus.a
           test -f zig-install/include/tactus.h
           test -f zig-install/include/tactus_backend.h
-          test -f zig-install/include/tactus_fake.h
+          test ! -e zig-install/include/tactus_test.h
           test -f zig-install/share/man/man3/tactus.3
+          zig build install -DTACTUS_ENABLE_TEST_BACKEND=true --prefix zig-test-install
+          test -f zig-test-install/include/tactus_test.h
 
   sanitizers:
     name: Linux ${{ matrix.sanitizer }}

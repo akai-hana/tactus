@@ -16,6 +16,7 @@ const ManifestBackend = struct {
 
 const Manifest = struct {
     core: [core_count][]const u8,
+    optional: [optional_count][]const u8,
     backends: [backend_count]ManifestBackend,
 };
 
@@ -31,12 +32,15 @@ fn countPrefix(comptime prefix: []const u8) usize {
 
 const core_count = countPrefix("core|");
 const backend_count = countPrefix("backend|");
+const optional_count = countPrefix("optional|");
 
 fn parseManifest() Manifest {
     @setEvalBranchQuota(100000);
     comptime var core_buf: [core_count][]const u8 = undefined;
     comptime var backend_buf: [backend_count]ManifestBackend = undefined;
+    comptime var optional_buf: [optional_count][]const u8 = undefined;
     comptime var core_n: usize = 0;
+    comptime var optional_n: usize = 0;
     comptime var backend_n: usize = 0;
     comptime var lines = std.mem.splitScalar(u8, manifest, '\n');
     comptime while (lines.next()) |line| {
@@ -46,6 +50,12 @@ fn parseManifest() Manifest {
             _ = parts.next();
             core_buf[core_n] = parts.next().?;
             core_n += 1;
+        } else if (std.mem.startsWith(u8, line, "optional|")) {
+            var parts = std.mem.splitScalar(u8, line, '|');
+            _ = parts.next();
+            _ = parts.next();
+            optional_buf[optional_n] = parts.next().?;
+            optional_n += 1;
         } else if (std.mem.startsWith(u8, line, "backend|")) {
             var parts = std.mem.splitScalar(u8, line, '|');
             _ = parts.next();
@@ -61,7 +71,7 @@ fn parseManifest() Manifest {
             backend_n += 1;
         }
     };
-    return .{ .core = core_buf, .backends = backend_buf };
+    return .{ .core = core_buf, .optional = optional_buf, .backends = backend_buf };
 }
 
 const manifest_data = parseManifest();
@@ -72,6 +82,8 @@ const BackendOptions = struct {
     evdev: bool = true,
     win32: bool = true,
     macos: bool = true,
+    test_backend: bool = false,
+    custom: bool = true,
 };
 
 fn pkgConfigAtLeast(
@@ -222,8 +234,14 @@ fn addCExecutable(
     if (test_hooks) {
         executable.root_module.addCMacro("TACTUS_ENABLE_TEST_HOOKS", "1");
     }
+    executable.root_module.addCMacro("TACTUS_ENABLE_TEST_BACKEND", "1");
+    executable.root_module.addCMacro("TACTUS_ENABLE_CUSTOM_BACKEND", "1");
     executable.root_module.addCSourceFiles(.{
         .files = &manifest_data.core,
+        .flags = c_flags,
+    });
+    executable.root_module.addCSourceFiles(.{
+        .files = &manifest_data.optional,
         .flags = c_flags,
     });
     executable.root_module.addCSourceFiles(.{
@@ -275,6 +293,16 @@ pub fn build(b: *std.Build) void {
             "TACTUS_ENABLE_MACOS",
             "Build the macOS IOHID backend (macOS, default: true)",
         ) orelse true,
+        .test_backend = b.option(
+            bool,
+            "TACTUS_ENABLE_TEST_BACKEND",
+            "Build the optional test backend into the installed library (default: false)",
+        ) orelse false,
+        .custom = b.option(
+            bool,
+            "TACTUS_ENABLE_CUSTOM_BACKEND",
+            "Enable runtime custom backend registration in the installed library (default: true)",
+        ) orelse true,
     };
 
     // Zig 0.17 removed @cImport; translate the main public header for Zig
@@ -295,7 +323,10 @@ pub fn build(b: *std.Build) void {
     });
     mod.addImport("tactus_c", c_mod);
     mod.addIncludePath(b.path("include"));
+    mod.addCMacro("TACTUS_ENABLE_TEST_BACKEND", "1");
+    mod.addCMacro("TACTUS_ENABLE_CUSTOM_BACKEND", "1");
     mod.addCSourceFiles(.{ .files = &manifest_data.core, .flags = c_flags });
+    mod.addCSourceFiles(.{ .files = &manifest_data.optional, .flags = c_flags });
     addPlatformBackends(b, target, mod, backend_options);
 
     // Static C library for CMake-less C consumers. Zig installation is
@@ -307,7 +338,14 @@ pub fn build(b: *std.Build) void {
         .link_libc = true,
     });
     lib_mod.addIncludePath(b.path("include"));
+    if (backend_options.custom) {
+        lib_mod.addCMacro("TACTUS_ENABLE_CUSTOM_BACKEND", "1");
+    }
     lib_mod.addCSourceFiles(.{ .files = &manifest_data.core, .flags = c_flags });
+    if (backend_options.test_backend) {
+        lib_mod.addCMacro("TACTUS_ENABLE_TEST_BACKEND", "1");
+        lib_mod.addCSourceFiles(.{ .files = &manifest_data.optional, .flags = c_flags });
+    }
     addPlatformBackends(b, target, lib_mod, backend_options);
     const lib = b.addLibrary(.{
         .name = "tactus",
@@ -318,9 +356,11 @@ pub fn build(b: *std.Build) void {
     for ([_][]const u8{
         "tactus.h",
         "tactus_backend.h",
-        "tactus_fake.h",
     }) |header| {
         lib.installHeader(b.path(b.fmt("include/{s}", .{header})), header);
+    }
+    if (backend_options.test_backend) {
+        lib.installHeader(b.path("include/tactus_test.h"), "tactus_test.h");
     }
     b.installDirectory(.{
         .source_dir = b.path("man"),
@@ -354,16 +394,16 @@ pub fn build(b: *std.Build) void {
     test_step.dependOn(&run_zig_tests.step);
     test_step.dependOn(&run_c_tests.step);
 
-    const test_fake_public = addCExecutable(
+    const test_backend_seam = addCExecutable(
         b,
         target,
         optimize,
-        "test_fake_public",
-        &[_][]const u8{"tests/test_fake_public.c"},
+        "test_backend_seam",
+        &[_][]const u8{"tests/test_backend_seam.c"},
         backend_options,
         false,
     );
-    test_step.dependOn(&b.addRunArtifact(test_fake_public).step);
+    test_step.dependOn(&b.addRunArtifact(test_backend_seam).step);
 
     const test_custom_backend = addCExecutable(
         b,

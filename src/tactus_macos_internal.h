@@ -290,7 +290,7 @@ int macos_start( const tact_host *host, void **state, char *err, size_t err_cap)
 void macos_stop(void *state);
 void macos_wake(void *state);
 void macos_flush(void *state);
-void macos_wait(void *state);
+void macos_wait(void *state, int timeout_ms);
 macos_hid_device *macos_find_hid_by_device_id( macos_state *st, uint32_t device_id);
 int macos_output_scalar( void *state, uint32_t device_id, uint32_t output_id, int32_t value);
 int macos_output_report( void *state, uint32_t device_id, uint32_t output_id, const uint8_t *data, size_t size);

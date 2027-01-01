@@ -73,11 +73,9 @@ def main(argv: list[str]) -> int:
         print(f"error: shared library not found: {library}", file=sys.stderr)
         return 2
     if header.is_dir():
-        headers = sorted(header.glob("tactus*.h"))
+        headers = sorted(header.glob("tactus.h")) or sorted(header.glob("tactus*.h"))
     elif header.is_file():
-        headers = sorted(header.parent.glob("tactus*.h"))
-        if header not in headers:
-            headers.append(header)
+        headers = [header]
     else:
         headers = []
     if not headers:

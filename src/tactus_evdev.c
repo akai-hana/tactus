@@ -288,10 +288,12 @@ int evdev_read_device(
     }
 }
 
-void evdev_wait(void *state) {
+void evdev_wait(void *state, int timeout_ms) {
     evdev_state *st = (evdev_state *)state;
     if (!st) return;
 
+    tactus_linux_poll_deadline deadline;
+    tactus_linux_poll_deadline_init(&deadline, timeout_ms);
     for (;;) {
         if (tactus_backend_stopping(st->host)) return;
         if (evdev_take_wake(st)) return;
@@ -314,12 +316,13 @@ void evdev_wait(void *state) {
             nfds++;
         }
 
-        const int rc = poll(st->pollfds, nfds, -1);
+        const int timeout = tactus_linux_poll_timeout(&deadline);
+        const int rc = poll(st->pollfds, nfds, timeout);
         if (rc < 0) {
             if (errno == EINTR) continue;
             return;
         }
-        if (rc == 0) continue;
+        if (rc == 0) return;
 
         if ((st->pollfds[0].revents & POLLIN) != 0) {
             evdev_drain_wake(st);
@@ -414,8 +417,8 @@ int evdev_rumble(
 const tact_backend_ops tactus_evdev_ops = {
     .abi_version = TACT_BACKEND_ABI_VERSION,
     .name = "linux-evdev",
-    .flags = TACT_CAP_HOTPLUG | TACT_CAP_STATE_QUERY |
-        TACT_CAP_CONTACTS | TACT_CAP_OUTPUT |
+    .flags = TACT_FEATURE_HOTPLUG | TACT_FEATURE_STATE_QUERY |
+        TACT_FEATURE_CONTACTS | TACT_FEATURE_OUTPUT |
         TACT_FEATURE_FRAME_GROUPING | TACT_FEATURE_GAMEPAD |
         TACT_FEATURE_OUTPUT_LED | TACT_FEATURE_OUTPUT_RUMBLE,
     .start = evdev_start,

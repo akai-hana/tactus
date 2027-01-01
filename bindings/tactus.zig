@@ -31,8 +31,11 @@ pub const DeviceList = c.tact_device_list;
 pub const TimestampSource = c.tact_timestamp_source;
 pub const EventTime = c.tact_event_time;
 pub const Statistics = c.tact_statistics;
-pub const BackendInfo = c.tact_backend_info;
-pub const FeatureStatus = c.tact_feature_status;
+pub const AllocFn = c.tact_alloc_fn;
+pub const FreeFn = c.tact_free_fn;
+pub const ClockNsFn = c.tact_clock_ns_fn;
+pub const Hooks = c.tact_hooks;
+pub const Config = c.tact_config;
 pub const BackendOps = c.tact_backend_ops;
 pub const BackendDesc = c.tact_backend_desc;
 pub const Host = c.tact_host;
@@ -48,7 +51,7 @@ pub const backend_x11_xi2: Backend = c.TACT_BACKEND_X11_XI2;
 pub const backend_evdev: Backend = c.TACT_BACKEND_EVDEV;
 pub const backend_win32: Backend = c.TACT_BACKEND_WIN32;
 pub const backend_macos_hid: Backend = c.TACT_BACKEND_MACOS_HID;
-pub const backend_fake: Backend = c.TACT_BACKEND_FAKE;
+pub const backend_test: Backend = c.TACT_BACKEND_TEST;
 pub const backend_wayland: Backend = c.TACT_BACKEND_WAYLAND;
 pub const backend_custom: Backend = c.TACT_BACKEND_CUSTOM;
 
@@ -67,13 +70,6 @@ pub const timestamp_source_receipt: TimestampSource = c.TACT_TIMESTAMP_RECEIPT;
 pub const timestamp_source_os_server: TimestampSource = c.TACT_TIMESTAMP_OS_SERVER;
 pub const timestamp_source_kernel: TimestampSource = c.TACT_TIMESTAMP_KERNEL;
 pub const timestamp_source_hardware: TimestampSource = c.TACT_TIMESTAMP_HARDWARE;
-
-pub const cap_hotplug = c.TACT_CAP_HOTPLUG;
-pub const cap_state_query = c.TACT_CAP_STATE_QUERY;
-pub const cap_contacts = c.TACT_CAP_CONTACTS;
-pub const cap_gestures = c.TACT_CAP_GESTURES;
-pub const cap_text = c.TACT_CAP_TEXT;
-pub const cap_output = c.TACT_CAP_OUTPUT;
 
 pub const feature_hotplug = c.TACT_FEATURE_HOTPLUG;
 pub const feature_state_query = c.TACT_FEATURE_STATE_QUERY;
@@ -344,16 +340,32 @@ pub fn eventIsText(event: *const Event) bool {
     return c.tact_event_is_text(event) != 0;
 }
 
-/// Create and start an input handle. Returns null for invalid/unsupported
-/// explicit backend requests or allocation/thread-start failure.
-pub fn create(requested: Backend) ?*Handle {
-    return c.tact_create(requested);
+/// Default handle configuration (AUTO backend, default ring capacity).
+pub fn configDefault() Config {
+    return c.tact_config_default();
 }
 
-/// Create a handle and return a NUL-terminated diagnosis on failure.
+/// Open and start a handle from configuration. Returns null on failure.
+pub fn open(config: ?*const Config) ?*Handle {
+    return c.tact_open(config);
+}
+
+/// Open a handle selecting one backend with the default configuration.
+pub fn create(requested: Backend) ?*Handle {
+    var config = configDefault();
+    config.backend = requested;
+    return open(&config);
+}
+
+/// Open a handle and receive a NUL-terminated diagnosis on failure.
 pub fn createWithError(requested: Backend, error_buf: []u8) ?*Handle {
-    if (error_buf.len == 0) return c.tact_create_ex(requested, null, 0);
-    return c.tact_create_ex(requested, @ptrCast(error_buf.ptr), error_buf.len);
+    var config = configDefault();
+    config.backend = requested;
+    if (error_buf.len > 0) {
+        config.@"error" = @ptrCast(error_buf.ptr);
+        config.error_capacity = error_buf.len;
+    }
+    return open(&config);
 }
 
 /// Register an out-of-tree backend descriptor defined with <tactus_backend.h>.
@@ -365,17 +377,16 @@ pub fn unregisterBackend(name: [*:0]const u8) bool {
     return c.tact_unregister_backend(name) == 0;
 }
 
-/// Create a handle by registered backend name.
+/// Open a handle by registered custom backend name.
 pub fn createRegistered(name: [*:0]const u8, error_buf: []u8) ?*Handle {
-    if (error_buf.len == 0) return c.tact_create_registered(name, null, 0);
-    return c.tact_create_registered(name, @ptrCast(error_buf.ptr), error_buf.len);
-}
-
-/// Query compiled/available/current-device feature support.
-pub fn features(input: *const Handle, requested: u32) ?FeatureStatus {
-    var status: FeatureStatus = undefined;
-    if (c.tact_features_get(input, requested, &status) != 0) return null;
-    return status;
+    var config = configDefault();
+    config.backend = backend_custom;
+    config.registered_name = name;
+    if (error_buf.len > 0) {
+        config.@"error" = @ptrCast(error_buf.ptr);
+        config.error_capacity = error_buf.len;
+    }
+    return open(&config);
 }
 
 /// Feature bits present in a loaded device snapshot.
@@ -384,17 +395,22 @@ pub fn deviceFeatures(device: *const DeviceInfo) u32 {
 }
 
 /// Try explicit backends in order, falling back on initialization failure.
-/// Returns null for an empty list, invalid entries, or invalid arguments.
+/// Empty lists use normal AUTO selection.
 pub fn createPreferred(candidates: []const Backend) ?*Handle {
-    if (candidates.len == 0) return null;
-    return c.tact_create_preferred(candidates.ptr, candidates.len);
+    var config = configDefault();
+    if (candidates.len > 0) {
+        config.preferred = candidates.ptr;
+        config.preferred_count = candidates.len;
+    }
+    return open(&config);
 }
 
-pub fn destroy(input: *Handle) void {
-    c.tact_destroy(input);
+/// Stop and release a handle.
+pub fn close(input: *Handle) void {
+    c.tact_close(input);
 }
 
-/// Immutable capabilities; valid until `destroy`.
+/// Immutable capabilities; valid until `close`.
 pub fn capabilities(input: *const Handle) *const Capabilities {
     return c.tact_capabilities_get(input).?;
 }
@@ -410,6 +426,22 @@ pub fn drain(input: *Handle, out: []Event) usize {
     return c.tact_drain(input, out.ptr, out.len);
 }
 
+/// Pop at most one event. Returns null when the ring is empty.
+pub fn pollEvent(input: *Handle) ?Event {
+    var event: Event = undefined;
+    if (c.tact_poll_event(input, &event) != 1) return null;
+    return event;
+}
+
+/// Wait for and consume one event from a caller-driven handle. timeout_ms
+/// negative waits indefinitely, 0 polls, positive bounds the wait. Returns null
+/// on timeout/wake/NONE or invalid/non-caller-driven handles.
+pub fn waitEvent(input: *Handle, timeout_ms: i32) ?Event {
+    var event: Event = undefined;
+    if (c.tact_wait_event(input, &event, timeout_ms) != 1) return null;
+    return event;
+}
+
 /// Drain events and parallel timestamp metadata in the same order.
 pub fn drainTimed(input: *Handle, out: []Event, time: []EventTime) usize {
     if (out.len == 0 or time.len == 0) return 0;
@@ -417,22 +449,11 @@ pub fn drainTimed(input: *Handle, out: []Event, time: []EventTime) usize {
     return c.tact_drain_timed(input, out.ptr, time.ptr, capacity);
 }
 
-pub fn droppedCount(input: *const Handle) u64 {
-    return c.tact_dropped_count(input);
-}
-
 /// Snapshot ring and timestamp telemetry. Returns null on invalid arguments.
 pub fn statistics(input: *const Handle) ?Statistics {
     var stats: Statistics = undefined;
     if (c.tact_statistics_get(input, &stats) != 0) return null;
     return stats;
-}
-
-/// Chosen backend and selection diagnostics; strings valid until destroy.
-pub fn backendInfo(input: *const Handle) ?BackendInfo {
-    var info: BackendInfo = undefined;
-    if (c.tact_backend_info_get(input, &info) != 0) return null;
-    return info;
 }
 
 /// Monotonic nanosecond clock shared by all event timestamps.

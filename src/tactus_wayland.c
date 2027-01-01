@@ -134,10 +134,12 @@ void wayland_flush(void *state) {
     wayland_drain_wake(st);
 }
 
-void wayland_wait(void *state) {
+void wayland_wait(void *state, int timeout_ms) {
     wayland_state *st = (wayland_state *)state;
     if (!st || !st->libinput) return;
 
+    tactus_linux_poll_deadline deadline;
+    tactus_linux_poll_deadline_init(&deadline, timeout_ms);
     for (;;) {
         if (tactus_backend_stopping(st->host)) return;
         if (wayland_take_wake(st)) return;
@@ -147,11 +149,13 @@ void wayland_wait(void *state) {
             { .fd = fd, .events = POLLIN, .revents = 0 },
             { .fd = st->wake_pipe[0], .events = POLLIN, .revents = 0 },
         };
-        const int rc = poll(fds, 2, -1);
+        const int rc = poll(
+            fds, 2, tactus_linux_poll_timeout(&deadline));
         if (rc < 0) {
             if (errno == EINTR) continue;
             return;
         }
+        if (rc == 0) return;
         if (fds[1].revents & POLLIN) {
             wayland_drain_wake(st);
             return;
@@ -225,8 +229,8 @@ int wayland_rumble(
 const tact_backend_ops tactus_wayland_ops = {
     .abi_version = TACT_BACKEND_ABI_VERSION,
     .name = "wayland-libinput",
-    .flags = TACT_CAP_HOTPLUG | TACT_CAP_CONTACTS |
-        TACT_CAP_GESTURES | TACT_CAP_OUTPUT |
+    .flags = TACT_FEATURE_HOTPLUG | TACT_FEATURE_CONTACTS |
+        TACT_FEATURE_GESTURES | TACT_FEATURE_OUTPUT |
         TACT_FEATURE_FRAME_GROUPING | TACT_FEATURE_OUTPUT_LED |
         TACT_FEATURE_OUTPUT_RUMBLE,
     .start = wayland_start,

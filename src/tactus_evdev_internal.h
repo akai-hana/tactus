@@ -16,7 +16,7 @@
  * contacts, keyboard LED outputs, and force-feedback rumble. Multi-touch
  * aggregate axes are consumed into normalized contact events instead of
  * being exposed as ordinary controls. Keyboard identity is physical/HID
- * based with no active-layout translation (TACT_CAP_TEXT is not offered).
+ * based with no active-layout translation (TACT_FEATURE_TEXT is not offered).
  */
 #if !defined(_WIN32)
 #define _GNU_SOURCE
@@ -265,7 +265,7 @@ int evdev_drain_fd(int fd);
 void evdev_flush(void *state);
 void evdev_sync_state(void *state);
 int evdev_read_device( const tact_host *host, evdev_device *dev);
-void evdev_wait(void *state);
+void evdev_wait(void *state, int timeout_ms);
 evdev_device *evdev_find_by_device_id( evdev_state *st, uint32_t device_id);
 int evdev_output_scalar( void *state, uint32_t device_id, uint32_t output_id, int32_t value);
 int evdev_rumble( void *state, uint32_t device_id, int32_t low, int32_t high, uint32_t duration_ms);

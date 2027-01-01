@@ -2,7 +2,7 @@
 """Check that every public header declaration has an adjacent contract comment.
 
 Checks the core header and optional public headers (`tactus_backend.h`,
-`tactus_fake.h`). Include guards and helper declarations
+`tactus_test.h`). Include guards and helper declarations
 inside #if branches are handled like any other public declaration. Also checks
 that the headers document key ownership, null, threading, allocation, timing,
 and capability semantics.
@@ -16,7 +16,7 @@ from pathlib import Path
 HEADERS = (
     "tactus.h",
     "tactus_backend.h",
-    "tactus_fake.h",
+    "tactus_test.h",
 )
 
 REQUIRED_HEADER_PHRASES = (

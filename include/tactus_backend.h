@@ -17,12 +17,21 @@
  *     synchronously; they may be stack allocated and need not outlive the call.
  *   - A device token returned by register_device stays valid until the backend
  *     calls unregister_device() or discard_device() for that token.
- *   - start() runs on the core input thread. On failure it must release any
- *     partial allocations and return non-zero with a human-readable message in
- *     error. stop() is called exactly once after a successful start().
- *   - stop, flush, sync_state, wait, and output callbacks run on the input
- *     thread. wake may run on any thread that changes capture state or asks
- *     the process to stop.
+ *   - start() runs on the owner thread during tact_open(): the core input
+ *     thread for default handles, or the caller thread for caller-driven
+ *     handles. On failure it must release any partial allocations and return
+ *     non-zero with a human-readable message in error. stop() is called
+ *     exactly once after a successful start(); it runs during tact_close().
+ *   - stop, flush, sync_state, wait, and output callbacks run on the owner
+ *     thread: the core input thread for default handles, or the caller thread
+ *     during tact_open()/tact_wait_event()/tact_close() for caller-driven
+ *     handles. Wait/timeout callbacks may run from tact_wait_event() after
+ *     tact_open(); wake may run on any thread that changes capture state or
+ *     asks the process to stop.
+ *   - wait must return when input, wake, or stop is pending, or promptly once
+ *     timeout_ms elapsed. timeout_ms < 0 waits indefinitely; 0 polls without
+ *     blocking; a positive value bounds the wait in milliseconds. Spurious
+ *     returns are allowed; callers re-check stopping/wake.
  *   - Output callbacks return 0 on success and non-zero on failure. They run
  *     asynchronously; tact_statistics_get() counts accepted commands, backend
  *     failures, and records the last failure status.
@@ -115,7 +124,8 @@ typedef struct tact_frame_entry {
 
 /*
  * Timestamp provenance supplied with a submission. event_ns/receipt_ns of
- * zero use tact_now_ns() for the missing value. RECEIPT forces
+ * zero use the host now_ns() clock for the missing value (the configured core
+ * clock hook, or tact_now_ns() by default). RECEIPT forces
  * event_ns == receipt_ns. resolution_ns == 0 means unknown.
  */
 typedef struct tact_submit_time {
@@ -127,9 +137,12 @@ typedef struct tact_submit_time {
 
 /*
  * Core-owned callback table passed to start(). The table and user_data remain
- * valid until stop() returns. user_data is reserved for the core. All
- * callbacks except wake/now_ns/stopping run on the input thread; append_
- * diagnostic and now_ns are safe from any thread.
+ * valid until stop() returns. user_data is reserved for the core. Callbacks
+ * invoked by the backend run on the owner thread: the input thread for default
+ * handles, or the caller thread during start() and later caller-driven
+ * tact_wait_event() calls. wake, now_ns, stopping, and append_diagnostic are
+ * safe from any thread. Diagnostics appended before start() returns are
+ * included in tact_capabilities_get().diagnostics.
  *
  * register_device publishes DEVICE_ADDED immediately. register_device_deferred
  * makes the device visible without topology event; call publish_device_added
@@ -137,12 +150,14 @@ typedef struct tact_submit_time {
  * device emits synthetic neutralization while active, removes the snapshot,
  * then queues DEVICE_REMOVED.
  *
- * submit_frame groups scalar updates under one frame number and timestamp.
+ * now_ns returns the handle clock: config.hooks->clock_ns when configured,
+ * otherwise tact_now_ns(); safe from any thread. submit_frame groups scalar
+ * updates under one frame number and timestamp.
  * submit_contact/gesture/text submit typed events. frame == 0 assigns the next
  * per-device frame number. These calls apply capture gating and core
  * normalization; backends still normalize absolute axes to
  * TACT_AXIS_FULL_SCALE (see tact_normalize_axis). set_timestamp_hint records
- * the backend's default source/resolution for tact_backend_info_get.
+ * the backend's default source/resolution for tact_capabilities_get.
  */
 typedef struct tact_host {
     uint32_t abi_version;   /* TACT_BACKEND_ABI_VERSION */
@@ -190,7 +205,7 @@ typedef struct tact_host {
  * Omit (NULL) optional callbacks the backend cannot perform; the core reports
  * the corresponding capability as unavailable and rejects unsupported output.
  *
- * flags is a bitmask of TACT_FEATURE_* (and legacy TACT_CAP_* aliases)
+ * flags is a bitmask of TACT_FEATURE_*
  * advertised by this backend. It must only contain features the backend
  * actually implements at runtime. start may refine runtime capabilities only
  * through failure; capabilities are fixed after start succeeds.
@@ -206,7 +221,9 @@ typedef struct tact_backend_ops {
     void (*wake)(void *state);
     void (*flush)(void *state);
     void (*sync_state)(void *state);
-    void (*wait)(void *state);
+    /* Wait for input/wake/stop. timeout_ms < 0 waits indefinitely, 0 polls
+     * without blocking, positive bounds the wait. Required. */
+    void (*wait)(void *state, int timeout_ms);
 
     int (*output_scalar)(
         void *state, uint32_t device_id, uint32_t output_id, int32_t value);
@@ -222,7 +239,7 @@ typedef struct tact_backend_ops {
  * Registration descriptor. name must be a non-empty unique backend name.
  * auto_priority > 0 includes the backend in TACT_BACKEND_AUTO in descending
  * priority order after built-in platform priorities; 0 limits it to explicit
- * tact_create_registered() selection. ops must remain valid until
+ * tact_open() with a custom configuration selection. ops must remain valid until
  * unregister + destroy of all handles. flags/name copied by registration.
  */
 typedef struct tact_backend_desc {

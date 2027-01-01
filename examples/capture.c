@@ -5,7 +5,10 @@
 
 int main(void) {
     char error[256] = {0};
-    tact *input = tact_create_ex(TACT_BACKEND_AUTO, error, sizeof error);
+    tact_config config = tact_config_default();
+    config.error = error;
+    config.error_capacity = sizeof error;
+    tact *input = tact_open(&config);
     if (!input) {
         fprintf(stderr, "tactus: %s\n", error);
         return 1;
@@ -15,11 +18,11 @@ int main(void) {
         fprintf(stderr, "tactus unavailable: %s\n",
                 caps && caps->unavailable_reason
                     ? caps->unavailable_reason : "unknown reason");
-        tact_destroy(input);
+        tact_close(input);
         return 1;
     }
     if (tact_set_capture(input, 1, 1) != 0) {
-        tact_destroy(input);
+        tact_close(input);
         return 1;
     }
 
@@ -43,6 +46,6 @@ int main(void) {
     }
 
     tact_set_capture(input, 0, 0);
-    tact_destroy(input);
+    tact_close(input);
     return 0;
 }

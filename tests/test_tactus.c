@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 /*
- * Tactus 2.0.2 test runner. Test groups live in the test_tactus_*.c files and
+ * Tactus 3.0.0 test runner. Test groups live in the test_tactus_*.c files and
  * share the internal harness in test_tactus_common.h.
  */
 #include "test_tactus_common.h"
@@ -38,6 +38,7 @@ int main(void) {
         {"output_validation", test_output_validation},
         {"reserve_end_to_end", test_reserve_end_to_end},
         {"concurrent_snapshots", test_concurrent_snapshots},
+        {"hooks_and_caller_driven", test_hooks_and_caller_driven},
 #ifdef TACTUS_HAS_EVDEV
         {"evdev_mapping", test_evdev_mapping},
 #endif

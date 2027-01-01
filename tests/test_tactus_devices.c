@@ -8,7 +8,7 @@
 /* ------------------------------------------------------------------------- */
 
 int test_device_snapshots(void) {
-    tact *t = new_fake();
+    tact *t = new_test();
     CHECK(t != NULL);
     tactus_test_clock_set(1111);
 
@@ -166,9 +166,9 @@ int test_device_snapshots(void) {
     };
 
     uint32_t id = 0;
-    CHECK_EQ(tact_fake_add_device(t, &desc, &id), 0);
+    CHECK_EQ(tact_test_add_device(t, &desc, &id), 0);
     CHECK_EQ(id, 1);
-    CHECK_EQ(tact_fake_barrier(t, 0), 0);
+    CHECK_EQ(tact_test_barrier(t, -1), 0);
 
     tact_event events[8];
     CHECK_EQ(tact_drain(t, events, ARRAY_LEN(events)), 1);
@@ -293,9 +293,9 @@ int test_device_snapshots(void) {
         .name = "Empty Device",
     };
     uint32_t id2 = 0;
-    CHECK_EQ(tact_fake_add_device(t, &empty_desc, &id2), 0);
+    CHECK_EQ(tact_test_add_device(t, &empty_desc, &id2), 0);
     CHECK_EQ(id2, 2);
-    CHECK_EQ(tact_fake_barrier(t, 0), 0);
+    CHECK_EQ(tact_test_barrier(t, -1), 0);
     CHECK_EQ(tact_drain(t, events, ARRAY_LEN(events)), 1);
     CHECK(expect_event(&events[0], TACT_EVENT_DEVICE_ADDED, 0, 2, 0,
                        TACT_ROLE_NONE, 0, 0));
@@ -309,8 +309,8 @@ int test_device_snapshots(void) {
     CHECK(tact_find_control(&two->items[1], 1) == NULL);
 
     /* Removing device 1 leaves the previously loaded snapshot untouched. */
-    CHECK_EQ(tact_fake_remove_device(t, 1), 0);
-    CHECK_EQ(tact_fake_barrier(t, 0), 0);
+    CHECK_EQ(tact_test_remove_device(t, 1), 0);
+    CHECK_EQ(tact_test_barrier(t, -1), 0);
     CHECK_EQ(tact_drain(t, events, ARRAY_LEN(events)), 1);
     CHECK(expect_event(&events[0], TACT_EVENT_DEVICE_REMOVED, 0, 1, 0,
                        TACT_ROLE_NONE, 0, 0));
@@ -326,17 +326,17 @@ int test_device_snapshots(void) {
 
     /* IDs are monotonic and never reused after removal. */
     uint32_t id3 = 0;
-    CHECK_EQ(tact_fake_add_device(t, &empty_desc, &id3), 0);
+    CHECK_EQ(tact_test_add_device(t, &empty_desc, &id3), 0);
     CHECK(id3 > id2);
     CHECK_EQ(id3, 3);
-    CHECK_EQ(tact_fake_barrier(t, 0), 0);
+    CHECK_EQ(tact_test_barrier(t, -1), 0);
     CHECK_EQ(tact_drain(t, events, ARRAY_LEN(events)), 1);
     CHECK(expect_event(&events[0], TACT_EVENT_DEVICE_ADDED, 0, 3, 0,
                        TACT_ROLE_NONE, 0, 0));
 
     tact_device_list *owned = tact_load_devices(t);
     CHECK(owned && owned->count == 2);
-    tact_destroy(t);
+    tact_close(t);
     CHECK(strcmp(list->items[0].name, "Snapshot Device") == 0);
     CHECK(strcmp(owned->items[1].name, "Empty Device") == 0);
     tact_unload_devices(list);
@@ -447,56 +447,56 @@ int test_removal_rules(void) {
     init_removal_descriptor();
 
     /* Removing while inactive emits only topology; no synthetic values. */
-    tact *inactive = new_fake();
+    tact *inactive = new_test();
     CHECK(inactive != NULL);
     uint32_t inactive_id = 0;
-    CHECK_EQ(tact_fake_add_device(inactive, &removal_device_desc, &inactive_id),
+    CHECK_EQ(tact_test_add_device(inactive, &removal_device_desc, &inactive_id),
              0);
-    CHECK_EQ(tact_fake_barrier(inactive, 0), 0);
+    CHECK_EQ(tact_test_barrier(inactive, -1), 0);
     tact_event events[16];
     CHECK_EQ(tact_drain(inactive, events, ARRAY_LEN(events)), 1);
     CHECK(expect_event(&events[0], TACT_EVENT_DEVICE_ADDED, 0, inactive_id, 0,
                        TACT_ROLE_NONE, 0, 0));
-    CHECK_EQ(tact_fake_remove_device(inactive, inactive_id), 0);
-    CHECK_EQ(tact_fake_barrier(inactive, 0), 0);
+    CHECK_EQ(tact_test_remove_device(inactive, inactive_id), 0);
+    CHECK_EQ(tact_test_barrier(inactive, -1), 0);
     CHECK_EQ(tact_drain(inactive, events, ARRAY_LEN(events)), 1);
     CHECK(expect_event(&events[0], TACT_EVENT_DEVICE_REMOVED, 0,
                        inactive_id, 0, TACT_ROLE_NONE, 0, 0));
-    CHECK_EQ(tact_fake_remove_device(inactive, inactive_id), -1);
-    CHECK_EQ(tact_fake_remove_device(inactive, 0), -1);
-    CHECK_EQ(tact_fake_add_device(inactive, NULL, NULL), -1);
+    CHECK_EQ(tact_test_remove_device(inactive, inactive_id), -1);
+    CHECK_EQ(tact_test_remove_device(inactive, 0), -1);
+    CHECK_EQ(tact_test_add_device(inactive, NULL, NULL), -1);
     tactus_device_desc bad_desc = {
         .name = "bad",
         .controls = NULL,
         .control_count = 1,
     };
-    CHECK_EQ(tact_fake_add_device(inactive, &bad_desc, NULL), -1);
-    CHECK_EQ(tact_fake_set_resync(inactive, inactive_id, NULL, 0), -1);
-    CHECK_EQ(tact_fake_set_resync(inactive, 0, NULL, 0), -1);
-    CHECK_EQ(tact_fake_submit_frame(inactive, 0, 0, 0, NULL, 0), -1);
-    CHECK_EQ(tact_fake_submit_frame(inactive, 1, 0, 0, NULL, 1), -1);
-    CHECK_EQ(tact_fake_barrier(NULL, 0), -1);
-    tact_destroy(inactive);
+    CHECK_EQ(tact_test_add_device(inactive, &bad_desc, NULL), -1);
+    CHECK_EQ(tact_test_set_resync(inactive, inactive_id, NULL, 0), -1);
+    CHECK_EQ(tact_test_set_resync(inactive, 0, NULL, 0), -1);
+    CHECK_EQ(tact_test_submit_frame(inactive, 0, 0, 0, NULL, 0), -1);
+    CHECK_EQ(tact_test_submit_frame(inactive, 1, 0, 0, NULL, 1), -1);
+    CHECK_EQ(tact_test_barrier(NULL, -1), -1);
+    tact_close(inactive);
 
     /* Removing while captured neutralizes eligible controls first. */
-    tact *active = new_fake();
+    tact *active = new_test();
     CHECK(active != NULL);
     tactus_test_clock_set(2000);
     CHECK_EQ(tact_set_capture(active, 1, 1), 0);
-    CHECK_EQ(tact_fake_barrier(active, 0), 0);
+    CHECK_EQ(tact_test_barrier(active, -1), 0);
 
     uint32_t id = 0;
-    CHECK_EQ(tact_fake_add_device(active, &removal_device_desc, &id), 0);
+    CHECK_EQ(tact_test_add_device(active, &removal_device_desc, &id), 0);
     CHECK_EQ(id, 1);
-    CHECK_EQ(tact_fake_barrier(active, 0), 0);
+    CHECK_EQ(tact_test_barrier(active, -1), 0);
     CHECK_EQ(tact_drain(active, events, ARRAY_LEN(events)), 1);
     CHECK(expect_event(&events[0], TACT_EVENT_DEVICE_ADDED, 0, 1, 0,
                        TACT_ROLE_NONE, 0, 0));
     CHECK_U64(events[0].timestamp_ns, 2000);
 
     tactus_test_clock_set(2500);
-    CHECK_EQ(tact_fake_remove_device(active, id), 0);
-    CHECK_EQ(tact_fake_barrier(active, 0), 0);
+    CHECK_EQ(tact_test_remove_device(active, id), 0);
+    CHECK_EQ(tact_test_barrier(active, -1), 0);
     const size_t count = tact_drain(active, events, ARRAY_LEN(events));
     CHECK_EQ(count, 5);
     const uint32_t syn = TACT_EVENT_FLAG_SYNTHETIC;
@@ -517,7 +517,7 @@ int test_removal_rules(void) {
     tact_device_list *list = tact_load_devices(active);
     CHECK(list != NULL && list->count == 0 && list->items == NULL);
     tact_unload_devices(list);
-    tact_destroy(active);
+    tact_close(active);
     tactus_test_clock_clear();
     return 0;
 }
@@ -527,7 +527,7 @@ int test_removal_rules(void) {
 /* ------------------------------------------------------------------------- */
 
 int test_deferred_registration(void) {
-    tact *t = tact_create(TACT_BACKEND_NONE);
+    tact *t = open_backend(TACT_BACKEND_NONE);
     CHECK(t != NULL);
     tact_event events[8];
     const tactus_control_desc control = {
@@ -578,6 +578,6 @@ int test_deferred_registration(void) {
     CHECK_EQ(tact_drain(t, events, ARRAY_LEN(events)), 1);
     CHECK(expect_event(&events[0], TACT_EVENT_DEVICE_REMOVED, 0,
                        first_id, 0, TACT_ROLE_NONE, 0, 0));
-    tact_destroy(t);
+    tact_close(t);
     return 0;
 }

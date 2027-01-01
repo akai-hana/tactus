@@ -104,10 +104,11 @@ if command -v c++ >/dev/null 2>&1; then
     cat > "$work_dir/header_check.cpp" <<'EOF'
 #include <tactus.h>
 #include <tactus_backend.h>
-#include <tactus_fake.h>
 int main() {
-    tact *input = tact_create(TACT_BACKEND_NONE);
-    if (input) tact_destroy(input);
+    tact_config config = tact_config_default();
+    config.backend = TACT_BACKEND_NONE;
+    tact *input = tact_open(&config);
+    if (input) tact_close(input);
     return 0;
 }
 EOF

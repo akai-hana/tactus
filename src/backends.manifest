@@ -10,11 +10,11 @@
 # conditional_defines is a comma list of <pkg>>=<version>:<macro>.
 core|src/tactus.c
 core|src/tactus_registry.c
-core|src/tactus_backend_adapter.c
 core|src/tactus_hid.c
-core|src/tactus_fake.c
 backend|win32|src/tactus_win32.c,src/tactus_win32_map.c,src/tactus_win32_hid.c,src/tactus_win32_raw.c,src/tactus_win32_text.c,src/tactus_win32_output.c,src/tactus_win32_xinput.c,src/tactus_win32_winrt.c|TACTUS_HAS_WIN32|win32|windows|user32,hid|
 backend|macos|src/tactus_macos.c,src/tactus_macos_hid.c,src/tactus_macos_contacts.c,src/tactus_macos_text.c,src/tactus_macos_output.c,src/tactus_macos_gamecontroller.c|TACTUS_HAS_MACOS|macos|macos|macos-frameworks,objc|
 backend|evdev|src/tactus_evdev.c,src/tactus_evdev_map.c,src/tactus_evdev_input.c,src/tactus_evdev_device.c|TACTUS_HAS_EVDEV|linux|linux|pthread|
 backend|x11|src/tactus_x11.c,src/tactus_x11_device.c,src/tactus_x11_input.c|TACTUS_HAS_X11|unix|linux|x11,xi,pthread|
 backend|wayland|src/tactus_wayland.c,src/tactus_wayland_device.c,src/tactus_wayland_input.c|TACTUS_HAS_WAYLAND|linux|linux|pkg:libinput>=1.19,pkg:libudev,pthread|libinput>=1.26:TACTUS_LIBINPUT_HAS_BUSTYPE
+# Optional test/development backend (not compiled into production by default).
+optional|test|src/tactus_test.c

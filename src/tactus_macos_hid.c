@@ -74,7 +74,7 @@ tactus_submit_time macos_hid_time(
     const macos_state *st, uint64_t timestamp_ns) {
     tactus_submit_time time;
     memset(&time, 0, sizeof(time));
-    time.receipt_ns = tact_now_ns();
+    time.receipt_ns = tactus_backend_now_ns(st->host);
     if (timestamp_ns != 0) {
         time.event_ns = timestamp_ns;
         time.source = TACT_TIMESTAMP_KERNEL;

@@ -14,7 +14,7 @@
  * evdev nodes located by libinput sysname provide keyboard LED and
  * force-feedback rumble outputs. Focus/capture gating and synthetic
  * neutralization belong to the core. Text/IME translation is not performed,
- * so TACT_CAP_TEXT is not offered.
+ * so TACT_FEATURE_TEXT is not offered.
  */
 #if !defined(_WIN32)
 #define _GNU_SOURCE
@@ -202,7 +202,7 @@ int wayland_start( const tact_host *host, void **state, char *err, size_t err_ca
 void wayland_stop(void *state);
 void wayland_wake(void *state);
 void wayland_flush(void *state);
-void wayland_wait(void *state);
+void wayland_wait(void *state, int timeout_ms);
 wayland_device *wayland_find_by_device_id( wayland_state *st, uint32_t device_id);
 int wayland_output_scalar( void *state, uint32_t device_id, uint32_t output_id, int32_t value);
 int wayland_rumble( void *state, uint32_t device_id, int32_t low, int32_t high, uint32_t duration_ms);

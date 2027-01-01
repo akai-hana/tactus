@@ -14,12 +14,18 @@
 #include <pthread.h>
 #endif
 
-#define TACTUS_RING_CAPACITY 2048u
-#define TACTUS_RING_RESERVE 512u
-#define TACTUS_RING_ORDINARY_LIMIT (TACTUS_RING_CAPACITY - TACTUS_RING_RESERVE)
-#define TACTUS_RING_MASK (TACTUS_RING_CAPACITY - 1u)
+#define TACTUS_RING_DEFAULT_CAPACITY 2048u
+#define TACTUS_RING_MIN_CAPACITY 64u
+#define TACTUS_RING_MAX_CAPACITY 65536u
+#define TACTUS_RING_CAPACITY TACTUS_RING_DEFAULT_CAPACITY
+#define TACTUS_RING_RESERVE (TACTUS_RING_DEFAULT_CAPACITY / 4u)
+#define TACTUS_RING_ORDINARY_LIMIT \
+    (TACTUS_RING_DEFAULT_CAPACITY - TACTUS_RING_RESERVE)
 #define TACTUS_REASON_CAPACITY 256u
+#define TACTUS_DIAGNOSTICS_CAPACITY 1024u
 #define TACTUS_REGISTRY_MAX_ENTRIES 80u
+#define TACTUS_OUTPUT_QUEUE_CAPACITY 32u
+#define TACTUS_OUTPUT_REPORT_MAX 64u
 
 #if defined(_MSC_VER)
 #define TACTUS_ALIGNAS(n) __declspec(align(n))
@@ -29,13 +35,9 @@
 
 /*
  * Lock-free SPSC ring with a reserve for topology, synthetic neutralization,
- * and resync events.
- *
- * Ordinary control/axis events are rejected (drop incoming, count in dropped)
- * once ordinary occupancy reaches TACTUS_RING_ORDINARY_LIMIT. Critical events
- * may use the remaining reserve slots. The producer never overwrites queued
- * events, so a burst of input cannot displace device topology or synthetic
- * releases. Capacity is a power of two.
+ * and resync events. Runtime capacity is a power of two in
+ * [TACTUS_RING_MIN_CAPACITY, TACTUS_RING_MAX_CAPACITY]. The reserve is one
+ * quarter of capacity; ordinary events stop at capacity minus reserve.
  */
 typedef struct tactus_ring_slot {
     tact_event event;
@@ -59,61 +61,30 @@ typedef struct tactus_ring_stats {
 } tactus_ring_stats;
 
 typedef struct tactus_ring {
-    TACTUS_ALIGNAS(64) tactus_ring_slot slots[TACTUS_RING_CAPACITY];
+    tactus_ring_slot *slots;
+    tact_alloc_fn alloc;
+    tact_free_fn free;
+    void *alloc_user;
+    size_t capacity;
+    size_t mask;
+    size_t reserve;
+    size_t ordinary_limit;
     TACTUS_ALIGNAS(64) _Atomic uint64_t head; /* producer-owned write index */
     TACTUS_ALIGNAS(64) _Atomic uint64_t tail; /* consumer-owned read index */
     TACTUS_ALIGNAS(64) tactus_ring_stats stats;
 } tactus_ring;
 
-/*
- * Backend vtable. start/stop/flush/sync_state/wait run on the input thread;
- * wake may run on any thread that changes capture state or requests shutdown.
- *
- * Backends own device discovery and native-code-to-control-id maps. They
- * normalize absolute axes to TACT_AXIS_FULL_SCALE and submit frames through
- * tactus_core_submit_frame(). Capture gating, state tracking, neutralization,
- * and ring enqueueing stay in the core.
- */
-typedef struct tactus_backend_ops {
-    const char *name;
-    uint32_t flags; /* TACT_FEATURE_* / TACT_CAP_* */
-    uint32_t default_timestamp_source;
-    uint32_t default_timestamp_resolution_ns;
-
-    /* Allocate/initialize backend state in core->backend. On failure fill err
-     * and return non-zero. */
-    int (*start)(tact *core, char *err, size_t err_cap);
-
-    /* Release backend state. Runs on the input thread after wait returns. */
-    void (*stop)(tact *core);
-
-    /* Wake a blocked wait loop without blocking. */
-    void (*wake)(tact *core);
-
-    /* Discard queued stale reports when capture is entered. */
-    void (*flush)(tact *core);
-
-    /* Optional state query. Called on capture entry after flush; submits known
-     * current control values as frames whose entries carry RESYNC (the core
-     * adds SYNTHETIC), or NULL when the backend cannot query state. */
-    void (*sync_state)(tact *core);
-
-    /* Block until an OS event, wake, or stop; must return promptly on
-     * wake/stop. */
-    void (*wait)(tact *core);
-
-    /* Device output operations run on the input thread. They return 0 on
-     * success and -1 when unsupported, unknown, or rejected. Implementations
-     * are optional; omit or return -1 when the backend cannot send output. */
-    int (*output_scalar)(
-        tact *core, uint32_t device_id, uint32_t output_id, int32_t value);
-    int (*rumble)(
-        tact *core, uint32_t device_id,
-        int32_t low, int32_t high, uint32_t duration_ms);
-    int (*output_report)(
-        tact *core, uint32_t device_id, uint32_t output_id,
-        const uint8_t *data, size_t size);
-} tactus_backend_ops;
+typedef struct tactus_output_command {
+    int kind;
+    uint32_t device_id;
+    uint32_t output_id;
+    int32_t value;
+    int32_t low;
+    int32_t high;
+    uint32_t duration_ms;
+    uint32_t data_size;
+    uint8_t data[TACTUS_OUTPUT_REPORT_MAX];
+} tactus_output_command;
 
 /*
  * Compiled-in and registered backend descriptor table. Core selection only
@@ -125,9 +96,7 @@ typedef struct tactus_registry_entry {
     const char *name;
     tact_backend selector;
     int auto_priority;
-    uint32_t flags;
-    const tactus_backend_ops *impl_ops;
-    const tact_backend_ops *public_ops;
+    const tact_backend_ops *ops;
     int builtin;
     _Atomic int active;
 } tactus_registry_entry;
@@ -146,9 +115,13 @@ int tactus_registry_unregister(const char *name);
 struct tact {
     tact_capabilities caps;
     char reason[TACTUS_REASON_CAPACITY];
+    tact_hooks hooks;
+    void *alloc_base;
+    int caller_driven;
 
-    const tactus_backend_ops *ops;
-    void *backend;
+    const tact_backend_ops *ops;
+    void *backend_state;
+    tact_host host;
     tact_backend resolved_backend;
     tact_backend requested_backend;
 
@@ -156,16 +129,14 @@ struct tact {
     const tactus_registry_entry **candidate_entries;
     size_t candidate_count;
     size_t candidate_index;
-    const tactus_registry_entry *current_entry;
-    const tact_backend_ops *public_ops;
-    tactus_backend_ops ops_storage; /* owned adapter vtable for public backend */
     uint32_t fallback_attempts;
     uint32_t compiled_features;
     _Atomic uint64_t output_attempts;
     _Atomic uint64_t output_failures;
     _Atomic int32_t last_output_error;
-    char diagnostics[1024];
-    char diagnostic_line[TACTUS_REASON_CAPACITY];
+    void *diag_lock;
+    char diagnostics[TACTUS_DIAGNOSTICS_CAPACITY];
+    char caps_diagnostics[TACTUS_DIAGNOSTICS_CAPACITY];
 
     /* Backend timestamp hint, set during start or by core defaults. */
     _Atomic uint32_t timestamp_source;
@@ -185,10 +156,15 @@ struct tact {
     _Atomic uint64_t release_epoch;
     _Atomic uint64_t enter_epoch;
 
-    /* Output command queue; protected by command_lock. */
+    /* Allocation-free output command queue; protected by command_lock. */
     void *command_lock;
-    struct tactus_output_command *command_head;
-    struct tactus_output_command *command_tail;
+    tactus_output_command commands[TACTUS_OUTPUT_QUEUE_CAPACITY];
+    size_t command_head;
+    size_t command_tail;
+    size_t command_count;
+
+    /* Readiness/teardown handshake; protected by life_sync. */
+    void *life_sync;
 
     /* Input-thread-owned bookkeeping. */
     int last_active;
@@ -211,7 +187,11 @@ struct tact {
 
 /* Ring operations (single producer, single consumer). Push returns 1 when the
  * event was queued and 0 when dropped. */
-void tactus_ring_init(tactus_ring *ring);
+int tactus_ring_init(tactus_ring *ring, uint32_t capacity);
+int tactus_ring_init_alloc(
+    tactus_ring *ring, uint32_t capacity,
+    tact_alloc_fn alloc, tact_free_fn free, void *alloc_user);
+void tactus_ring_destroy(tactus_ring *ring);
 int tactus_ring_push(tactus_ring *ring, const tact_event *event);
 int tactus_ring_push_critical(tactus_ring *ring, const tact_event *event);
 int tactus_ring_push_timed(
@@ -225,14 +205,14 @@ uint64_t tactus_ring_dropped(const tactus_ring *ring);
 void tactus_ring_get_stats(const tactus_ring *ring, tact_statistics *out);
 
 /*
- * Core registration and input submission (input thread, or fake setup before
+ * Core registration and input submission (input thread, or test setup before
  * start). Registration allocates a stable token and queues DEVICE_ADDED after
  * the device is visible to snapshots. Deferred registration makes the device
  * visible without publishing topology yet; startup paths publish ADDED once
  * initialization succeeds or discard it silently on failure. Unregistration
  * queues optional synthetic neutralization followed by DEVICE_REMOVED after
  * removing the snapshot entry.
- * submit_frame with timestamp_ns == 0 uses tact_now_ns() and frame == 0
+ * submit_frame with timestamp_ns == 0 uses the host clock and frame == 0
  * assigns the next per-device sequence number.
  */
 tactus_device_token *tactus_core_register_device(
@@ -289,16 +269,15 @@ void tactus_core_set_timestamp_hint(
 void tactus_core_append_diagnostic(tact *core, const char *line);
 uint32_t tactus_core_device_id(const tactus_device_token *device);
 
-/* Non-zero once tact_destroy has requested shutdown. */
+/* Non-zero once tact_close has requested shutdown. */
 int tactus_internal_stopping(const tact *input);
 
 /* Shared timestamp, HID, and axis helpers live in tactus_common.h. */
 
-/* Public backend adapter (tactus_backend_adapter.c). */
-void *tactus_public_adapter_state(const tact *core);
-void tactus_public_adapter_fill(
-    tact *core, const tactus_registry_entry *entry,
-    tactus_backend_ops *storage);
+/* Return the active backend state when ops matches, else NULL. */
+void *tactus_core_backend_state(const tact *core, const tact_backend_ops *ops);
+int tactus_core_is_caller_driven(const tact *core);
+int tactus_core_service(tact *core, int timeout_ms);
 
 #ifdef TACTUS_ENABLE_TEST_HOOKS
 /* Clock override for deterministic C tests. Not thread-safe with live input. */
@@ -348,7 +327,9 @@ tact_control_role tactus_macos_hid_usage_to_role(uint32_t usage);
 tact_control_role tactus_macos_hid_button_to_role(unsigned usage);
 #endif
 
-/* Fake backend descriptor (always compiled). */
-extern const tact_backend_ops tactus_fake_ops;
+/* Optional test backend descriptor (tests/development builds). */
+#ifdef TACTUS_ENABLE_TEST_BACKEND
+extern const tact_backend_ops tactus_test_ops;
+#endif
 
 #endif /* TACTUS_INTERNAL_H */

@@ -203,10 +203,16 @@ void macos_flush(void *state) {
         &st->wake_pending, 0, memory_order_acq_rel);
 }
 
-void macos_wait(void *state) {
+void macos_wait(void *state, int timeout_ms) {
     macos_state *st = (macos_state *)state;
     if (!st || !st->run_loop) return;
 
+    const double poll = st->gc_available
+        ? MACOS_GAMECONTROLLER_POLL_INTERVAL : DBL_MAX;
+    const int finite = timeout_ms >= 0;
+    const double seconds = finite ? (double)timeout_ms / 1000.0 : 0.0;
+    const CFAbsoluteTime deadline = finite
+        ? CFAbsoluteTimeGetCurrent() + seconds : 0.0;
     for (;;) {
         if (tactus_backend_stopping(st->host)) return;
         if (atomic_exchange_explicit(
@@ -214,18 +220,23 @@ void macos_wait(void *state) {
             return;
         }
         if (st->gc_available) macos_gc_sync(st);
-        CFRunLoopRunInMode(
-            kCFRunLoopDefaultMode,
-            st->gc_available ? MACOS_GAMECONTROLLER_POLL_INTERVAL : DBL_MAX,
-            false);
+        if (finite) {
+            const CFAbsoluteTime remaining =
+                deadline - CFAbsoluteTimeGetCurrent();
+            if (remaining <= 0.0) return;
+            const double slice = remaining < poll ? remaining : poll;
+            CFRunLoopRunInMode(kCFRunLoopDefaultMode, slice, false);
+        } else {
+            CFRunLoopRunInMode(kCFRunLoopDefaultMode, poll, false);
+        }
     }
 }
 
 const tact_backend_ops tactus_macos_ops = {
     .abi_version = TACT_BACKEND_ABI_VERSION,
     .name = "macos-iohid",
-    .flags = TACT_CAP_HOTPLUG | TACT_CAP_CONTACTS |
-        TACT_CAP_TEXT | TACT_CAP_OUTPUT |
+    .flags = TACT_FEATURE_HOTPLUG | TACT_FEATURE_CONTACTS |
+        TACT_FEATURE_TEXT | TACT_FEATURE_OUTPUT |
         TACT_FEATURE_FRAME_GROUPING | TACT_FEATURE_GAMEPAD |
         TACT_FEATURE_ACTIVE_LAYOUT_TEXT | TACT_FEATURE_OUTPUT_LED |
         TACT_FEATURE_OUTPUT_REPORT,

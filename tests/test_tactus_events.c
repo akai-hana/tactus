@@ -4,7 +4,7 @@
 #include "test_tactus_common.h"
 
 int test_contacts_gestures_text_outputs(void) {
-    tact *t = new_captured_fake();
+    tact *t = new_captured_test();
     CHECK(t != NULL);
 
     const tactus_output_desc outputs[] = {
@@ -52,9 +52,9 @@ int test_contacts_gestures_text_outputs(void) {
         .output_count = (uint32_t)ARRAY_LEN(outputs),
     };
     uint32_t id = 0;
-    CHECK_EQ(tact_fake_add_device(t, &desc, &id), 0);
+    CHECK_EQ(tact_test_add_device(t, &desc, &id), 0);
     CHECK_EQ(id, 1);
-    CHECK_EQ(tact_fake_barrier(t, 0), 0);
+    CHECK_EQ(tact_test_barrier(t, -1), 0);
     tact_event events[32];
     CHECK_EQ(tact_drain(t, events, ARRAY_LEN(events)), 1);
     CHECK(expect_event(&events[0], TACT_EVENT_DEVICE_ADDED, 0, 1, 0,
@@ -85,8 +85,8 @@ int test_contacts_gestures_text_outputs(void) {
         .tilt_y = -TACT_AXIS_FULL_SCALE - 1,
     };
     tactus_test_clock_set(9000);
-    CHECK_EQ(tact_fake_submit_contact(t, id, 1234, &begin), 0);
-    CHECK_EQ(tact_fake_barrier(t, 0), 0);
+    CHECK_EQ(tact_test_submit_contact(t, id, 1234, &begin), 0);
+    CHECK_EQ(tact_test_barrier(t, -1), 0);
     CHECK_EQ(tact_drain(t, events, ARRAY_LEN(events)), 1);
     CHECK(events[0].type == TACT_EVENT_CONTACT);
     CHECK_EQ(events[0].flags, 0);
@@ -107,13 +107,13 @@ int test_contacts_gestures_text_outputs(void) {
     tact_contact_event unknown = begin;
     unknown.contact_id = 99;
     unknown.phase = TACT_CONTACT_PHASE_UPDATE;
-    CHECK_EQ(tact_fake_submit_contact(t, id, 0, &unknown), 0);
+    CHECK_EQ(tact_test_submit_contact(t, id, 0, &unknown), 0);
     tact_contact_event end = begin;
     end.phase = TACT_CONTACT_PHASE_END;
-    CHECK_EQ(tact_fake_submit_contact(t, id, 0, &end), 0);
+    CHECK_EQ(tact_test_submit_contact(t, id, 0, &end), 0);
     end.phase = TACT_CONTACT_PHASE_UPDATE;
-    CHECK_EQ(tact_fake_submit_contact(t, id, 0, &end), 0);
-    CHECK_EQ(tact_fake_barrier(t, 0), 0);
+    CHECK_EQ(tact_test_submit_contact(t, id, 0, &end), 0);
+    CHECK_EQ(tact_test_barrier(t, -1), 0);
     CHECK_EQ(tact_drain(t, events, ARRAY_LEN(events)), 1);
     CHECK_EQ(events[0].data.contact.phase, TACT_CONTACT_PHASE_END);
     CHECK_EQ(events[0].frame, 2);
@@ -129,10 +129,10 @@ int test_contacts_gestures_text_outputs(void) {
         .scale = TACT_AXIS_FULL_SCALE,
         .rotation = 45000,
     };
-    CHECK_EQ(tact_fake_submit_gesture(t, id, 2222, &gesture), 0);
-    CHECK_EQ(tact_fake_submit_text(t, id, 3333, 0x1F600u), 0);
-    CHECK_EQ(tact_fake_submit_text(t, id, 4444, 0xD800u), 0);
-    CHECK_EQ(tact_fake_barrier(t, 0), 0);
+    CHECK_EQ(tact_test_submit_gesture(t, id, 2222, &gesture), 0);
+    CHECK_EQ(tact_test_submit_text(t, id, 3333, 0x1F600u), 0);
+    CHECK_EQ(tact_test_submit_text(t, id, 4444, 0xD800u), 0);
+    CHECK_EQ(tact_test_barrier(t, -1), 0);
     CHECK_EQ(tact_drain(t, events, ARRAY_LEN(events)), 2);
     CHECK(events[0].type == TACT_EVENT_GESTURE);
     CHECK_EQ(events[0].value, TACT_GESTURE_PINCH);
@@ -148,13 +148,13 @@ int test_contacts_gestures_text_outputs(void) {
 
     /* Outputs run on the input thread and are best-effort. */
     CHECK_EQ(tact_set_output(t, id, 1, 5), 0);
-    CHECK_EQ(tact_fake_barrier(t, 0), 0);
-    CHECK_EQ(tact_fake_output_count(t), 1);
+    CHECK_EQ(tact_test_barrier(t, -1), 0);
+    CHECK_EQ(tact_test_output_count(t), 1);
     {
         uint32_t od = 0, oo = 0, dur = 0;
         int32_t val = 0, high = 0;
         size_t rsize = 0;
-        CHECK_EQ(tact_fake_last_output(
+        CHECK_EQ(tact_test_last_output(
                      t, &od, &oo, &val, &high, &dur, &rsize), 0);
         CHECK_EQ(od, id);
         CHECK_EQ(oo, 1);
@@ -163,12 +163,12 @@ int test_contacts_gestures_text_outputs(void) {
         CHECK_EQ(rsize, 0);
     }
     CHECK_EQ(tact_rumble(t, id, -5, 70000, 250), 0);
-    CHECK_EQ(tact_fake_barrier(t, 0), 0);
+    CHECK_EQ(tact_test_barrier(t, -1), 0);
     {
         uint32_t od = 0, oo = 0, dur = 0;
         int32_t val = 0, high = 0;
         size_t rsize = 0;
-        CHECK_EQ(tact_fake_last_output(
+        CHECK_EQ(tact_test_last_output(
                      t, &od, &oo, &val, &high, &dur, &rsize), 0);
         CHECK_EQ(od, id);
         CHECK_EQ(val, 0);
@@ -179,11 +179,11 @@ int test_contacts_gestures_text_outputs(void) {
     CHECK_EQ(tact_send_output_report(t, id, 4, report, sizeof(report)), 0);
     CHECK_EQ(tact_send_output_report(t, id, 4, report, 3), -1);
     CHECK_EQ(tact_send_output_report(t, id, 1, report, 1), -1);
-    CHECK_EQ(tact_fake_barrier(t, 0), 0);
-    CHECK_EQ(tact_fake_output_count(t), 3);
+    CHECK_EQ(tact_test_barrier(t, -1), 0);
+    CHECK_EQ(tact_test_output_count(t), 3);
     {
         size_t rsize = 0;
-        CHECK_EQ(tact_fake_last_output(
+        CHECK_EQ(tact_test_last_output(
                      t, NULL, NULL, NULL, NULL, NULL, &rsize), 0);
         CHECK_EQ(rsize, 8);
     }
@@ -192,11 +192,11 @@ int test_contacts_gestures_text_outputs(void) {
     tact_contact_event second = begin;
     second.contact_id = 8;
     second.phase = TACT_CONTACT_PHASE_BEGIN;
-    CHECK_EQ(tact_fake_submit_contact(t, id, 0, &second), 0);
-    CHECK_EQ(tact_fake_barrier(t, 0), 0);
+    CHECK_EQ(tact_test_submit_contact(t, id, 0, &second), 0);
+    CHECK_EQ(tact_test_barrier(t, -1), 0);
     CHECK_EQ(tact_drain(t, events, ARRAY_LEN(events)), 1);
     CHECK_EQ(tact_set_capture(t, 0, 0), 0);
-    CHECK_EQ(tact_fake_barrier(t, 0), 0);
+    CHECK_EQ(tact_test_barrier(t, -1), 0);
     CHECK_EQ(tact_drain(t, events, ARRAY_LEN(events)), 1);
     CHECK(events[0].type == TACT_EVENT_CONTACT);
     CHECK(events[0].flags == TACT_EVENT_FLAG_SYNTHETIC);
@@ -204,12 +204,12 @@ int test_contacts_gestures_text_outputs(void) {
     CHECK_EQ(events[0].data.contact.phase, TACT_CONTACT_PHASE_CANCEL);
 
 
-    tact_destroy(t);
+    tact_close(t);
     return 0;
 }
 
 int test_output_validation(void) {
-    tact *t = new_captured_fake();
+    tact *t = new_captured_test();
     CHECK(t != NULL);
     const tactus_device_desc desc = {
         .class_flags = TACT_DEVICE_CLASS_GAMEPAD,
@@ -218,16 +218,16 @@ int test_output_validation(void) {
         .name = "No Outputs",
     };
     uint32_t id = 0;
-    CHECK_EQ(tact_fake_add_device(t, &desc, &id), 0);
-    CHECK_EQ(tact_fake_barrier(t, 0), 0);
+    CHECK_EQ(tact_test_add_device(t, &desc, &id), 0);
+    CHECK_EQ(tact_test_barrier(t, -1), 0);
     tact_event events[4];
     CHECK_EQ(tact_drain(t, events, ARRAY_LEN(events)), 1);
     const uint8_t report[2] = {1, 2};
     CHECK_EQ(tact_set_output(t, id, 1, 1), -1);
     CHECK_EQ(tact_rumble(t, id, 1, 1, 10), -1);
     CHECK_EQ(tact_send_output_report(t, id, 1, report, sizeof(report)), -1);
-    CHECK_EQ(tact_fake_barrier(t, 0), 0);
-    CHECK_EQ(tact_fake_output_count(t), 0);
-    tact_destroy(t);
+    CHECK_EQ(tact_test_barrier(t, -1), 0);
+    CHECK_EQ(tact_test_output_count(t), 0);
+    tact_close(t);
     return 0;
 }

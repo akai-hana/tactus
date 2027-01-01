@@ -1,11 +1,14 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 /*
- * Backend descriptor registry. Built-in entries are compile-guarded here and
- * out-of-tree backends append heap-stable entries at runtime. Selection code
- * only traverses descriptors.
+ * Backend descriptor registry. Built-in entries are compile-guarded and
+ * statically initialized; out-of-tree backends append heap-stable entries at
+ * runtime and remain valid for the process lifetime so active handles survive.
  */
 #if !defined(_WIN32)
 #define _POSIX_C_SOURCE 200809L
+#else
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
 #endif
 
 #include "tactus_internal.h"
@@ -14,6 +17,9 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#ifndef _WIN32
+#include <sched.h>
+#endif
 
 static int probe_always(void) { return 1; }
 
@@ -37,31 +43,40 @@ static int probe_x11(void) {
 #endif
 
 typedef struct tactus_builtin_desc {
-    const char *name;
-    tact_backend selector;
-    int auto_priority;
-    const tact_backend_ops *public_ops;
-    const tactus_backend_ops *impl_ops;
+    tactus_registry_entry entry;
     int (*probe)(void);
 } tactus_builtin_desc;
 
-static const tactus_builtin_desc builtins[] = {
+#define TACTUS_BUILTIN(name_, selector_, priority_, ops_, probe_) \
+    { .entry = { .name = name_, .selector = selector_, \
+                 .auto_priority = priority_, .ops = ops_, \
+                 .builtin = 1, .active = 1 }, \
+      .probe = probe_ }
+
+static tactus_builtin_desc builtins[] = {
 #if defined(TACTUS_HAS_MACOS)
-    {"macos_hid", TACT_BACKEND_MACOS_HID, 1000, &tactus_macos_ops, NULL, probe_always},
+    TACTUS_BUILTIN("macos_hid", TACT_BACKEND_MACOS_HID, 1000,
+                   &tactus_macos_ops, probe_always),
 #elif defined(TACTUS_HAS_WIN32)
-    {"win32", TACT_BACKEND_WIN32, 1000, &tactus_win32_ops, NULL, probe_always},
+    TACTUS_BUILTIN("win32", TACT_BACKEND_WIN32, 1000,
+                   &tactus_win32_ops, probe_always),
 #else
 #if defined(TACTUS_HAS_WAYLAND)
-    {"wayland", TACT_BACKEND_WAYLAND, 300, &tactus_wayland_ops, NULL, probe_wayland},
+    TACTUS_BUILTIN("wayland", TACT_BACKEND_WAYLAND, 300,
+                   &tactus_wayland_ops, probe_wayland),
 #endif
 #if defined(TACTUS_HAS_X11)
-    {"x11_xi2", TACT_BACKEND_X11_XI2, 200, &tactus_x11_ops, NULL, probe_x11},
+    TACTUS_BUILTIN("x11_xi2", TACT_BACKEND_X11_XI2, 200,
+                   &tactus_x11_ops, probe_x11),
 #endif
 #if defined(TACTUS_HAS_EVDEV)
-    {"evdev", TACT_BACKEND_EVDEV, 100, &tactus_evdev_ops, NULL, probe_always},
+    TACTUS_BUILTIN("evdev", TACT_BACKEND_EVDEV, 100,
+                   &tactus_evdev_ops, probe_always),
 #endif
 #endif
-    {"fake", TACT_BACKEND_FAKE, 0, &tactus_fake_ops, NULL, probe_always},
+#ifdef TACTUS_ENABLE_TEST_BACKEND
+    TACTUS_BUILTIN("test", TACT_BACKEND_TEST, 0, &tactus_test_ops, probe_always),
+#endif
 };
 
 enum { BUILTIN_COUNT = sizeof(builtins) / sizeof(builtins[0]) };
@@ -71,8 +86,13 @@ static _Atomic int custom_lock;
 static tactus_registry_entry *custom_entries[CUSTOM_CAPACITY];
 
 static void custom_lock_acquire(void) {
+    unsigned spins = 0;
     while (atomic_exchange_explicit(&custom_lock, 1, memory_order_acquire)) {
-        /* Registration is rare; spin briefly. */
+#ifdef _WIN32
+        SwitchToThread();
+#else
+        if ((++spins & 15u) == 0) sched_yield();
+#endif
     }
 }
 
@@ -80,6 +100,7 @@ static void custom_lock_release(void) {
     atomic_store_explicit(&custom_lock, 0, memory_order_release);
 }
 
+#ifdef TACTUS_ENABLE_CUSTOM_BACKEND
 static char *registry_dup(const char *text) {
     if (!text) return NULL;
     const size_t length = strlen(text) + 1;
@@ -87,6 +108,7 @@ static char *registry_dup(const char *text) {
     if (copy) memcpy(copy, text, length);
     return copy;
 }
+#endif
 
 static void registry_set_error(char *error, size_t error_cap, const char *text) {
     if (!error || error_cap == 0) return;
@@ -95,11 +117,7 @@ static void registry_set_error(char *error, size_t error_cap, const char *text) 
 }
 
 static uint32_t entry_flags(const tactus_registry_entry *entry) {
-    if (!entry) return 0;
-    if (entry->flags != 0) return entry->flags;
-    if (entry->impl_ops) return entry->impl_ops->flags;
-    if (entry->public_ops) return entry->public_ops->flags;
-    return 0;
+    return entry && entry->ops ? entry->ops->flags : 0;
 }
 
 static int entry_active(const tactus_registry_entry *entry) {
@@ -108,24 +126,7 @@ static int entry_active(const tactus_registry_entry *entry) {
 }
 
 static const tactus_registry_entry *builtin_entry(size_t index) {
-    static tactus_registry_entry entries[BUILTIN_COUNT];
-    static _Atomic int initialized;
-    if (!atomic_load_explicit(&initialized, memory_order_acquire)) {
-        for (size_t i = 0; i < BUILTIN_COUNT; ++i) {
-            entries[i].name = builtins[i].name;
-            entries[i].selector = builtins[i].selector;
-            entries[i].auto_priority = builtins[i].auto_priority;
-            entries[i].flags = builtins[i].public_ops
-                ? builtins[i].public_ops->flags : builtins[i].impl_ops->flags;
-            entries[i].impl_ops = builtins[i].impl_ops;
-            entries[i].public_ops = builtins[i].public_ops;
-            entries[i].builtin = 1;
-            atomic_store_explicit(
-                &entries[i].active, 1, memory_order_relaxed);
-        }
-        atomic_store_explicit(&initialized, 1, memory_order_release);
-    }
-    return &entries[index];
+    return &builtins[index].entry;
 }
 
 static const tactus_registry_entry *find_active_custom_locked(const char *name) {
@@ -169,7 +170,7 @@ static const struct {
     {TACT_BACKEND_EVDEV, "evdev"},
     {TACT_BACKEND_WIN32, "win32"},
     {TACT_BACKEND_MACOS_HID, "macos_hid"},
-    {TACT_BACKEND_FAKE, "fake"},
+    {TACT_BACKEND_TEST, "test"},
     {TACT_BACKEND_WAYLAND, "wayland"},
     {TACT_BACKEND_CUSTOM, "custom"},
 };
@@ -219,8 +220,6 @@ size_t tactus_registry_collect_auto(
     }
     custom_lock_release();
 
-    /* Stable insertion sort by descending priority. Built-in priority ties
-     * preserve table order; custom entries follow built-ins at equal priority. */
     for (size_t i = 1; i < count; ++i) {
         auto_candidate key = found[i];
         size_t j = i;
@@ -253,6 +252,7 @@ uint32_t tactus_registry_compiled_features(void) {
 
 int tactus_registry_register(
     const tact_backend_desc *desc, char *error, size_t error_cap) {
+#ifdef TACTUS_ENABLE_CUSTOM_BACKEND
     if (!desc || !desc->name || !desc->name[0] || !desc->ops) {
         registry_set_error(error, error_cap, "invalid backend descriptor");
         return -1;
@@ -289,7 +289,7 @@ int tactus_registry_register(
     }
     size_t slot = CUSTOM_CAPACITY;
     for (size_t i = 0; i < CUSTOM_CAPACITY; ++i) {
-        if (!custom_entries[i] || !entry_active(custom_entries[i])) {
+        if (!custom_entries[i]) {
             slot = i;
             break;
         }
@@ -312,18 +312,21 @@ int tactus_registry_register(
     entry->name = name;
     entry->selector = TACT_BACKEND_CUSTOM;
     entry->auto_priority = desc->auto_priority;
-    entry->flags = desc->ops->flags;
-    entry->impl_ops = NULL;
-    entry->public_ops = desc->ops;
+    entry->ops = desc->ops;
     entry->builtin = 0;
-    atomic_store_explicit(
-        &entry->active, 1, memory_order_release);
+    atomic_store_explicit(&entry->active, 1, memory_order_release);
     custom_entries[slot] = entry;
     custom_lock_release();
     return 0;
+#else
+    (void)desc;
+    registry_set_error(error, error_cap, "custom backend support is disabled");
+    return -1;
+#endif
 }
 
 int tactus_registry_unregister(const char *name) {
+#ifdef TACTUS_ENABLE_CUSTOM_BACKEND
     if (!name || !name[0]) return -1;
     custom_lock_acquire();
     for (size_t i = 0; i < CUSTOM_CAPACITY; ++i) {
@@ -337,6 +340,10 @@ int tactus_registry_unregister(const char *name) {
     }
     custom_lock_release();
     return -1;
+#else
+    (void)name;
+    return -1;
+#endif
 }
 
 int tact_register_backend(const tact_backend_desc *desc) {

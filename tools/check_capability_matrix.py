@@ -33,7 +33,7 @@ SOURCES = {
     "TACT_BACKEND_X11_XI2": "src/tactus_x11.c",
     "TACT_BACKEND_WIN32": "src/tactus_win32.c",
     "TACT_BACKEND_MACOS_HID": "src/tactus_macos.c",
-    "TACT_BACKEND_FAKE": "src/tactus_fake.c",
+    "TACT_BACKEND_TEST": "src/tactus_test.c",
 }
 
 

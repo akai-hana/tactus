@@ -4,7 +4,7 @@
 #include "test_tactus_common.h"
 
 int test_normalization_and_frames(void) {
-    tact *t = new_captured_fake();
+    tact *t = new_captured_test();
     CHECK(t != NULL);
 
     const tactus_control_desc controls[] = {
@@ -76,9 +76,9 @@ int test_normalization_and_frames(void) {
         .control_count = (uint32_t)ARRAY_LEN(controls),
     };
     uint32_t id = 0;
-    CHECK_EQ(tact_fake_add_device(t, &desc, &id), 0);
+    CHECK_EQ(tact_test_add_device(t, &desc, &id), 0);
     CHECK_EQ(id, 1);
-    CHECK_EQ(tact_fake_barrier(t, 0), 0);
+    CHECK_EQ(tact_test_barrier(t, -1), 0);
     tact_event events[32];
     CHECK_EQ(tact_drain(t, events, ARRAY_LEN(events)), 1);
     CHECK(expect_event(&events[0], TACT_EVENT_DEVICE_ADDED, 0, 1, 0,
@@ -98,10 +98,10 @@ int test_normalization_and_frames(void) {
         {8, 5, 0},
     };
     tactus_test_clock_set(4000);
-    CHECK_EQ(tact_fake_submit_frame(
+    CHECK_EQ(tact_test_submit_frame(
                  t, id, 0, 0, first, ARRAY_LEN(first)),
              0);
-    CHECK_EQ(tact_fake_barrier(t, 0), 0);
+    CHECK_EQ(tact_test_barrier(t, -1), 0);
     CHECK_EQ(tact_drain(t, events, ARRAY_LEN(events)), 8);
     CHECK(expect_event(&events[0], TACT_EVENT_CONTROL, 0, 1, 1,
                        TACT_ROLE_GAMEPAD_SOUTH, 1, 1));
@@ -151,10 +151,10 @@ int test_normalization_and_frames(void) {
         {4, INT32_MIN, 0},
     };
     tactus_test_clock_set(4321);
-    CHECK_EQ(tact_fake_submit_frame(
+    CHECK_EQ(tact_test_submit_frame(
                  t, id, 5555, 0, second, ARRAY_LEN(second)),
              0);
-    CHECK_EQ(tact_fake_barrier(t, 0), 0);
+    CHECK_EQ(tact_test_barrier(t, -1), 0);
     CHECK_EQ(tact_drain(t, events, ARRAY_LEN(events)), 3);
     CHECK(expect_event(&events[0], TACT_EVENT_CONTROL, 0, 1, 1,
                        TACT_ROLE_GAMEPAD_SOUTH, 0, 2));
@@ -165,18 +165,18 @@ int test_normalization_and_frames(void) {
     for (size_t i = 0; i < 3; ++i) CHECK_U64(events[i].timestamp_ns, 5555);
 
     tactus_frame_entry explicit_frame[] = {{2, 0, 0}};
-    CHECK_EQ(tact_fake_submit_frame(t, id, 6666, 77, explicit_frame, 1), 0);
-    CHECK_EQ(tact_fake_barrier(t, 0), 0);
+    CHECK_EQ(tact_test_submit_frame(t, id, 6666, 77, explicit_frame, 1), 0);
+    CHECK_EQ(tact_test_barrier(t, -1), 0);
     CHECK_EQ(tact_drain(t, events, ARRAY_LEN(events)), 1);
     CHECK(expect_event(&events[0], TACT_EVENT_CONTROL, 0, 1, 2,
                        TACT_ROLE_SWITCH_LID, 0, 77));
     CHECK_U64(events[0].timestamp_ns, 6666);
 
     tactus_frame_entry auto_after_explicit[] = {{1, 99, 0}};
-    CHECK_EQ(tact_fake_submit_frame(
+    CHECK_EQ(tact_test_submit_frame(
                  t, id, 0, 0, auto_after_explicit, 1),
              0);
-    CHECK_EQ(tact_fake_barrier(t, 0), 0);
+    CHECK_EQ(tact_test_barrier(t, -1), 0);
     CHECK_EQ(tact_drain(t, events, ARRAY_LEN(events)), 1);
     CHECK(expect_event(&events[0], TACT_EVENT_CONTROL, 0, 1, 1,
                        TACT_ROLE_GAMEPAD_SOUTH, 1, 78));
@@ -190,16 +190,16 @@ int test_normalization_and_frames(void) {
         .control_count = 1,
     };
     uint32_t id2 = 0;
-    CHECK_EQ(tact_fake_add_device(t, &desc2, &id2), 0);
+    CHECK_EQ(tact_test_add_device(t, &desc2, &id2), 0);
     CHECK_EQ(id2, 2);
-    CHECK_EQ(tact_fake_barrier(t, 0), 0);
+    CHECK_EQ(tact_test_barrier(t, -1), 0);
     CHECK_EQ(tact_drain(t, events, ARRAY_LEN(events)), 1);
     CHECK(expect_event(&events[0], TACT_EVENT_DEVICE_ADDED, 0, 2, 0,
                        TACT_ROLE_NONE, 0, 0));
     tactus_frame_entry second_dev[] = {{1, 1, 0}};
-    CHECK_EQ(tact_fake_submit_frame(t, id2, 0, 0, second_dev, 1), 0);
-    CHECK_EQ(tact_fake_submit_frame(t, id, 0, 0, second_dev, 1), 0);
-    CHECK_EQ(tact_fake_barrier(t, 0), 0);
+    CHECK_EQ(tact_test_submit_frame(t, id2, 0, 0, second_dev, 1), 0);
+    CHECK_EQ(tact_test_submit_frame(t, id, 0, 0, second_dev, 1), 0);
+    CHECK_EQ(tact_test_barrier(t, -1), 0);
     CHECK_EQ(tact_drain(t, events, ARRAY_LEN(events)), 2);
     CHECK(expect_event(&events[0], TACT_EVENT_CONTROL, 0, 2, 1,
                        TACT_ROLE_GAMEPAD_SOUTH, 1, 1));
@@ -209,10 +209,10 @@ int test_normalization_and_frames(void) {
     CHECK_U64(events[1].timestamp_ns, 4321);
 
     /* Unknown devices and zero-length frames are harmless; bad args fail. */
-    CHECK_EQ(tact_fake_submit_frame(t, 999, 0, 0, second_dev, 1), 0);
-    CHECK_EQ(tact_fake_submit_frame(t, id, 0, 0, NULL, 0), 0);
-    CHECK_EQ(tact_fake_submit_frame(t, 1, 0, 0, NULL, 1), -1);
-    CHECK_EQ(tact_fake_barrier(t, 0), 0);
+    CHECK_EQ(tact_test_submit_frame(t, 999, 0, 0, second_dev, 1), 0);
+    CHECK_EQ(tact_test_submit_frame(t, id, 0, 0, NULL, 0), 0);
+    CHECK_EQ(tact_test_submit_frame(t, 1, 0, 0, NULL, 1), -1);
+    CHECK_EQ(tact_test_barrier(t, -1), 0);
     CHECK_EQ(tact_drain(t, events, ARRAY_LEN(events)), 0);
 
     list = tact_load_devices(t);
@@ -236,7 +236,7 @@ int test_normalization_and_frames(void) {
           c->value == 300);
     tact_unload_devices(list);
 
-    tact_destroy(t);
+    tact_close(t);
     tactus_test_clock_clear();
     return 0;
 }
@@ -263,7 +263,7 @@ static int snapshot_control_is(
 }
 
 int test_capture_and_resync(void) {
-    tact *t = new_fake();
+    tact *t = new_test();
     CHECK(t != NULL);
     tact_event events[32];
 
@@ -346,9 +346,9 @@ int test_capture_and_resync(void) {
         .control_count = (uint32_t)ARRAY_LEN(controls),
     };
     uint32_t id = 0;
-    CHECK_EQ(tact_fake_add_device(t, &desc, &id), 0);
+    CHECK_EQ(tact_test_add_device(t, &desc, &id), 0);
     CHECK_EQ(id, 1);
-    CHECK_EQ(tact_fake_barrier(t, 0), 0);
+    CHECK_EQ(tact_test_barrier(t, -1), 0);
     CHECK_EQ(tact_drain(t, events, ARRAY_LEN(events)), 1);
     CHECK(expect_event(&events[0], TACT_EVENT_DEVICE_ADDED, 0, 1, 0,
                        TACT_ROLE_NONE, 0, 0));
@@ -360,16 +360,16 @@ int test_capture_and_resync(void) {
         {2, 1, 0},
         {4, 12345, 0},
     };
-    CHECK_EQ(tact_fake_set_resync(
+    CHECK_EQ(tact_test_set_resync(
                  t, id, resync_entries, ARRAY_LEN(resync_entries)),
              0);
 
     /* Inactive frame is dropped; queued stale frame is flushed on entry. */
     tactus_frame_entry stale[] = {{1, 0, 0}};
     tactus_test_clock_set(7000);
-    CHECK_EQ(tact_fake_submit_frame(t, id, 111111, 50, stale, 1), 0);
+    CHECK_EQ(tact_test_submit_frame(t, id, 111111, 50, stale, 1), 0);
     CHECK_EQ(tact_set_capture(t, 1, 1), 0);
-    CHECK_EQ(tact_fake_barrier(t, 0), 0);
+    CHECK_EQ(tact_test_barrier(t, -1), 0);
     CHECK_EQ(tact_drain(t, events, ARRAY_LEN(events)), 3);
     const uint32_t resync_flags =
         TACT_EVENT_FLAG_SYNTHETIC | TACT_EVENT_FLAG_RESYNC;
@@ -395,9 +395,9 @@ int test_capture_and_resync(void) {
         {7, 0, 0},
         {8, 999, 0},
     };
-    CHECK_EQ(tact_fake_submit_frame(t, id, 0, 0, live, ARRAY_LEN(live)),
+    CHECK_EQ(tact_test_submit_frame(t, id, 0, 0, live, ARRAY_LEN(live)),
              0);
-    CHECK_EQ(tact_fake_barrier(t, 0), 0);
+    CHECK_EQ(tact_test_barrier(t, -1), 0);
     CHECK_EQ(tact_drain(t, events, ARRAY_LEN(events)), 8);
     CHECK(expect_event(&events[0], TACT_EVENT_CONTROL, 0, 1, 1,
                        TACT_ROLE_GAMEPAD_SOUTH, 1, 2));
@@ -428,7 +428,7 @@ int test_capture_and_resync(void) {
     /* Loss of focus/capture neutralizes only transient non-neutral controls. */
     tactus_test_clock_set(8000);
     CHECK_EQ(tact_set_capture(t, 0, 1), 0);
-    CHECK_EQ(tact_fake_barrier(t, 0), 0);
+    CHECK_EQ(tact_test_barrier(t, -1), 0);
     CHECK_EQ(tact_drain(t, events, ARRAY_LEN(events)), 5);
     const uint32_t syn = TACT_EVENT_FLAG_SYNTHETIC;
     CHECK(expect_event(&events[0], TACT_EVENT_CONTROL, syn, 1, 1,
@@ -454,7 +454,7 @@ int test_capture_and_resync(void) {
     /* Repeating the current capture state is a no-op. */
     CHECK_EQ(tact_set_capture(t, 0, 1), 0);
     CHECK_EQ(tact_set_capture(t, 0, 0), 0);
-    CHECK_EQ(tact_fake_barrier(t, 0), 0);
+    CHECK_EQ(tact_test_barrier(t, -1), 0);
     CHECK_EQ(tact_drain(t, events, ARRAY_LEN(events)), 0);
 
     /* Inactive input is dropped without changing state or emitting events. */
@@ -465,10 +465,10 @@ int test_capture_and_resync(void) {
         {4, 100, 0},
         {8, 500, 0},
     };
-    CHECK_EQ(tact_fake_submit_frame(
+    CHECK_EQ(tact_test_submit_frame(
                  t, id, 1234, 0, inactive, ARRAY_LEN(inactive)),
              0);
-    CHECK_EQ(tact_fake_barrier(t, 0), 0);
+    CHECK_EQ(tact_test_barrier(t, -1), 0);
     CHECK_EQ(tact_drain(t, events, ARRAY_LEN(events)), 0);
     CHECK(snapshot_control_is(t, 1, 1, 0, 1));
     CHECK(snapshot_control_is(t, 1, 2, 1, 1));
@@ -479,7 +479,7 @@ int test_capture_and_resync(void) {
     /* Re-entry flushes and resyncs again with a new frame sequence. */
     tactus_test_clock_set(9000);
     CHECK_EQ(tact_set_capture(t, 1, 1), 0);
-    CHECK_EQ(tact_fake_barrier(t, 0), 0);
+    CHECK_EQ(tact_test_barrier(t, -1), 0);
     CHECK_EQ(tact_drain(t, events, ARRAY_LEN(events)), 3);
     CHECK(expect_event(&events[0], TACT_EVENT_CONTROL, resync_flags, 1, 1,
                        TACT_ROLE_GAMEPAD_SOUTH, 1, 3));
@@ -497,9 +497,9 @@ int test_capture_and_resync(void) {
         {3, 2, 0},
         {4, -50, 0},
     };
-    CHECK_EQ(tact_fake_submit_frame(t, id, 0, 0, live2, ARRAY_LEN(live2)),
+    CHECK_EQ(tact_test_submit_frame(t, id, 0, 0, live2, ARRAY_LEN(live2)),
              0);
-    CHECK_EQ(tact_fake_barrier(t, 0), 0);
+    CHECK_EQ(tact_test_barrier(t, -1), 0);
     CHECK_EQ(tact_drain(t, events, ARRAY_LEN(events)), 3);
     CHECK(expect_event(&events[0], TACT_EVENT_CONTROL, 0, 1, 1,
                        TACT_ROLE_GAMEPAD_SOUTH, 1, 4));
@@ -514,7 +514,7 @@ int test_capture_and_resync(void) {
     /* Losing capture while focus remains is also a release transition. */
     tactus_test_clock_set(10000);
     CHECK_EQ(tact_set_capture(t, 1, 0), 0);
-    CHECK_EQ(tact_fake_barrier(t, 0), 0);
+    CHECK_EQ(tact_test_barrier(t, -1), 0);
     CHECK_EQ(tact_drain(t, events, ARRAY_LEN(events)), 3);
     CHECK(expect_event(&events[0], TACT_EVENT_CONTROL, syn, 1, 1,
                        TACT_ROLE_GAMEPAD_SOUTH, 0, 0));
@@ -529,14 +529,14 @@ int test_capture_and_resync(void) {
     CHECK(snapshot_control_is(t, 1, 2, 1, 1));
 
     /* Clearing backend resync avoids synthetic events on entry. */
-    CHECK_EQ(tact_fake_set_resync(t, id, NULL, 0), 0);
-    CHECK_EQ(tact_fake_set_resync(t, 999, NULL, 0), -1);
+    CHECK_EQ(tact_test_set_resync(t, id, NULL, 0), 0);
+    CHECK_EQ(tact_test_set_resync(t, 999, NULL, 0), -1);
     tactus_test_clock_set(11000);
     CHECK_EQ(tact_set_capture(t, 1, 1), 0);
-    CHECK_EQ(tact_fake_barrier(t, 0), 0);
+    CHECK_EQ(tact_test_barrier(t, -1), 0);
     CHECK_EQ(tact_drain(t, events, ARRAY_LEN(events)), 0);
     CHECK_EQ(tact_set_capture(t, 1, 1), 0);
-    CHECK_EQ(tact_fake_barrier(t, 0), 0);
+    CHECK_EQ(tact_test_barrier(t, -1), 0);
     CHECK_EQ(tact_drain(t, events, ARRAY_LEN(events)), 0);
     CHECK(snapshot_control_is(t, 1, 1, 0, 1));
     CHECK(snapshot_control_is(t, 1, 2, 1, 1));
@@ -548,10 +548,10 @@ int test_capture_and_resync(void) {
         {1, 1, TACT_EVENT_FLAG_RESYNC},
         {6, 3, TACT_EVENT_FLAG_RESYNC},
     };
-    CHECK_EQ(tact_fake_submit_frame(
+    CHECK_EQ(tact_test_submit_frame(
                  t, id, 12000, 0, forced_resync, ARRAY_LEN(forced_resync)),
              0);
-    CHECK_EQ(tact_fake_barrier(t, 0), 0);
+    CHECK_EQ(tact_test_barrier(t, -1), 0);
     CHECK_EQ(tact_drain(t, events, ARRAY_LEN(events)), 2);
     CHECK(expect_event(&events[0], TACT_EVENT_CONTROL, resync_flags, 1, 1,
                        TACT_ROLE_GAMEPAD_SOUTH, 1, 5));
@@ -560,13 +560,13 @@ int test_capture_and_resync(void) {
     CHECK_U64(events[0].timestamp_ns, 12000);
     CHECK_U64(events[1].timestamp_ns, 12000);
 
-    tact_destroy(t);
+    tact_close(t);
     tactus_test_clock_clear();
     return 0;
 }
 
 int test_capture_rapid_reentry(void) {
-    tact *t = new_fake();
+    tact *t = new_test();
     CHECK(t != NULL);
     tact_event events[16];
 
@@ -596,17 +596,17 @@ int test_capture_rapid_reentry(void) {
         .control_count = (uint32_t)ARRAY_LEN(controls),
     };
     uint32_t id = 0;
-    CHECK_EQ(tact_fake_add_device(t, &desc, &id), 0);
-    CHECK_EQ(tact_fake_barrier(t, 0), 0);
+    CHECK_EQ(tact_test_add_device(t, &desc, &id), 0);
+    CHECK_EQ(tact_test_barrier(t, -1), 0);
     CHECK_EQ(tact_drain(t, events, ARRAY_LEN(events)), 1);
 
     CHECK_EQ(tact_set_capture(t, 1, 1), 0);
-    CHECK_EQ(tact_fake_barrier(t, 0), 0);
+    CHECK_EQ(tact_test_barrier(t, -1), 0);
     CHECK_EQ(tact_drain(t, events, ARRAY_LEN(events)), 0);
 
     const tactus_frame_entry live[] = {{1, 1, 0}, {2, 500, 0}};
-    CHECK_EQ(tact_fake_submit_frame(t, id, 0, 0, live, 2), 0);
-    CHECK_EQ(tact_fake_barrier(t, 0), 0);
+    CHECK_EQ(tact_test_submit_frame(t, id, 0, 0, live, 2), 0);
+    CHECK_EQ(tact_test_barrier(t, -1), 0);
     CHECK_EQ(tact_drain(t, events, ARRAY_LEN(events)), 2);
     CHECK(snapshot_control_is(t, id, 1, 1, 1));
     CHECK(snapshot_control_is(t, id, 2, 500, 1));
@@ -615,11 +615,11 @@ int test_capture_rapid_reentry(void) {
      * Release neutralization must still run, even though capture is active
      * again, before the entry path proceeds. */
     tactus_test_clock_set(13000);
-    tact_fake_pause(t);
+    tact_test_pause(t);
     CHECK_EQ(tact_set_capture(t, 0, 1), 0);
     CHECK_EQ(tact_set_capture(t, 1, 1), 0);
-    tact_fake_resume(t);
-    CHECK_EQ(tact_fake_barrier(t, 0), 0);
+    tact_test_resume(t);
+    CHECK_EQ(tact_test_barrier(t, -1), 0);
     CHECK_EQ(tact_drain(t, events, ARRAY_LEN(events)), 2);
     const uint32_t syn = TACT_EVENT_FLAG_SYNTHETIC;
     CHECK(expect_event(&events[0], TACT_EVENT_CONTROL, syn, id, 1,
@@ -631,7 +631,7 @@ int test_capture_rapid_reentry(void) {
     CHECK(snapshot_control_is(t, id, 1, 0, 1));
     CHECK(snapshot_control_is(t, id, 2, 0, 1));
 
-    tact_destroy(t);
+    tact_close(t);
     tactus_test_clock_clear();
     return 0;
 }
@@ -641,12 +641,12 @@ int test_capture_rapid_reentry(void) {
 /* ------------------------------------------------------------------------- */
 
 int test_reserve_end_to_end(void) {
-    tact *t = new_fake();
+    tact *t = new_test();
     CHECK(t != NULL);
     tact_event events[2048];
     tactus_test_clock_set(50000);
     CHECK_EQ(tact_set_capture(t, 1, 1), 0);
-    CHECK_EQ(tact_fake_barrier(t, 0), 0);
+    CHECK_EQ(tact_test_barrier(t, -1), 0);
 
     const tactus_control_desc controls[] = {
         {
@@ -674,17 +674,17 @@ int test_reserve_end_to_end(void) {
         .control_count = (uint32_t)ARRAY_LEN(controls),
     };
     uint32_t id = 0;
-    CHECK_EQ(tact_fake_add_device(t, &desc, &id), 0);
+    CHECK_EQ(tact_test_add_device(t, &desc, &id), 0);
     CHECK_EQ(id, 1);
-    CHECK_EQ(tact_fake_barrier(t, 0), 0);
+    CHECK_EQ(tact_test_barrier(t, -1), 0);
     CHECK_EQ(tact_drain(t, events, ARRAY_LEN(events)), 1);
     CHECK(expect_event(&events[0], TACT_EVENT_DEVICE_ADDED, 0, 1, 0,
                        TACT_ROLE_NONE, 0, 0));
 
     tactus_frame_entry hold = {1, 1, 0};
-    CHECK_EQ(tact_fake_submit_frame(t, id, 0, 0, &hold, 1), 0);
-    CHECK_EQ(tact_fake_barrier(t, 0), 0);
-    CHECK_U64(tact_dropped_count(t), 0);
+    CHECK_EQ(tact_test_submit_frame(t, id, 0, 0, &hold, 1), 0);
+    CHECK_EQ(tact_test_barrier(t, -1), 0);
+    CHECK_U64(dropped_count(t), 0);
 
     const size_t flood_count = 2000;
     tactus_frame_entry *flood =
@@ -694,17 +694,17 @@ int test_reserve_end_to_end(void) {
         flood[i].control_id = 2;
         flood[i].value = (int32_t)i;
     }
-    CHECK_EQ(tact_fake_submit_frame(t, id, 60000, 0, flood, flood_count), 0);
-    CHECK_EQ(tact_fake_barrier(t, 0), 0);
+    CHECK_EQ(tact_test_submit_frame(t, id, 60000, 0, flood, flood_count), 0);
+    CHECK_EQ(tact_test_barrier(t, -1), 0);
     const uint64_t dropped =
         (uint64_t)flood_count -
         (uint64_t)(TACTUS_RING_ORDINARY_LIMIT - 1u);
-    CHECK_U64(tact_dropped_count(t), dropped);
+    CHECK_U64(dropped_count(t), dropped);
 
-    /* Ordinary reserve is full at 1536, but release neutralization fits. */
+    /* Ordinary limit is reached, but release neutralization fits in reserve. */
     tactus_test_clock_set(51000);
     CHECK_EQ(tact_set_capture(t, 0, 1), 0);
-    CHECK_EQ(tact_fake_barrier(t, 0), 0);
+    CHECK_EQ(tact_test_barrier(t, -1), 0);
 
     /* Topology add also survives after the ordinary limit is reached. */
     tactus_device_desc hotplug = {
@@ -714,32 +714,34 @@ int test_reserve_end_to_end(void) {
         .control_count = 1,
     };
     uint32_t id2 = 0;
-    CHECK_EQ(tact_fake_add_device(t, &hotplug, &id2), 0);
+    CHECK_EQ(tact_test_add_device(t, &hotplug, &id2), 0);
     CHECK_EQ(id2, 2);
-    CHECK_EQ(tact_fake_barrier(t, 0), 0);
+    CHECK_EQ(tact_test_barrier(t, -1), 0);
 
     const size_t count = tact_drain(t, events, ARRAY_LEN(events));
-    CHECK_EQ(count, 1538);
+    CHECK_EQ(count, TACTUS_RING_ORDINARY_LIMIT + 2);
     CHECK(expect_event(&events[0], TACT_EVENT_CONTROL, 0, 1, 1,
                        TACT_ROLE_POINTER_BUTTON_LEFT, 1, 1));
     CHECK_U64(events[0].timestamp_ns, 50000);
-    for (size_t i = 0; i < 1535; ++i) {
+    for (size_t i = 0; i < TACTUS_RING_ORDINARY_LIMIT - 1; ++i) {
         CHECK(expect_event(&events[1 + i], TACT_EVENT_AXIS, 0, 1, 2,
                            TACT_ROLE_WHEEL_Y, (int32_t)i, 2));
         CHECK_U64(events[1 + i].timestamp_ns, 60000);
     }
-    CHECK(expect_event(&events[1536], TACT_EVENT_CONTROL,
+    CHECK(expect_event(&events[TACTUS_RING_ORDINARY_LIMIT],
+                       TACT_EVENT_CONTROL,
                        TACT_EVENT_FLAG_SYNTHETIC, 1, 1,
                        TACT_ROLE_POINTER_BUTTON_LEFT, 0, 0));
-    CHECK_U64(events[1536].timestamp_ns, 51000);
-    CHECK(expect_event(&events[1537], TACT_EVENT_DEVICE_ADDED, 0, 2, 0,
+    CHECK_U64(events[TACTUS_RING_ORDINARY_LIMIT].timestamp_ns, 51000);
+    CHECK(expect_event(&events[TACTUS_RING_ORDINARY_LIMIT + 1],
+                       TACT_EVENT_DEVICE_ADDED, 0, 2, 0,
                        TACT_ROLE_NONE, 0, 0));
-    CHECK_U64(events[1537].timestamp_ns, 51000);
-    CHECK_U64(tact_dropped_count(t), dropped);
+    CHECK_U64(events[TACTUS_RING_ORDINARY_LIMIT + 1].timestamp_ns, 51000);
+    CHECK_U64(dropped_count(t), dropped);
     CHECK_EQ(tact_drain(t, events, ARRAY_LEN(events)), 0);
 
     free(flood);
-    tact_destroy(t);
+    tact_close(t);
     tactus_test_clock_clear();
     return 0;
 }
@@ -778,7 +780,7 @@ static void stress_worker_body(stress_ctx *ctx) {
             .control_count = 1,
         };
         uint32_t id = 0;
-        if (tact_fake_add_device(ctx->t, &desc, &id) != 0 || id == 0) {
+        if (tact_test_add_device(ctx->t, &desc, &id) != 0 || id == 0) {
             atomic_store(&ctx->failed, 1);
             break;
         }
@@ -787,11 +789,11 @@ static void stress_worker_body(stress_ctx *ctx) {
             .value = (i & 1) ? 1 : 0,
             .flags = 0,
         };
-        if (tact_fake_submit_frame(ctx->t, id, 0, 0, &entry, 1) != 0) {
+        if (tact_test_submit_frame(ctx->t, id, 0, 0, &entry, 1) != 0) {
             atomic_store(&ctx->failed, 1);
             break;
         }
-        if (tact_fake_remove_device(ctx->t, id) != 0) {
+        if (tact_test_remove_device(ctx->t, id) != 0) {
             atomic_store(&ctx->failed, 1);
             break;
         }
@@ -820,7 +822,7 @@ static void test_thread_yield(void) {
 }
 
 int test_concurrent_snapshots(void) {
-    tact *t = new_captured_fake();
+    tact *t = new_captured_test();
     CHECK(t != NULL);
 
     stress_ctx ctx;
@@ -873,11 +875,11 @@ int test_concurrent_snapshots(void) {
 #endif
     CHECK_EQ(atomic_load(&ctx.failed), 0);
     CHECK(loops > 0);
-    CHECK_EQ(tact_fake_barrier(t, 0), 0);
+    CHECK_EQ(tact_test_barrier(t, -1), 0);
     tact_device_list *final_list = tact_load_devices(t);
     CHECK(final_list != NULL && final_list->count == 0);
     tact_unload_devices(final_list);
-    CHECK_U64(tact_dropped_count(t), 0);
-    tact_destroy(t);
+    CHECK_U64(dropped_count(t), 0);
+    tact_close(t);
     return 0;
 }

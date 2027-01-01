@@ -12,7 +12,7 @@
 #endif
 
 #include "../src/tactus_internal.h"
-#include "tactus_fake.h"
+#include "tactus_test.h"
 #include "test_util.h"
 
 #include <limits.h>
@@ -48,16 +48,28 @@ static inline int expect_event(
            e->value == value && e->frame == frame;
 }
 
-static inline tact *new_fake(void) {
-    return tact_create(TACT_BACKEND_FAKE);
+static inline tact *open_backend(tact_backend backend) {
+    tact_config config = tact_config_default();
+    config.backend = backend;
+    return tact_open(&config);
 }
 
-/* Fake backend with capture already enabled and a barrier drained. */
-static inline tact *new_captured_fake(void) {
-    tact *t = new_fake();
+static inline tact *new_test(void) {
+    return open_backend(TACT_BACKEND_TEST);
+}
+
+static inline uint64_t dropped_count(const tact *input) {
+    tact_statistics stats;
+    if (tact_statistics_get(input, &stats) != 0) return 0;
+    return stats.dropped;
+}
+
+/* Test backend with capture already enabled and a barrier drained. */
+static inline tact *new_captured_test(void) {
+    tact *t = new_test();
     if (!t) return NULL;
-    if (tact_set_capture(t, 1, 1) != 0 || tact_fake_barrier(t, 0) != 0) {
-        tact_destroy(t);
+    if (tact_set_capture(t, 1, 1) != 0 || tact_test_barrier(t, -1) != 0) {
+        tact_close(t);
         return NULL;
     }
     return t;
@@ -84,6 +96,7 @@ int test_contacts_gestures_text_outputs(void);
 int test_output_validation(void);
 int test_reserve_end_to_end(void);
 int test_concurrent_snapshots(void);
+int test_hooks_and_caller_driven(void);
 int test_evdev_mapping(void);
 int test_wayland_mapping(void);
 int test_x11_mapping(void);

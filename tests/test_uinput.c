@@ -241,11 +241,17 @@ int main(void) {
         return 0;
     }
 
-    tact *t = tact_create(TACT_BACKEND_EVDEV);
+    char error[256] = {0};
+    tact_config config = tact_config_default();
+    config.backend = TACT_BACKEND_EVDEV;
+    config.error = error;
+    config.error_capacity = sizeof error;
+    tact *t = tact_open(&config);
     if (!t) {
         (void)ioctl(ui, UI_DEV_DESTROY);
         close(ui);
-        fprintf(stderr, "FAIL evdev_uinput: tact_create returned NULL\n");
+        fprintf(stderr, "FAIL evdev_uinput: tact_open returned NULL: %s\n",
+                error);
         return 1;
     }
     const tact_capabilities *caps = tact_capabilities_get(t);
@@ -253,7 +259,7 @@ int main(void) {
         printf("skip evdev_uinput: evdev unavailable (%s)\n",
                caps && caps->unavailable_reason
                    ? caps->unavailable_reason : "unknown reason");
-        tact_destroy(t);
+        tact_close(t);
         (void)ioctl(ui, UI_DEV_DESTROY);
         close(ui);
         return 0;
@@ -267,7 +273,7 @@ int main(void) {
         list = tact_load_devices(t);
         if (!list) {
             fprintf(stderr, "FAIL evdev_uinput: snapshot allocation failed\n");
-            tact_destroy(t);
+            tact_close(t);
             (void)ioctl(ui, UI_DEV_DESTROY);
             close(ui);
             return 1;
@@ -288,7 +294,7 @@ int main(void) {
     if (!list || device_id == 0) {
         if (list) tact_unload_devices(list);
         fprintf(stderr, "FAIL evdev_uinput: virtual device not discovered\n");
-        tact_destroy(t);
+        tact_close(t);
         (void)ioctl(ui, UI_DEV_DESTROY);
         close(ui);
         return 1;
@@ -411,10 +417,10 @@ int main(void) {
     n = wait_device_events_timed(
         t, events, event_times, MAX_EVENTS, device_id, 4);
     CHECK(n >= 4);
-    tact_backend_info binfo;
-    CHECK_EQ(tact_backend_info_get(t, &binfo), 0);
-    const int clock_ok = binfo.diagnostics == NULL ||
-        strstr(binfo.diagnostics, "EVIOCSCLOCKID") == NULL;
+    const tact_capabilities *binfo = tact_capabilities_get(t);
+    CHECK(binfo != NULL);
+    const int clock_ok = !binfo || binfo->diagnostics == NULL ||
+        strstr(binfo->diagnostics, "EVIOCSCLOCKID") == NULL;
     const uint64_t report_timestamp = events[0].timestamp_ns;
     for (size_t i = 1; i < n; ++i) {
         CHECK_EQ(events[i].timestamp_ns, report_timestamp);
@@ -579,7 +585,7 @@ int main(void) {
     CHECK(find_info(list, device_id) == NULL);
     tact_unload_devices(list);
 
-    tact_destroy(t);
+    tact_close(t);
     if (ui >= 0) {
         (void)ioctl(ui, UI_DEV_DESTROY);
         close(ui);
